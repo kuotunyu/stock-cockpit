@@ -7,10 +7,14 @@ import { importServer } from "../helpers/test-server.mjs";
 import { stockDayAllRow, compactToday, compactTradingDay, rocCompact } from "../helpers/fixtures.mjs";
 
 const iso = (compact) => `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
-const DAY_SHIFT = compactTradingDay(0).slice(4) === "0101" ? -1 : 0;
-const TODAY = compactTradingDay(DAY_SHIFT);
-const D1 = compactTradingDay(DAY_SHIFT - 1); // 觀察日（訊號 D2 的下一個交易日）
-const D2 = compactTradingDay(DAY_SHIFT - 2); // 訊號日
+// 下面的 holidaySchedule mock 把元旦設成休市，所以三個日子都要跳過 1/1。原本只處理「今天是 1/1」，
+// 今天是 1/4 這類日子時 D1 仍會落在 1/1：程式照休市表把觀察日改成下一個交易日，測試卻預期 1/1。
+const tradingDaysSkippingNewYear = [];
+for (let offset = 0; tradingDaysSkippingNewYear.length < 3; offset -= 1) {
+  const day = compactTradingDay(offset);
+  if (day.slice(4) !== "0101") tradingDaysSkippingNewYear.push(day);
+}
+const [TODAY, D1, D2] = tradingDaysSkippingNewYear; // D1：觀察日（訊號 D2 的下一個交易日）；D2：訊號日
 const MOCK_HOLIDAY_ROC_YEAR = Number(compactToday(0).slice(0, 4)) - 1911;
 const roc = (compact) => `${Number(compact.slice(0, 4)) - 1911}/${compact.slice(4, 6)}/${compact.slice(6, 8)}`;
 
