@@ -24,8 +24,10 @@ const { mod, mock, dataDir } = await importServer({
 });
 
 after(async () => {
-  // getRiskSets 會以 fire-and-forget 落地 last-good；等它完成再移除臨時目錄。
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  // getRiskSets 會以 fire-and-forget 落地 last-good（saveRiskSourceMemory → trackBackgroundTask）；
+  // 等它完成再移除臨時目錄。原本固定睡 25ms，CI 機器忙時不夠，寫檔晚到會跟 rm 撞在一起，
+  // 整檔失敗（2026-12-07 日期掃描 shard 2/4 出現過一次）。改用其他測試共用的 flushPersistence。
+  await mod.flushPersistence();
   mock.restore();
   await rm(dataDir, { recursive: true, force: true });
 });
