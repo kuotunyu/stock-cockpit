@@ -6,11 +6,14 @@ import { importServer } from "../helpers/test-server.mjs";
 import { compactToday, rocCompact, stockDayAllRow, tpexDailyCloseRow } from "../helpers/fixtures.mjs";
 
 const toIso = (day) => `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+// 下面的 holidaySchedule mock 把元旦設成休市，這裡也要跳過，否則今天落在 1/2～1/4 時
+// D1 會算成 1/1：程式照休市表正確地跳過它，測試卻預期用 1/1（2027-01-03 由日期掃描抓到）。
 const previousWeekday = (before) => {
   const date = new Date(Number(before.slice(0, 4)), Number(before.slice(4, 6)) - 1, Number(before.slice(6, 8)));
   for (;;) {
     date.setDate(date.getDate() - 1);
-    if (date.getDay() !== 0 && date.getDay() !== 6) {
+    const newYearsDay = date.getMonth() === 0 && date.getDate() === 1;
+    if (date.getDay() !== 0 && date.getDay() !== 6 && !newYearsDay) {
       return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
     }
   }
