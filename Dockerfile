@@ -17,7 +17,8 @@ WORKDIR /app
 
 # 先裝依賴再複製程式碼：程式碼改了不必重裝 node_modules。
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+COPY compat/query-string/ ./compat/query-string/
+RUN npm ci --omit=dev --install-links && npm cache clean --force
 
 COPY . .
 

@@ -22,7 +22,8 @@
     "test:dates": "node scripts/date-sweep.mjs"
   },
   "dependencies": {
-    "fubon-neo": "^2.2.2"
+    "fubon-neo": "^2.2.2",
+    "query-string": "file:./compat/query-string"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
