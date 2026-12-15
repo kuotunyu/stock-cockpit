@@ -3,13 +3,11 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { importServer } from "../helpers/test-server.mjs";
-import { compactToday, stockDayAllRow, twseCompanyProfileRow } from "../helpers/fixtures.mjs";
+import { compactToday, misQuoteRow, stockDayAllRow, twseCompanyProfileRow } from "../helpers/fixtures.mjs";
 
 const iso = (compact) => `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
 const today = compactToday();
-const yesterdayDate = new Date(`${iso(today)}T00:00:00+08:00`);
-yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
-const yesterday = `${yesterdayDate.getUTCFullYear()}${String(yesterdayDate.getUTCMonth() + 1).padStart(2, "0")}${String(yesterdayDate.getUTCDate()).padStart(2, "0")}`;
+const yesterday = compactToday(-1);
 const epochSeconds = (compact, time = "13:30:00") => Math.floor(Date.parse(`${iso(compact)}T${time}+08:00`) / 1000);
 
 const { mod, mock, dataDir } = await importServer({
@@ -17,11 +15,23 @@ const { mod, mock, dataDir } = await importServer({
     { match: /openapi\.twse\.com\.tw\/v1\/exchangeReport\/STOCK_DAY_ALL/, reply: [
       stockDayAllRow({ code: "2330", name: "台積電", close: 100, dateOff: 0 }),
       stockDayAllRow({ code: "2317", name: "鴻海", close: 200, dateOff: 0 }),
+      ...["1101", "1102", "1103", "1104"].map(code => stockDayAllRow({ code, dateOff: -1 })),
       // 官方整批列的 Change 可能是 "--"（當日無漲跌可算）→ 正規化後 previousClose 是 null。
       { ...stockDayAllRow({ code: "2454", name: "聯發科", close: 300, dateOff: 0 }), Change: "--" },
     ] },
     { match: /tpex\.org\.tw\/openapi\/v1\/tpex_mainboard_daily_close_quotes/, reply: [] },
-    { match: /mis\.twse\.com\.tw\/stock\/api\/getStockInfo/, reply: { msgArray: [] } },
+    { match: /mis\.twse\.com\.tw\/stock\/api\/getStockInfo/, reply: { msgArray: [
+      misQuoteRow({ code: "1101", z: 110 }),
+      misQuoteRow({ code: "1102" }),
+      misQuoteRow({ code: "1103", y: 102, o: 103, h: 112, l: 101, v: 42 }),
+      misQuoteRow({ code: "1104" }),
+    ] } },
+    { match: /query1\.finance\.yahoo\.com.*110[23]\.TW/, reply: {
+      chart: { result: [{ meta: {
+        regularMarketPrice: 111, regularMarketTime: epochSeconds(today), chartPreviousClose: 100,
+      } }] },
+    } },
+    { match: /query1\.finance\.yahoo\.com.*1104/, reply: { chart: { result: [] } } },
     { match: (url) => url.hostname === "query1.finance.yahoo.com" && url.pathname.includes("2330.TW"), reply: {
       chart: { result: [{ meta: {
         regularMarketPrice: 150, regularMarketTime: epochSeconds(yesterday), chartPreviousClose: 98,
@@ -52,6 +62,39 @@ const { mod, mock, dataDir } = await importServer({
 after(async () => {
   mock.restore();
   await rm(dataDir, { recursive: true, force: true });
+});
+
+test("MIS 僅在日期有效且相同時借用整批欄位，支援民國日期", () => {
+  const daily = mod.normalizeDailyTwse({ ...stockDayAllRow({ code: "1101" }), Date: "1151231" });
+  const mis = misQuoteRow({ code: "1101", z: 110 });
+  const same = mod.normalizeMisQuote({ ...mis, d: "20261231" }, daily);
+  assert.deepEqual([same.previousClose, same.volumeLots, same.transactions], [99, 1500, 1000]);
+  for (const d of ["20270101", "", "20261301"]) {
+    const q = mod.normalizeMisQuote({ ...mis, d }, daily);
+    assert.deepEqual([q.previousClose, q.volumeLots, q.transactions], [null, null, null]);
+  }
+});
+
+test("MIS 今日成交缺欄時，不得沿用昨日整批的基準與量價", async () => {
+  const [q] = (await mod.getQuotes(["1101"])).quotes;
+  assert.equal(q.price, 110);
+  for (const key of ["previousClose", "change", "changePct", "volumeLots", "transactions", "open", "high", "low"]) {
+    assert.equal(q[key], null, key);
+  }
+});
+
+test("MIS 今日缺價再用 Yahoo 時，僅併用同日官方欄位", async () => {
+  const [bare, partial] = (await mod.getQuotes(["1102", "1103"])).quotes;
+  assert.deepEqual([bare.price, bare.previousClose, bare.change], [111, 100, 11]);
+  assert.deepEqual([bare.volumeLots, bare.transactions], [null, null]);
+  assert.deepEqual([partial.previousClose, partial.change, partial.volumeLots], [102, 9, 42]);
+  assert.deepEqual([partial.open, partial.high, partial.low, partial.transactions], [103, 112, 101, null]);
+});
+
+test("MIS 與 Yahoo 都缺價時，備援收盤保留自己的日期", async () => {
+  const [q] = (await mod.getQuotes(["1104"])).quotes;
+  assert.deepEqual([q.rawDate, q.price, q.priceStale], [yesterday, 100, true]);
+  assert.ok(q.asOf.startsWith(iso(yesterday).replaceAll("-", "/")));
 });
 
 test("Yahoo 舊交易日不得覆蓋官方今日基準或升格 realtime", async () => {

@@ -3955,6 +3955,11 @@ function normalizeDailyTpex(row) {
 }
 
 function normalizeMisQuote(row, fallback) {
+  const misDate = row.d || row["^"] || "";
+  const day = toCompactDate(misDate);
+  const sameDay = isValidCompactCalendarDate(day)
+    && day === toCompactDate(fallback?.rawDate || fallback?.asOf || "");
+  const daily = sameDay ? fallback : null;
   // z＝最新成交價、pz/oz＝試撮/參考價。三者皆無代表「目前沒有即時成交價」，
   // 這時只能退回用官方收盤價(fallback.price)當顯示值——但那不是真的現價，也不該算成「0% 平盤」。
   // 標記 priceStale，前端才能誠實顯示「暫無即時成交（顯示收盤價）」而非綠/紅/灰的假漲跌。
@@ -3962,10 +3967,10 @@ function normalizeMisQuote(row, fallback) {
   const fallbackPrice = parsePositivePrice(fallback?.price);
   const price = livePrice ?? fallbackPrice;
   const priceStale = livePrice == null && fallbackPrice !== null;
-  const previousClose = parsePositivePrice(row.y) ?? parsePositivePrice(fallback?.previousClose);
-  const change = price !== null && previousClose !== null ? price - previousClose : fallback?.change ?? null;
+  const previousClose = parsePositivePrice(row.y) ?? parsePositivePrice(daily?.previousClose);
+  const change = price !== null && previousClose !== null ? price - previousClose : daily?.change ?? null;
   const exchange = row.ex === "otc" ? "TPEx" : "TWSE";
-  const date = formatDate(row.d || row["^"] || fallback?.rawDate);
+  const date = formatDate(misDate);
   const time = row.t || row.ot || row["%"] || "";
   const misOpen = parsePositivePrice(row.o);
   const misHigh = parsePositivePrice(row.h);
@@ -3973,6 +3978,10 @@ function normalizeMisQuote(row, fallback) {
   const officialIntraday = date && [misOpen, misHigh, misLow].every(Number.isFinite)
     ? { date, open: misOpen, high: misHigh, low: misLow, current: livePrice }
     : null;
+  // 只能顯示舊收盤時，整筆保留收盤交易日，不能冠上本輪 MIS 的時間。
+  if (priceStale && !sameDay) {
+    return { ...fallback, priceStale: true, officialIntraday };
+  }
   return {
     code: cleanCode(row.c || fallback?.code),
     name: row.n || fallback?.name || "",
@@ -3983,15 +3992,15 @@ function normalizeMisQuote(row, fallback) {
     price,
     priceStale,
     previousClose,
-    open: misOpen ?? parsePositivePrice(fallback?.open),
-    high: misHigh ?? parsePositivePrice(fallback?.high),
-    low: misLow ?? parsePositivePrice(fallback?.low),
+    open: misOpen ?? parsePositivePrice(daily?.open),
+    high: misHigh ?? parsePositivePrice(daily?.high),
+    low: misLow ?? parsePositivePrice(daily?.low),
     change,
-    changePct: change !== null && previousClose ? (change / previousClose) * 100 : fallback?.changePct ?? null,
+    changePct: change !== null && previousClose ? (change / previousClose) * 100 : daily?.changePct ?? null,
     unitLots: parseNumber(row.s),
-    volumeLots: parseNumber(row.v) ?? fallback?.volumeLots ?? null,
-    transactions: fallback?.transactions ?? null,
-    rawDate: row.d || fallback?.rawDate,
+    volumeLots: parseNumber(row.v) ?? daily?.volumeLots ?? null,
+    transactions: daily?.transactions ?? null,
+    rawDate: misDate,
     officialIntraday,
   };
 }
@@ -7861,9 +7870,11 @@ async function getQuotes(codes) {
   }
 
   const realtimeQuotes = new Map();
+  const misRowsByCode = new Map();
   for (const row of realtimeRows) {
     const code = cleanCode(row.c);
     if (code) {
+      misRowsByCode.set(code, row);
       realtimeQuotes.set(code, normalizeMisQuote(row, fallbackQuotes.get(code)));
     }
   }
@@ -7881,7 +7892,12 @@ async function getQuotes(codes) {
       const ref = fallbackQuotes.get(code);
       const y = await fetchYahooQuote(code, ref?.exchange);
       if (!y || !Number.isFinite(y.price) || y.rawDate !== toTaipeiCompactDate()) return;
-      const base = realtimeQuotes.get(code) || ref || {};
+      // 回到原始 MIS 列，避免把顯示用的舊收盤混入 Yahoo 的當日報價。
+      const row = misRowsByCode.get(code);
+      const todayClose = toCompactDate(ref?.rawDate || ref?.asOf || "") === y.rawDate ? ref : null;
+      const base = row && toCompactDate(row.d || row["^"] || "") === y.rawDate
+        ? normalizeMisQuote(row, todayClose)
+        : ref || {};
       // base 可能是「前一交易日」的整批收盤（盤中 STOCK_DAY_ALL 還沒推進，且 MIS 這輪沒回這檔）。
       // 那份 previousClose 是「前前一個交易日」的收盤，拿來配今天的 Yahoo 價會把漲跌算成兩天份。
       const baseDate = toCompactDate(base.rawDate || base.asOf || "");
@@ -7900,6 +7916,7 @@ async function getQuotes(codes) {
         && toCompactDate(base.officialIntraday.date) === y.rawDate;
       realtimeQuotes.set(code, {
         ...base,
+        name: base.name || ref?.name || "",
         source: "Yahoo Finance 即時",
         sourceKind: "realtime",
         asOf: y.asOf,
