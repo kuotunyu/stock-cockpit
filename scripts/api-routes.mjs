@@ -16,10 +16,11 @@ export const AUTH_LABELS = {
   admin: "需管理者",
 };
 
+// 讀取與寫入的登入要求不同時，路由用 authLabel 寫明；它只給這份清單用，派發器仍只看 auth。
 export function renderApiRoutesMarkdown(routes) {
   const rows = [...routes]
     .sort((a, b) => a.path.localeCompare(b.path))
-    .map((route) => `| \`${route.methods.join("`、`")}\` | \`${route.path}\` | ${AUTH_LABELS[route.auth]} |`);
+    .map((route) => `| \`${route.methods.join("`、`")}\` | \`${route.path}\` | ${route.authLabel || AUTH_LABELS[route.auth]} |`);
   return ["| 方法 | 路徑 | 登入 |", "|---|---|---|", ...rows].join("\n");
 }
 
