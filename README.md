@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/kuotunyu/stock-cockpit/actions/workflows/ci.yml/badge.svg)](https://github.com/kuotunyu/stock-cockpit/actions/workflows/ci.yml)
 ![Node.js 22/24](https://img.shields.io/badge/Node.js-22%20%7C%2024-339933?logo=nodedotjs&logoColor=white)
-![Dependencies](https://img.shields.io/badge/Runtime%20Deps-1-purple)
+![Dependencies](https://img.shields.io/badge/Runtime%20Deps-2-purple)
 ![PWA](https://img.shields.io/badge/PWA-Offline%20Shell-orange)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-本專案為無框架 (Framework-less) 實作之台股看盤終端與策略檢驗 Web 系統：整合 TWSE、TPEx 與期交所官方資料源，提供隔日沖與波段選股引擎（含收盤資料前向驗證）、技術分析指標、注意/處置股票看板、自選股與精確交易稅則帳本。後端採用單檔 Node.js 原生 `http` 模組 (`server.mjs`)，前端採用 Vanilla JS 單頁架構 (`app.js`)，執行期僅包含富邦行情 SDK 單一外部依賴。
+本專案為無框架 (Framework-less) 實作之台股看盤終端與策略檢驗 Web 系統：整合 TWSE、TPEx 與期交所官方資料源，提供隔日沖與波段選股引擎（含收盤資料前向驗證）、技術分析指標、注意/處置股票看板、自選股與精確交易稅則帳本。後端以 Node.js 原生 `http` 模組實作，主體在 `server.mjs`，另有少量共用模組；前端採用 Vanilla JS 單頁架構 (`app.js`)，執行期直接依賴只有富邦行情 SDK，以及供它使用的 `query-string` 相容套件 (`compat/query-string`)。
 
 > **免責聲明**：本專案為個人策略研究工具，所有訊號、統計與損益估算僅供參考，不構成任何投資建議或交易要約；實際交易費稅請以證券商對帳單為準。
 
@@ -176,7 +176,7 @@ sequenceDiagram
 | `GET` | `/api/backtest/overnight` | 免登入 |
 | `GET`、`POST`、`DELETE` | `/api/broker/settings` | 需登入 |
 | `POST` | `/api/broker/test` | 需登入 |
-| `GET`、`PUT`、`POST` | `/api/company` | 免登入；登入後帶個人狀態 |
+| `GET`、`PUT`、`POST` | `/api/company` | 讀取免登入；修改需登入 |
 | `GET` | `/api/fundamentals` | 免登入 |
 | `GET` | `/api/health` | 免登入（`REQUIRE_LOGIN=on` 也開放） |
 | `GET` | `/api/institutional` | 免登入 |
@@ -185,7 +185,7 @@ sequenceDiagram
 | `GET` | `/api/market-session` | 免登入 |
 | `GET` | `/api/market/breadth` | 免登入 |
 | `GET` | `/api/markets` | 免登入；登入後帶個人狀態 |
-| `GET`、`POST`、`DELETE` | `/api/notes` | 免登入；登入後帶個人狀態 |
+| `GET`、`POST`、`DELETE` | `/api/notes` | 讀取免登入；新增、刪除需登入 |
 | `GET` | `/api/notes/recent` | 免登入；登入後帶個人狀態 |
 | `GET` | `/api/operational-status` | 免登入 |
 | `GET` | `/api/overnight` | 免登入 |
@@ -241,7 +241,7 @@ npm install
 
 「更多 → 資料來源 → 保存與正式採集狀態」可展開查詢行情讀取、資料保存、兩策略正式採集及歷史待補。保存旗標只反映本程序有沒有尚未恢復的已知失敗，查詢不會試寫磁碟。正式零訊號仍是成功發布；尚無採集證據的原因保持未知，背景補驗受阻不會撤銷已發布清單。待補按全部保存版本的份／筆／批分列，包含尚未到期的觀察；查詢本身不重新選股或啟動補驗。
 
-後端身份在模組載入時固定，指紋涵蓋 `server.mjs`、`portfolio-risk.js`、`verification-evidence.mjs`、`package.json`、`package-lock.json` 的來源快照，並附當時的 Git commit／dirty。它不涵蓋環境設定、實際 node_modules bytes 或 V8 bytecode，也不保證邊更新邊載入時各檔案一致；dirty、無 Git 或 Git 狀態未知時，commit 不能精確代表全部來源。GitHub 比對以啟動時 commit 為起點，不代表磁碟或本分頁已更新。
+後端身份在模組載入時固定，指紋涵蓋 `server.mjs`、`portfolio-risk.js`、`verification-evidence.mjs`、`cache-utils.mjs`、`package.json`、`package-lock.json` 的來源快照（未涵蓋 `date-utils.mjs`），並附當時的 Git commit／dirty。它不涵蓋環境設定、實際 node_modules bytes 或 V8 bytecode，也不保證邊更新邊載入時各檔案一致；dirty、無 Git 或 Git 狀態未知時，commit 不能精確代表全部來源。GitHub 比對以啟動時 commit 為起點，不代表磁碟或本分頁已更新。
 
 前端 `APP_SHELL_VERSION` 是載入 `app.js` 時固定的外殼發行宣告：伺服器送出 `app.js` 與 `sw.js` 時，把原始碼裡的佔位字串換成「所有外殼資產內容雜湊」（`stock1-shell-` 加 12 碼），任何一個外殼資產改了版本就換、Service Worker 快取名跟著換；維護 HTML／CSS／JS 不需要再手動遞增版號。啟動器的 runtime 安裝 stamp 同樣不是完整性認證：它比對 lock metadata、套件版本／入口與實際檔案清單及大小；不替代 npm tarball integrity 或安全稽核。
 
@@ -256,13 +256,13 @@ Copy-Item .env.example .env
 npm run secret
 ```
 
-`npm run secret` 會印一組隨機字串，貼到 `.env` 的 `APP_SECRET=` 後面；`ADMIN_PASSWORD` 也需設定至少 12 字元的強密碼。已有帳號仍須在 App 中修改密碼。停止原本的伺服器並等它完全結束後，再執行：
+`npm run secret` 會印一組隨機字串，貼到 `.env` 的 `APP_SECRET=` 後面；`ADMIN_PASSWORD` 也需設定至少 12 字元的強密碼。範本裡的 `HOST=127.0.0.1` 要刪掉（或改成 `HOST=0.0.0.0`），否則手機連不到。已有帳號仍須在 App 中修改密碼。停止原本的伺服器並等它完全結束後，再執行：
 
 ```powershell
 npm run start:lan
 ```
 
-LAN 啟動會覆寫 `HOST` 為 `0.0.0.0`，並印出手機網址。第一次啟動時 Windows 防火牆可能要求允許存取。
+`HOST` 沒有設定時，LAN 啟動會用 `0.0.0.0`；已設定就照設定值。啟動時會印出手機網址。第一次啟動時 Windows 防火牆可能要求允許存取。
 
 > LAN 模式是純 http：同一個 Wi-Fi 上的任何裝置都能攔到流量，包括登入密碼與 cookie。只在自己信任的網路（家裡）用；咖啡廳、公司 Wi-Fi 不要開。
 
