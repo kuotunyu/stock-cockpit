@@ -127,3 +127,29 @@ test("管理者重設他人密碼 → 對方的標記也要翻面（朋友忘記
   assert.equal(srv.mod.verifyPassword("admin1234", friend.passwordHash), false, "舊密碼要失效");
   assert.equal(srv.mod.verifyPassword("reset-by-admin-2026", friend.passwordHash), true);
 });
+
+test("把密碼設回 admin1234 → 不論從哪條路設，都要標成預設密碼", async () => {
+  // 警告燈只看 passwordSource；標成 user-set，本機就不會再提醒這是 README 公開的那一組。
+  const sourceOf = async (match) => (await srv.mod.loadDb()).users.find(match).passwordSource;
+
+  const reset = await srv.api("/api/admin/users", {
+    method: "PATCH",
+    body: JSON.stringify({ id: "u_legacy", password: "admin1234" }),
+  });
+  assert.equal(reset.status, 200, await reset.text());
+  assert.equal(await sourceOf((user) => user.id === "u_legacy"), "seed-default", "管理者重設");
+
+  const created = await srv.api("/api/admin/users", {
+    method: "POST",
+    body: JSON.stringify({ username: "newcomer", displayName: "新朋友", password: "admin1234" }),
+  });
+  assert.equal(created.status, 201, await created.text());
+  assert.equal(await sourceOf((user) => user.username === "newcomer"), "seed-default", "管理者新增帳號");
+
+  const changed = await srv.api("/api/auth/password", {
+    method: "POST",
+    body: JSON.stringify({ currentPassword: "a-much-better-password", newPassword: "admin1234" }),
+  });
+  assert.equal(changed.status, 200, await changed.text());
+  assert.equal(await sourceOf((user) => user.id === "u_seeded"), "seed-default", "自己改密碼");
+});

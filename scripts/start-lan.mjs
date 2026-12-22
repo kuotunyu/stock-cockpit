@@ -5,8 +5,9 @@
 // 而這個專案的使用者是在 Windows 上手動操作的。
 //
 // 綁到非 loopback 位址時，server.mjs 的 validateStartupSecurity 會強制要求
-// ADMIN_PASSWORD ≥ 12 字元、APP_SECRET ≥ 32 字元（沒設就拒絕啟動）。那是對的：
-// 對外開放的看盤 App 不該還留著預設密碼。這裡在啟動前先把話講清楚，
+// ADMIN_PASSWORD ≥ 12 字元、APP_SECRET ≥ 32 字元（沒設就拒絕啟動）；讀完資料庫後，
+// 還有帳號在用預設密碼也會拒絕啟動。那是對的：對外開放的看盤 App 不該還留著預設密碼。
+// 這裡只看得到環境變數，先把這部分講清楚，
 // 免得只看到一行「安全設定不足」不知道要幹嘛。
 import { networkInterfaces } from "node:os";
 

@@ -256,7 +256,11 @@ Copy-Item .env.example .env
 npm run secret
 ```
 
-`npm run secret` 會印一組隨機字串，貼到 `.env` 的 `APP_SECRET=` 後面；`ADMIN_PASSWORD` 也需設定至少 12 字元的強密碼。範本裡的 `HOST=127.0.0.1` 要刪掉（或改成 `HOST=0.0.0.0`），否則手機連不到。已有帳號仍須在 App 中修改密碼。停止原本的伺服器並等它完全結束後，再執行：
+`npm run secret` 會印一組隨機字串，貼到 `.env` 的 `APP_SECRET=` 後面；`ADMIN_PASSWORD` 也需設定至少 12 字元的強密碼。範本裡的 `HOST=127.0.0.1` 要刪掉（或改成 `HOST=0.0.0.0`），否則手機連不到。
+
+如果之前已經用本機模式啟動過，改 `HOST` 之前先用 `npm start` 登入，到「更多 → 帳號管理」把預設密碼改掉；只設 `ADMIN_PASSWORD` 不會換掉既有帳號的密碼。只要還有帳號沒改掉預設密碼，伺服器就會拒絕以 LAN 模式啟動。
+
+改好後，停止原本的伺服器並等它完全結束後，再執行：
 
 ```powershell
 npm run start:lan
@@ -349,7 +353,7 @@ npm run test:live
    ```
 
    `PORT` 由平台注入（Dockerfile 預設 8080），`HOST` 與 `TZ` 映像已設好。前面若再放 Cloudflare，`TRUST_PROXY` 改 `cloudflare`。
-4. 部署完成後開網域，會直接看到登入畫面（未登入時連行情都不給，這是刻意的）。用 `ADMIN_USERNAME`／`ADMIN_PASSWORD` 登入，**立刻在「更多 → 帳號管理」改一次密碼**。
+4. 部署完成後開網域，會直接看到登入畫面（未登入時連行情都不給，這是刻意的）。用 `ADMIN_USERNAME`／`ADMIN_PASSWORD` 登入，**立刻在「更多 → 帳號管理」改一次密碼**。如果 `/data` 放的是從本機搬來的資料庫，`ADMIN_USERNAME`／`ADMIN_PASSWORD` 不會生效，要用原本的帳號密碼登入；搬之前先在本機把預設密碼改掉，否則伺服器會拒絕啟動。
 5. 在平台的 shell 或本機（把同一組環境變數放進 `.env`）跑 `npm run preflight`，它會列出哪些設定「不改就別上線」（✖）與「上線也行但要知道」（⚠）。
 
 要點與限制：
@@ -387,6 +391,6 @@ SESSION_MAX_AGE_MS= # 登入有效期（毫秒），預設 14 天
 
 伺服器只回應 Host 在允許清單內的請求（其他一律 `421 Misdirected Request`）。這是為了擋 DNS rebinding：瀏覽器裡任何網頁都能把自己的網域指到 127.0.0.1 再打本機 API，Host 是唯一分得出「這是不是你自己開的網址」的線索。
 
-範本預設為本機 HTTP，資料放在專案的 `.data`。**設定 production、綁非 loopback 位址或設定 `PUBLIC_ORIGIN` 時，`ADMIN_PASSWORD` 與 `APP_SECRET` 都必須達到強度要求**，否則拒絕啟動。
+範本預設為本機 HTTP，資料放在專案的 `.data`。**設定 production、綁非 loopback 位址或設定 `PUBLIC_ORIGIN` 時，`ADMIN_PASSWORD` 與 `APP_SECRET` 都必須達到強度要求，資料庫裡也不能還有帳號沒改掉預設密碼**，否則拒絕啟動。
 
 若另行部署 HTTPS 服務，再依部署環境設定 `NODE_ENV=production`、`PUBLIC_ORIGIN`、`COOKIE_SECURE=true`、持久資料目錄與可信代理；不要把 HTTPS cookie 設定直接用在純 HTTP LAN。更換啟動方式前先完整停止舊程序，同一資料目錄只能有一個寫入程序。

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SERVER_PATH } from "../helpers/test-server.mjs";
@@ -194,6 +194,72 @@ test("對外 HOST 搭配強 credentials 可以啟動", async () => {
     await res.text();
   } finally {
     await stopChild(proc).catch(() => {});
+    await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("既有資料庫的帳號還在用預設密碼：對外啟動一律拒絕、本機照常；改完密碼就能對外啟動", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "stock1-exposure-seeded-"));
+  // 環境變數都合格：擋下來的只能是資料庫裡那個帳號。
+  const strongEnv = { dataDir, ADMIN_PASSWORD: STRONG_ADMIN_PASSWORD, APP_SECRET: STRONG_APP_SECRET };
+  let proc = null;
+  try {
+    // 自己在 .env 寫 admin1234 也算預設密碼：判斷看密碼本身，不看是誰設的。
+    proc = spawnStock1({ dataDir, ADMIN_PASSWORD: "admin1234" });
+    await waitForReady(proc);
+    await stopChild(proc);
+
+    const scenarios = [
+      { name: "LAN：綁 0.0.0.0", HOST: "0.0.0.0" },
+      { name: "反向代理：設了 PUBLIC_ORIGIN", PUBLIC_ORIGIN: "https://stocks.example.test" },
+      { name: "production：把本機資料庫搬上雲端", NODE_ENV: "production" },
+    ];
+    for (const { name, ...env } of scenarios) {
+      await t.test(name, async () => {
+        proc = spawnStock1({ ...strongEnv, ...env });
+        const result = await waitForClose(proc);
+        assert.equal(result.code, 1);
+        assert.match(proc.getStderr(), /帳號「admin」仍在使用 README 公開寫著的預設密碼，不能對外啟動/);
+        assert.match(proc.getStderr(), /npm start[\s\S]*更多 → 帳號管理[\s\S]*已拒絕啟動/);
+        assert.doesNotMatch(proc.getStdout(), /Stock1 server:/);
+      });
+    }
+
+    await t.test("舊版把手動設的 admin1234 標成 user-set：照樣拒絕", async () => {
+      const dbPath = join(dataDir, "stock1-db.json");
+      const original = await readFile(dbPath, "utf8");
+      const db = JSON.parse(original);
+      db.users[0].passwordSource = "user-set";
+      await writeFile(dbPath, JSON.stringify(db), "utf8");
+      proc = spawnStock1({ ...strongEnv, HOST: "0.0.0.0" });
+      const result = await waitForClose(proc);
+      assert.equal(result.code, 1);
+      assert.match(proc.getStderr(), /帳號「admin」仍在使用 README 公開寫著的預設密碼/);
+      await writeFile(dbPath, original, "utf8");
+    });
+
+    // 訊息要使用者做的事真的走得通：本機照常啟動（只警告）、登入改密碼、再對外啟動。
+    proc = spawnStock1(strongEnv);
+    const localUrl = `http://127.0.0.1:${await waitForReady(proc)}`;
+    const headers = { "content-type": "application/json" };
+    const login = await fetch(`${localUrl}/api/auth/login`, {
+      method: "POST", headers, body: JSON.stringify({ username: "admin", password: "admin1234" }),
+    });
+    assert.equal(login.status, 200);
+    await login.text();
+    headers.cookie = (login.headers.get("set-cookie") || "").split(";")[0];
+    const changed = await fetch(`${localUrl}/api/auth/password`, {
+      method: "POST", headers, body: JSON.stringify({ currentPassword: "admin1234", newPassword: "changed-in-the-app" }),
+    });
+    assert.equal(changed.status, 200);
+    await changed.text();
+    assert.match(proc.getStderr(), /仍在使用系統自動產生的預設密碼/);
+    await stopChild(proc);
+
+    proc = spawnStock1({ ...strongEnv, HOST: "0.0.0.0" });
+    await waitForReady(proc);
+  } finally {
+    if (proc) await stopChild(proc).catch(() => {});
     await rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }
 });
