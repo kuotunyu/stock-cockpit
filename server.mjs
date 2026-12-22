@@ -62,6 +62,10 @@ const SEEDED_ADMIN_PASSWORD = "admin1234";
 // 所以改用 user.passwordSource 這個持久化欄位回答第二個問題。
 const PASSWORD_SOURCE_SEEDED = "seed-default";
 const PASSWORD_SOURCE_USER = "user-set";
+// 標記看密碼本身，不看是誰設的：手動設回 README 公開的那一組，風險和系統種的一樣。
+function passwordSourceOf(password) {
+  return password === SEEDED_ADMIN_PASSWORD ? PASSWORD_SOURCE_SEEDED : PASSWORD_SOURCE_USER;
+}
 function usesSeededPassword(user) {
   return user?.passwordSource === PASSWORD_SOURCE_SEEDED;
 }
@@ -169,11 +173,34 @@ function clientAddressOf(request) {
   return forwardedClientAddress(request.headers, request.socket?.remoteAddress);
 }
 
+// 對外啟動的判準：production、綁非 loopback 位址，或設了 PUBLIC_ORIGIN。
+// 環境變數（validateStartupSecurity）與資料庫帳號（assertNoSeededPassword）兩道檢查共用。
+function isExposedStart(listenHost) {
+  return process.env.NODE_ENV === "production"
+    || !isLoopbackHost(listenHost)
+    || Boolean(String(process.env.PUBLIC_ORIGIN || "").trim());
+}
+
+// ADMIN_PASSWORD 只在空資料庫建立 admin 時生效，所以環境變數合格不代表既有帳號已換掉預設密碼。
+// 這一道要等 loadDb 之後、listen 之前，直接看資料庫裡的帳號；純本機啟動不擋，只在 ready 後印警告。
+function assertNoSeededPassword(listenHost) {
+  if (!isExposedStart(listenHost)) return;
+  // 舊版會把手動設的 admin1234 標成 user-set，所以除了標記也直接核對密碼。
+  const seededAccounts = dbCache.users.filter((user) => usesSeededPassword(user)
+    || verifyPassword(SEEDED_ADMIN_PASSWORD, user.passwordHash));
+  if (!seededAccounts.length) return;
+  throw new Error(
+    `[Stock1] 帳號「${seededAccounts.map((item) => item.username).join("、")}」仍在使用 README 公開寫著的預設密碼，不能對外啟動。`
+    + "請先在自己的電腦用 npm start 啟動（HOST 用 127.0.0.1、PUBLIC_ORIGIN 留空、NODE_ENV 不要設 production），"
+    + "登入後到「更多 → 帳號管理」改密碼，再對外啟動。"
+    + "只改 ADMIN_PASSWORD 不會換掉既有帳號的密碼。伺服器已拒絕啟動。",
+  );
+}
+
 function validateStartupSecurity(listenHost) {
+  if (!isExposedStart(listenHost)) return;
   const production = process.env.NODE_ENV === "production";
   const publicOrigin = String(process.env.PUBLIC_ORIGIN || "").trim();
-  const externallyReachable = !isLoopbackHost(listenHost) || Boolean(publicOrigin);
-  if (!production && !externallyReachable) return;
 
   const problems = [];
   if (configuredAdminPassword.length < 12 || unsafeExampleSecrets.has(configuredAdminPassword)) {
@@ -2553,8 +2580,8 @@ async function loadDbOnce() {
       displayName: "管理者",
       role: "admin",
       passwordHash: hashPassword(password),
-      // 這一組密碼是系統自己種的還是有人刻意設的——之後只有這個欄位答得出來。
-      passwordSource: usingDefaultAdminPassword ? PASSWORD_SOURCE_SEEDED : PASSWORD_SOURCE_USER,
+      // 是不是預設密碼：警告燈看這個欄位，對外啟動時另外會核對密碼本身。
+      passwordSource: passwordSourceOf(password),
       createdAt: now,
       updatedAt: now,
     };
@@ -3540,7 +3567,9 @@ function isValidUsername(value) {
 // 登入防爆破：同帳號 15 分鐘內失敗 10 次先擋下（429）。
 // 記憶體版、重啟歸零；容量有上限並以 Map 插入順序維護 LRU，避免陌生帳號洪水吃光記憶體。
 // 兩層限流：同帳號 15 分鐘 10 次（防對單一帳號猜密碼），同來源 15 分鐘 50 次（防同一台機器
-// 換帳號輪流猜、或 LAN 上的裝置用 10 次錯誤把 admin 鎖住的阻斷）。兩個 store 同一套實作。
+// 換帳號輪流猜）。兩個 store 同一套實作。
+// 同帳號的鎖定不分來源：任何連得到的裝置都能用 10 次錯誤暫時鎖住某個帳號，同來源 50 次擋不住這件事。
+// 鎖定期間那個帳號不能登入、改密碼或復原個人資料；已登入的 session 照常可用，重啟伺服器會歸零。
 const loginFailures = new Map(); // usernameLower → { count, firstAt }
 const addressFailures = new Map(); // clientAddress → { count, firstAt }
 const LOGIN_FAIL_LIMIT = 10;
@@ -14908,7 +14937,7 @@ async function apiAuthPassword({ request, requestUrl, response, auth }) {
         throw new Error("目前密碼不正確");
       }
       user.passwordHash = hashPassword(newPassword);
-      user.passwordSource = PASSWORD_SOURCE_USER;
+      user.passwordSource = passwordSourceOf(newPassword);
       user.updatedAt = new Date().toISOString();
       // 換密碼後把這個人其他裝置的 session 全登出，只留目前操作中的這個。
       db.sessions = db.sessions.filter((s) => s.userId !== user.id || s.id === session.id);
@@ -15029,8 +15058,7 @@ async function apiAdminUsers({ request, requestUrl, response, auth }) {
           displayName,
           role,
           passwordHash: hashPassword(password),
-          // 管理者手動建立的帳號，密碼是他自己輸入的，不是系統種的。
-          passwordSource: PASSWORD_SOURCE_USER,
+          passwordSource: passwordSourceOf(password),
           createdAt: now,
           updatedAt: now,
         };
@@ -15061,7 +15089,7 @@ async function apiAdminUsers({ request, requestUrl, response, auth }) {
           throw Object.assign(new Error("找不到這個帳號"), { status: 404 });
         }
         currentTarget.passwordHash = hashPassword(password);
-        currentTarget.passwordSource = PASSWORD_SOURCE_USER;
+        currentTarget.passwordSource = passwordSourceOf(password);
         currentTarget.updatedAt = new Date().toISOString();
         // 重設後強制該帳號所有裝置重新登入。
         currentDb.sessions = currentDb.sessions.filter((s) => s.userId !== currentTarget.id);
@@ -16980,6 +17008,7 @@ async function performStart(listenPort, listenHost) {
     // DB（含壞檔恢復）完成後才對外 ready，避免 listener 已開但第一個請求仍在初始化。
     await loadDb();
     if (shutdownRequested) throw startAbortedError();
+    assertNoSeededPassword(listenHost);
     await listenOnce(listenPort, listenHost);
     if (shutdownRequested) {
       await closeHttpServer();
