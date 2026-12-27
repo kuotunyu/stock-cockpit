@@ -4,7 +4,9 @@
 
 **保留節點仍有成本。** 把八組股票的排名完全反轉時，至少得移動 875 列。這一組雖然同步 JavaScript p95 降了 31.1 ms，等到第二次畫面回呼的 p95 卻多了 26.9 ms。這裡分開看程式回傳時間和瀏覽器後續工作，並保留獨立複測結果。
 
-[1,700 筆原始樣本](benchmarks/quote-bulk-18d30aa.json) · [量測程式](../scripts/profile-quote-updates.mjs) · [盤中更新實作](../app.js#L8711) · [前一輪單檔實驗](quote-updates.md)
+[開啟行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html) · [1,700 筆原始樣本](benchmarks/quote-bulk-18d30aa.json) · [量測程式](../scripts/profile-quote-updates.mjs) · [盤中更新實作](../app.js#L8711) · [前一輪單檔實驗](quote-updates.md)
+
+實驗室的「桌機報告」取自下表一般動態效果的總耗時 p95。[核對測試](../tests/backend/lab-results.test.mjs)從 1,200 筆樣本重算 24 個數字。「在此裝置實測」則固定重播一組變化，先算好差異和搬動順序，在精簡清單上各量 3 次取中位數。要重現完整頁面的量測，請用下方的[重現方式](#重現方式)。
 
 ## 三種整批更新
 
@@ -16,7 +18,7 @@
 
 ## 同一次實驗中的原版 → 新版
 
-左側是 [`18d30aa`](https://github.com/kuotunyu/stock-cockpit/tree/18d30aa068dedafdea7d4ee26f357fdb633f2d55)，右側是這次的版本。每組 50 筆，耗時單位為毫秒。總耗時含同步 JS，最後一欄列出超過 300 ms 的次數。
+左側是 [`18d30aa`](https://github.com/kuotunyu/stock-cockpit/tree/18d30aa068dedafdea7d4ee26f357fdb633f2d55)，右側是 [`61de4d7`](https://github.com/kuotunyu/stock-cockpit/tree/61de4d7766ba009f57f851d5abdadf3431af314d)。每組 50 筆，耗時單位為毫秒。總耗時含同步 JS，最後一欄列出超過 300 ms 的次數。
 
 | 檔數 | 動態效果 | 變動情境 | 同步 JS p95 | 總耗時 p50 | 總耗時 p95 | 超過 300 ms |
 | ---: | --- | --- | ---: | ---: | ---: | ---: |
@@ -75,7 +77,7 @@
 
 ## 重現方式
 
-在含本文的版本使用獨立目錄，Git 歷史需要有 [`18d30aa`](https://github.com/kuotunyu/stock-cockpit/tree/18d30aa068dedafdea7d4ee26f357fdb633f2d55)。`--base` 只在測試頁載入該版本的 `app.js` 和 `styles.css`。每行量測都啟動新的 Chromium，最後一行輸出 JSON。
+請在 `61de4d7` 的獨立工作目錄執行。Git 歷史需要有 `18d30aa`，`--base` 只在測試頁載入該舊版的 `app.js` 和 `styles.css`。每行量測都啟動新的 Chromium，最後一行輸出 JSON。
 
 ```sh
 npm ci
