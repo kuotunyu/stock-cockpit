@@ -445,13 +445,9 @@ export async function createBrowserFixture({ scenario, setupFailure } = {}) {
       await context?.tracing.stop({ path: resolve(ARTIFACT_DIR, `setup-${scenario}.zip`) }).catch(() => {});
       traceActive = false;
     }
-    for (const cleanup of [
-      () => page?.close(),
-      () => context?.close(),
-      () => browser?.close(),
-      () => server.close(),
-    ]) {
-      await cleanup().catch(() => {});
+    // launch 失敗時還沒有 page、context 及 browser，仍需釋放已啟動的 server。
+    for (const resource of [page, context, browser, server]) {
+      await resource?.close().catch(() => {});
     }
     throw error;
   }

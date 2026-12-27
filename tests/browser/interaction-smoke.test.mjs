@@ -3,7 +3,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rm, stat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { chromium } from "playwright";
 import { assertExpectedLayout, createBrowserFixture, visibleNav } from "../helpers/browser-fixtures.mjs";
+
+test("Chromium 尚未啟動就失敗時，保留原錯誤並關閉臨時伺服器", async (t) => {
+  const launchError = new Error("找不到瀏覽器執行檔");
+  const originalFetch = globalThis.fetch;
+  let dataDir;
+  t.mock.method(chromium, "launch", async () => {
+    dataDir = process.env.DATA_DIR;
+    throw launchError;
+  });
+  await assert.rejects(createBrowserFixture({ scenario: "populated" }), error => error === launchError);
+  assert.equal(globalThis.fetch, originalFetch);
+  await assert.rejects(stat(dataDir), { code: "ENOENT" });
+});
 
 test("fixture 啟動失敗：保留原錯誤、screenshot/trace 並排空資源", { timeout: 60_000 }, async () => {
   const screenshotPath = resolve("test-results/browser/setup-populated.png");

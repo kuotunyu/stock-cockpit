@@ -72,20 +72,25 @@ jobs:
       # 這個 job 會看起來很健康卻什麼都沒檢查到。所以這裡自己數 skip 數量。
       - name: Run upstream shape checks
         id: live
+        # 明確指定 bash，讓 Actions 開啟 pipefail，避免 tee 成功時掩蓋測試失敗。
+        shell: bash
         run: npm run test:live 2>&1 | tee live-output.txt
 
-      - name: Fail if the check never actually ran
+      - name: Check upstream test counts
         if: always() && steps.live.outcome != 'cancelled'
+        shell: bash
         run: |
-          skipped=$(grep -oP '^ℹ skipped \K\d+' live-output.txt | tail -1)
-          total=$(grep -oP '^ℹ tests \K\d+' live-output.txt | tail -1)
-          echo "上游檢查：共 $total 項，skip $skipped 項"
-          if [ -z "$total" ]; then
-            echo "::error::讀不到測試結果，live 檢查沒有正常執行"
+          if ! total=$(grep -oP '^ℹ tests \K(0|[1-9][0-9]*)$' live-output.txt | tail -1) ||
+             ! skipped=$(grep -oP '^ℹ skipped \K(0|[1-9][0-9]*)$' live-output.txt | tail -1); then
+            echo "::error::上游檢查缺少有效的 tests 或 skipped 摘要"
             exit 1
           fi
-          # 半數以上 skip ＝ 連不上官方，這個 job 的綠燈沒有意義，寧可紅給人看。
-          if [ "$skipped" -gt $(( total / 2 )) ]; then
-            echo "::error::$total 項裡有 $skipped 項因為連不上官方而 skip——這是假綠燈，不是通過"
+          echo "上游檢查：共 $total 項，skip $skipped 項"
+          if (( total == 0 || skipped > total )); then
+            echo "::error::上游檢查總數必須大於零，跳過數不能超過總數"
+            exit 1
+          fi
+          if (( skipped > total / 2 )); then
+            echo "::error::共 $total 項上游檢查，有 $skipped 項跳過，超過半數"
             exit 1
           fi
