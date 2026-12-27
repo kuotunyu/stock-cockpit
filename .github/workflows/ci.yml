@@ -38,6 +38,24 @@ jobs:
           fi
           echo "✅ 版控裡沒有 .data / .env / 憑證檔"
 
+      - name: Verify public demo files
+        shell: bash
+        run: |
+          # 只發布展示檔案。多餘檔案、子目錄和符號連結都要先擋下來。
+          test -d demo && test ! -L demo || exit 1
+          cd demo
+          files=(demo.css demo.js icon.svg index.html poster.jpg stock-cockpit.mp4 traces.json)
+          for file in "${files[@]}"; do
+            test -f "$file" && test ! -L "$file" && test -s "$file" || exit 1
+          done
+          diff -u <(printf '%s\n' "${files[@]}" | LC_ALL=C sort) <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kuotunyu/stock-cockpit'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: demo
+
   # ESLint（2026-09-17 起）：只開「幾乎一定是 bug」的規則（未使用變數、未定義、finally 裡 return、樣板字串裡的無效跳脫…），
   # 沒有風格規則；規則與例外都在 eslint.config.mjs。秒級完成，跟資料守門一樣每次 push 都跑。
   lint:
@@ -131,3 +149,23 @@ jobs:
           path: test-results/browser/
           if-no-files-found: warn
           retention-days: 7
+
+  pages:
+    name: 部署互動示範
+    needs: [no-private-data, lint, test, browser-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'kuotunyu/stock-cockpit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

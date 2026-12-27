@@ -4,6 +4,8 @@
 ![Node.js 22/24](https://img.shields.io/badge/Node.js-22%20%7C%2024-339933?logo=nodedotjs&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+**[開啟互動示範](https://kuotunyu.github.io/stock-cockpit/)** · [看 30 秒操作影片](https://kuotunyu.github.io/stock-cockpit/#video)　免登入，使用合成資料。
+
 這是我寫給自己和朋友的台股看盤工具，可以追蹤自選股、分析 K 線和記錄交易。收盤後，它會保存隔日沖與波段策略的選股清單，等後續交易日再檢驗結果。
 
 **如果隔天才拿到更完整的資料，昨天選中的股票會跟著變嗎？** 系統保留第一次正式發布的名單和當時的計畫。後來的更正另存一版，成績單仍追蹤原本選出的股票。
@@ -28,6 +30,8 @@
 ## 一次選股的兩份清單
 
 假設同一天的波段策略跑了兩次。第二次多選了一檔，連第一檔的計畫價也變了。成績單該用哪一份？
+
+試著[交換兩份清單的發布順序](https://kuotunyu.github.io/stock-cockpit/#replay)，對照每次送入的內容與最後留下的計畫。展示頁重播兩組預先算好的結果，[自動化測試](tests/backend/demo-replay.test.mjs)會用後端的發布函式逐步核對。
 
 | 同一交易日、同一選股版本 | 收到的結果 | 系統如何處理 |
 | --- | --- | --- |
@@ -60,6 +64,7 @@
 下載或 clone 專案後，在根目錄用 Node.js 24 執行以下指令。這組測試直接呼叫後端的發布與統計函式，只用合成資料和臨時目錄，免裝 npm 套件，也不需要券商帳號。
 
 ```sh
+node --test tests/backend/demo-replay.test.mjs
 node --test tests/backend/verification-publication.test.mjs
 node --test tests/backend/verification-population.test.mjs
 node --test tests/backend/verification-review-template.test.mjs
