@@ -241,3 +241,37 @@ test("搜尋加入自選後補抓報價完成的重繪是背景重繪：不得�
   assert.equal(after.stockLoaded, true, "前提：報價補抓完成、6488 進入 stocks（背景回呼確實跑了）");
   assert.equal(after.activeIsCard, true, `補抓完成的重繪後焦點要還在同一檔處置卡，實際 ${after.activeDesc}`);
 });
+
+test("自選工作區只比較連續同源新價，提醒檢查方向、1% 邊界與時間", async () => {
+  const app = await createAppWindow();
+  apps.push(app);
+  const result = JSON.parse(app.evalIn(`(() => {
+    const now = Date.parse("2026-09-07T10:00:00+08:00");
+    const base = {code:"2330", source:"A", sourceKind:"realtime", price:99, asOf:"2026/09/07 10:00:00"};
+    watchLists[1] = new Set(["2330"]);
+    quoteMonitor = newQuoteMonitor("official");
+    isTaiwanMarketSession = () => true;
+    const alert = {code:"2330", price:100, op:">=", active:true};
+    priceAlertsState.alerts = [alert];
+    const read = changes => {
+      const q = {...base, ...changes};
+      recordWatchRound([q], now);
+      return watchInsight(q, now, true);
+    };
+    const first = read({}), moved = read({price:99.5}), repeat = read({price:99.5});
+    const switched = read({source:"B"}), outside = read({price:98.99}), crossed = read({price:101});
+    alert.op = "<=";
+    const down = read({price:101}), wrongSide = read({price:99});
+    const old = read({price:101, asOf:"2026/09/07 09:57:59"});
+    const fresh = read({price:101});
+    alert.active = false;
+    const disabled = read({price:101});
+    return JSON.stringify({first,moved,repeat,switched,outside,crossed,down,wrongSide,old,fresh,disabled});
+  })()`));
+  assert.equal(result.first.nearest.gap, 1);
+  assert.equal(result.moved.delta, 0.5);
+  for (const k of ["first", "repeat", "switched", "fresh"]) assert.equal(result[k].delta, 0, k);
+  for (const k of ["outside", "crossed", "wrongSide", "disabled"]) assert.equal(result[k].nearest, null, k);
+  assert.equal(result.down.nearest.direction, "跌到");
+  assert.deepEqual(result.old, {warning:"舊報價"});
+});

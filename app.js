@@ -2266,6 +2266,9 @@ function clearUserScopedState({ renderNow = true } = {}) {
   notesState.notes = [];
   authScopeGeneration += 1;
   quoteMonitor = newQuoteMonitor(null);
+  watchRound.clear();
+  watchSignalKey = "";
+  el.watchBrief.replaceChildren();
   if (!healthModal.hidden) closeDialogLayer(healthModal);
   watchListWrite.pending = null;
   alertWrite.pending = null;
@@ -4891,7 +4894,62 @@ function getTrackedQuoteCodes() {
   return [...codes];
 }
 
-function stockMatchesWatchFilter(stock, filter = state.watchFilter) {
+// 僅比較同一帳號、同一來源的相鄰前景查詢。走勢圖會省略重複價，不能拿來推算本輪變化。
+let watchRound = new Map();
+let watchSignalKey = "";
+function recordWatchRound(quotes, now = Date.now()) {
+  const next = new Map();
+  if (isTaiwanMarketSession(new Date(now))) {
+    for (const q of quotes) {
+      if (!isInAnyWatchList(q.code)) continue;
+      const price = positivePriceOrNull(q.price);
+      const stamp = Stock1Risk.quoteStamp(q.asOf);
+      if (price === null || q.priceStale || !["realtime", "broker-realtime"].includes(q.sourceKind)
+          || quoteTimeWarning(stamp, now)) continue;
+      const prior = watchRound.get(q.code);
+      const comparable = prior && prior.source === q.source && prior.kind === q.sourceKind
+        && prior.stamp.day === stamp.day && prior.stamp.ms <= stamp.ms && !quoteTimeWarning(prior.stamp, now);
+      next.set(q.code, { stamp, price, source: q.source, kind: q.sourceKind,
+        delta: comparable ? price - prior.price : 0 });
+    }
+  }
+  watchRound = next;
+}
+
+function watchInsight(stock, now, open) {
+  const price = positivePriceOrNull(stock.price);
+  const stamp = Stock1Risk.quoteStamp(stock.asOf);
+  const unavailable = price === null || stock.riskQuote?.price === null;
+  if (!open) return { warning: unavailable ? "缺價" : "" };
+  if (networkOffline || awaitingReconnect || quoteMonitor.failures) return { warning: "待更新" };
+  if (unavailable) return { warning: "缺價" };
+  if (stock.priceStale || stock.sourceKind === "daily-close") return { warning: "收盤" };
+  const warning = quoteTimeWarning(stamp, now);
+  if (warning) return { warning };
+  const round = watchRound.get(stock.code);
+  if (!round || round.price !== price || round.stamp.ms !== stamp.ms || round.source !== stock.source || round.kind !== stock.sourceKind) return { warning: "本輪未確認" };
+  let nearest = null;
+  for (const alert of alertsForCode(stock.code)) {
+    const target = positivePriceOrNull(alert.price);
+    if (!alert.active || alert.triggeredAt || target === null || !["<=", ">="].includes(alert.op)) continue;
+    const gap = alert.op === "<=" ? price - target : target - price;
+    if (gap <= 0 || gap > target * 0.01 + 1e-9 || (nearest && gap >= nearest.gap)) continue;
+    nearest = { gap, target, direction: alert.op === "<=" ? "跌到" : "漲到" };
+  }
+  return { delta: round.delta, nearest };
+}
+
+function watchSignals(stocksInList) {
+  const now = new Date();
+  const open = isTaiwanMarketSession(now);
+  return new Map(stocksInList.map(stock => [stock.code, watchInsight(stock, now.getTime(), open)]));
+}
+
+function stockMatchesWatchFilter(stock, filter = state.watchFilter, signals) {
+  if (filter === "moved" || filter === "near" || filter === "review") {
+    const info = signals?.get(stock.code) || watchInsight(stock, Date.now(), isTaiwanMarketSession());
+    return Boolean(filter === "moved" ? info.delta : filter === "near" ? info.nearest : info.warning);
+  }
   if (filter === "up") return stock.change > 0;
   if (filter === "down") return stock.change < 0;
   if (filter === "active") {
@@ -4906,20 +4964,24 @@ function getWatchFilterLabel(filter = state.watchFilter) {
     up: "上漲",
     down: "下跌",
     active: "強波動",
+    moved: "本輪變價",
+    near: "接近提醒",
+    review: "報價待查",
   };
   return labels[filter] || labels.all;
 }
 
-function getWatchStats() {
+function getWatchStats(signals) {
   const activeStocks = getActiveWatchStocks();
-  const visibleStocks = activeStocks.filter((stock) => stockMatchesWatchFilter(stock));
+  const visibleStocks = activeStocks.filter((stock) => stockMatchesWatchFilter(stock, state.watchFilter, signals));
   const upCount = activeStocks.filter((stock) => stock.change > 0).length;
   const downCount = activeStocks.filter((stock) => stock.change < 0).length;
   const activeCount = activeStocks.filter((stock) => stockMatchesWatchFilter(stock, "active")).length;
-  const avgChange = activeStocks.length
-    ? activeStocks.reduce((sum, stock) => sum + stock.change, 0) / activeStocks.length
-    : 0;
-  const strongest = activeStocks.reduce((best, stock) => {
+  const quoted = activeStocks.filter(stock => Number.isFinite(stock.change));
+  const avgChange = quoted.length
+    ? quoted.reduce((sum, stock) => sum + stock.change, 0) / quoted.length
+    : null;
+  const strongest = quoted.reduce((best, stock) => {
     if (!best || stock.change > best.change) return stock;
     return best;
   }, null);
@@ -5110,7 +5172,8 @@ function toggleWatchSelection(code) {
 
 function removeSelectedWatchStocks() {
   const list = watchLists[state.watchList] || watchLists[1];
-  const selectedCodes = [...state.watchSelection].filter((code) => list.has(code));
+  const visible = new Set(filterStocks("watchlist", watchSignals(getActiveWatchStocks())).map(s => s.code));
+  const selectedCodes = [...state.watchSelection].filter((code) => list.has(code) && visible.has(code));
   if (!selectedCodes.length) return 0;
   selectedCodes.forEach((code) => list.delete(code));
   saveWatchLists();
@@ -6421,7 +6484,10 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
   const codes = trackedCodes.join(",");
   const codesKey = codes;
   const source = getSelectedSource();
-  if (quoteMonitor.source !== source) quoteMonitor = newQuoteMonitor(source);
+  if (quoteMonitor.source !== source) {
+    quoteMonitor = newQuoteMonitor(source);
+    watchRound.clear();
+  }
   const monitor = quoteMonitor;
   const started = performance.now();
   monitor.pending = Date.now();
@@ -6451,6 +6517,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
       }
     });
     recordQuoteRound(monitor, quotes, trackedCodes, elapsed);
+    if (monitor === quoteMonitor) recordWatchRound(quotes);
     dataState.mode = payloads[0]?.sourceKey || source;
     dataState.loadedOnce = true;
     dataState.source = [...new Set(payloads.map((payload) => payload.source).filter(Boolean))].join(" + ") || getSelectedSourceLabel();
@@ -6476,6 +6543,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
     if (requestId !== marketDataRequestSeq || source !== getSelectedSource() || codesKey !== getTrackedQuoteCodes().join(",")) return false;
     if (handleAuthRequired(error)) return false;
     monitor.failures++;
+    if (monitor === quoteMonitor) watchRound.clear();
     if (source === "broker") {
       switchToOfficialFallback(error.message || "券商行情失敗", { notify: true, refresh: true });
       return false;
@@ -8410,11 +8478,11 @@ function getSortValue(stock, key, screen = state.screen) {
   return map[key] ?? (Number(stock.total) || 0);
 }
 
-function filterStocks(screen) {
+function filterStocks(screen, signals) {
   let list = [...stocks];
 
   if (screen === "watchlist") {
-    list = getActiveWatchStocks().filter((stock) => stockMatchesWatchFilter(stock));
+    list = getActiveWatchStocks().filter((stock) => stockMatchesWatchFilter(stock, state.watchFilter, signals));
   } else if (screen === "overnight") {
     list = list.filter((stock) => stock.groups.includes("overnight"));
   } else if (screen === "screener") {
@@ -8543,29 +8611,33 @@ function renderSurveillanceBadge(info) {
 }
 
 // 模板和盤中更新共用同一份顯示值。行情物件會原地改寫，這裡只保留已格式化的快照。
-function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSession(new Date(now))) {
+function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSession(new Date(now)), signal) {
   // priceStale 只表示這筆是官方收盤／昨收，不代表漲跌方向消失。
   // 收盤相對昨收仍是有效的台股紅漲綠跌；新鮮度由「收盤」文字揭露。
   const movement = toneFromNet(stock.change);
   const hotChip = Math.abs(stock.change) > 9.7 ? (stock.change >= 0 ? "hot-red" : "hot-green") : "";
   const kbarSignal = stock.signal || signalFromChange(stock.change);
   const quoteChange = formatSignedPercent(stock.change);
-  const reason = getStockReason(stock, screen);
+  const insight = screen === "watchlist" ? signal || watchInsight(stock, now, open) : null;
+  const near = insight?.nearest;
+  const notes = [insight?.delta ? "本輪 " + formatSignedPrice(insight.delta) : "",
+    near ? near.direction + " " + formatQuotePrice(near.target) + " 差 " + formatQuotePrice(near.gap) : ""].filter(Boolean);
+  const reason = notes.length ? notes.join(" · ") : getStockReason(stock, screen);
   const sparkValues = (stock.spark || []).map(Number).filter(Number.isFinite);
   const dayHigh = Number.isFinite(Number(stock.high)) ? Number(stock.high) : (sparkValues.length ? Math.max(...sparkValues) : null);
   const dayLow = Number.isFinite(Number(stock.low)) ? Number(stock.low) : (sparkValues.length ? Math.min(...sparkValues) : null);
   const hasAlert = alertsForCode(stock.code).some((alert) => alert.active);
   const status = stock.priceStale || stock.sourceKind === "daily-close" ? "收盤"
-    : open && ["realtime", "broker-realtime"].includes(stock.sourceKind)
+    : insight?.warning || (open && ["realtime", "broker-realtime"].includes(stock.sourceKind)
       ? quoteTimeWarning(Stock1Risk.quoteStamp(stock.asOf), now) || (/^Yahoo/.test(stock.source) ? "備援" : "")
-      : "";
+      : "");
   const label = ["查看", stock.name, stock.code, hasAlert && "🔔", reason,
     stock.surveillance?.label, surveillanceShortNote(stock.surveillance?.kind), status].filter(Boolean).join(" ");
 
   return {
     code: stock.code, name: stock.name, selected: stock.code === state.selectedCode ? "is-selected" : "",
     hasAlert, status, badge: renderSurveillanceBadge(stock.surveillance),
-    label, reason, kbarClass: `kbar ${kbarSignal}`,
+    label, reason, highlighted: Boolean(notes.length), kbarClass: `kbar ${kbarSignal}`,
     quoteClass: `stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}`,
     chipClass: `price-chip ${hotChip}`, price: formatQuotePrice(stock.price), quoteChange,
     high: formatOptionalNumber(dayHigh), low: formatOptionalNumber(dayLow),
@@ -8593,7 +8665,7 @@ function rowTemplate(stock, screen = state.screen, view = quoteRowView(stock, sc
         <span class="stock-name">
           <strong>${escapeHtml(view.name)}</strong>
           <span>${code}${view.hasAlert ? `<span class="alert-bell" title="已設到價提醒">🔔</span>` : ""}</span>
-          <small class="stock-reason">${escapeHtml(view.reason)}</small>
+          <small class="stock-reason${view.highlighted ? " watch-insight" : ""}">${escapeHtml(view.reason)}</small>
           ${view.badge ? `<span class="surv-line">${view.badge}</span>` : ""}
         </span>
       </button>
@@ -8635,7 +8707,10 @@ function rowTemplate(stock, screen = state.screen, view = quoteRowView(stock, sc
 
 function renderWatchEmptyState() {
   const activeCount = getActiveWatchStocks().length;
-  const title = activeCount ? `${getWatchFilterLabel()}沒有符合的自選股` : `清單 ${state.watchList} 還沒有股票`;
+  if (!activeCount && watchLists[state.watchList]?.size) {
+    return '<div class="empty-state watch-empty-state"><strong>清單已保存，等待載入報價</strong><span>可從上方行情時間查看連線並重新查詢。</span></div>';
+  }
+  const title = activeCount ? `目前沒有符合「${getWatchFilterLabel()}」的股票` : `清單 ${state.watchList} 還沒有股票`;
   const hint = activeCount
     ? "切回「全部」或調整篩選，就能看到完整清單。"
     : "加入常看的股票後，這裡會顯示即時走勢與漲跌狀態。";
@@ -8786,7 +8861,7 @@ function patchScreenerRows(container, list, views) {
   return true;
 }
 
-function renderRows(container, list, screen = state.screen, { live = false } = {}) {
+function renderRows(container, list, screen = state.screen, { live = false, signals } = {}) {
   syncQuoteTableHeader(container);
   if (!list.length) {
     // 還在第一次載入時顯示載入中，避免被誤會成「真的沒有符合的股票」。
@@ -8818,7 +8893,7 @@ function renderRows(container, list, screen = state.screen, { live = false } = {
   // 讓各列之間沒有獨立的空白文字節點，增刪時不留下分隔符。
   const now = new Date();
   const open = isTaiwanMarketSession(now);
-  const views = list.map(stock => quoteRowView(stock, screen, now.getTime(), open));
+  const views = list.map(stock => quoteRowView(stock, screen, now.getTime(), open, signals?.get(stock.code)));
   if (screener && live && patchScreenerRows(container, list, views)) return;
   container.innerHTML = list.map((stock, i) => rowTemplate(stock, screen, views?.[i]).trim()).join("");
   if (screener) {
@@ -13015,64 +13090,48 @@ function syncTabAccessibility() {
   });
 }
 
-function renderWatchBrief() {
+function renderWatchBrief(signals) {
   if (!el.watchBrief) return;
-  const stats = getWatchStats();
-  const filterOptions = [
-    { key: "all", label: "全部", count: stats.activeStocks.length },
-    { key: "up", label: "上漲", count: stats.upCount },
-    { key: "down", label: "下跌", count: stats.downCount },
-    { key: "active", label: "強波動", count: stats.activeCount },
-  ];
+  watchSignalKey = JSON.stringify([...signals]);
+  const stats = getWatchStats(signals);
+  const total = stats.activeStocks.length;
   const strongest = stats.strongest;
-  const strongestTone = strongest ? toneFromNet(strongest.change) : "muted";
-  const avgTone = stats.activeStocks.length ? toneFromNet(stats.avgChange) : "muted";
-  const avgText = stats.activeStocks.length ? formatSignedPercent(stats.avgChange) : "--";
-
+  const filters = [
+    ["all", total], ["up", stats.upCount], ["down", stats.downCount], ["active", stats.activeCount],
+    ...["moved", "near", "review"].map(key => [key, stats.activeStocks.filter(s => stockMatchesWatchFilter(s, key, signals)).length]),
+  ];
+  const hints = {
+    moved: "同一來源連續兩輪的盤中價差，與今日漲跌分開計算。",
+    near: "距未觸發的提醒價 1% 以內，僅採用兩分鐘內的盤中報價。",
+    review: "含缺價及盤中未確認、超過兩分鐘或僅有收盤價的股票。",
+    active: "漲跌幅達 5%、量比達 3 倍或週轉率達 5%。",
+  };
+  const missing = [...(watchLists[state.watchList] || [])].filter(code => !signals.has(code));
   el.watchBrief.innerHTML = `
     <div class="watch-brief-top">
-      <div class="watch-brief-lead">
-        <span>自選股清單 ${state.watchList}</span>
-        <strong>${stats.visibleStocks.length}<small>/ ${stats.activeStocks.length} 檔</small></strong>
-      </div>
-      <div class="watch-brief-stats">
-        <div class="wb-stat">
-          <span>平均漲跌</span>
-          <em class="${avgTone}">${avgText}</em>
-        </div>
-        <div class="wb-stat">
-          <span>最新最強</span>
-          <strong>${strongest ? escapeHtml(strongest.name) : "--"}</strong>
-          <em class="${strongestTone}">${strongest ? escapeHtml(strongest.changeText) : "尚無資料"}</em>
-        </div>
-      </div>
+      <span>顯示 <b>${stats.visibleStocks.length} / ${total}</b> 檔</span>
+      <span>平均 <b class="${toneFromNet(stats.avgChange)}">${total ? formatSignedPercent(stats.avgChange) : "—"}</b></span>
+      ${strongest ? `<span title="${escapeHtml(strongest.name)}">最高 ${escapeHtml(strongest.code)} <b class="${toneFromNet(strongest.change)}">${formatSignedPercent(strongest.change)}</b></span>` : ""}
     </div>
-    <div class="watch-brief-controls">
-      <div class="watch-quick-filters" aria-label="自選股快速篩選">
-        ${filterOptions
-          .map(
-            (option) => `
-              <button class="segment ${state.watchFilter === option.key ? "is-active" : ""}" data-watch-filter="${option.key}" type="button" aria-pressed="${state.watchFilter === option.key}">
-                ${option.label}<span class="segment-count ${option.count === 0 ? "is-zero" : ""}">${option.count}</span>
-              </button>
-            `
-          )
-          .join("")}
-      </div>
-      <p class="watch-brief-hint">按「管理」才會進入刪除模式</p>
+    <div class="watch-quick-filters" role="group" aria-label="自選股快速篩選">
+      ${filters.map(([key,count]) => `
+        <button class="segment ${state.watchFilter === key ? "is-active" : ""}" data-watch-filter="${key}" type="button" aria-pressed="${state.watchFilter === key}">
+          ${getWatchFilterLabel(key)}<span class="segment-count">${count}</span>
+        </button>`).join("")}
     </div>
+    ${hints[state.watchFilter] ? `<p class="watch-brief-hint">${hints[state.watchFilter]}</p>` : ""}
+    ${missing.length ? `<p class="watch-brief-hint watch-missing">尚未載入 ${escapeHtml(missing.join("、"))}，未列入統計</p>` : ""}
   `;
 }
 
-function renderWatchManager() {
-  const activeList = watchLists[state.watchList] || watchLists[1];
-  [...state.watchSelection].forEach((code) => {
-    if (!activeList.has(code)) state.watchSelection.delete(code);
-  });
+function renderWatchManager(signals = watchSignals(getActiveWatchStocks())) {
+  const visible = new Set(filterStocks("watchlist", signals).map(s => s.code));
+  // 本輪變價等條件隨行情改變，離開畫面的股票不可仍在移除名單。
+  for (const code of state.watchSelection) if (!visible.has(code)) state.watchSelection.delete(code);
   const selectedCount = state.watchSelection.size;
-  const visibleCount = filterStocks("watchlist").length;
+  const visibleCount = visible.size;
   renderWatchTabs();
-  renderWatchBrief();
+  renderWatchBrief(signals);
   if (el.watchManageBar) {
     el.watchManageBar.hidden = !state.watchEditMode;
   }
@@ -13185,8 +13244,9 @@ function renderActiveScreen({ live = false } = {}) {
   }
 
   if (state.screen === "watchlist") {
-    renderRows(el.watchRows, filterStocks("watchlist"), "watchlist");
-    renderWatchManager();
+    const signals = watchSignals(getActiveWatchStocks());
+    renderRows(el.watchRows, filterStocks("watchlist", signals), "watchlist", { signals });
+    renderWatchManager(signals);
     renderHoldingsPanel();
     return;
   }
@@ -13947,6 +14007,7 @@ document.addEventListener("click", async (event) => {
     state.watchFilter = watchFilter.dataset.watchFilter;
     clearWatchSelection();
     render();
+    el.watchBrief.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     return;
   }
 
@@ -14637,7 +14698,10 @@ window.setInterval(() => {
   void refreshLiveData();
   void refreshBackgroundPriceAlerts();
   syncQuotePhaseCopy();
-  if (!document.hidden) renderSourceSwitch();
+  if (!document.hidden) {
+    renderSourceSwitch();
+    refreshWatchWarnings();
+  }
 }, 10 * 1000);
 
 document.addEventListener("visibilitychange", () => {
@@ -15611,8 +15675,16 @@ healthModal.addEventListener("click", event => {
 document.getElementById("qhRetry").addEventListener("click", () => {
   if (!networkOffline && !loginGateLocked() && !marketDataController) void loadMarketData({ notify: true });
 });
+function refreshWatchWarnings() {
+  if (state.screen !== "watchlist" || state.watchList === "hold" || document.hidden) return;
+  const signals = watchSignals(getActiveWatchStocks());
+  const key = JSON.stringify([...signals]);
+  if (watchSignalKey !== key) renderLiveDataUpdate();
+}
 window.addEventListener("offline", () => {
   networkOffline = true;
+  watchRound.clear();
+  refreshWatchWarnings();
   renderSourceSwitch();
 });
 window.addEventListener("online", () => {

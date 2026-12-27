@@ -2452,6 +2452,7 @@ button.today-focus-card:focus-visible {
 
 .watch-tabs {
   display: flex;
+  flex-wrap: wrap;
   overflow-x: auto;
   gap: 0;
   padding: 0 0 0 14px;
@@ -2517,116 +2518,41 @@ button.today-focus-card:focus-visible {
   color: var(--orange);
 }
 
-/* 自選股摘要列：兩排、每排「左右兩端」都有實際內容，不留死白——
-   row1＝清單身份(左)＋平均漲跌/今日最強橫排(右)；row2＝篩選鈕(左)＋操作提示(右)。
-   顏色一律用全站 --text/--muted token；「5 / 5 檔」兩段同字級、只用透明度分層。 */
-.watch-brief {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 13px 16px;
-  background: #0f1011;
-  border-bottom: 1px solid #272a2e;
+/* 自選股工作區 */
+.watch-tabs .watch-plan { margin-left: auto; font-size: 15px; color: var(--muted-2); }
+.watch-tabs #watchAdd { margin-left: 0; }
+.watch-brief { padding: 10px 14px; background: #101214; border-bottom: 1px solid var(--line); }
+.watch-brief-top { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted-2); font-size: 15px; }
+.watch-brief-top b { font-family: var(--screener-mono); font-variant-numeric: tabular-nums; }
+.watch-brief-top span:first-child b { color: var(--text); }
+.watch-brief-hint { margin: 8px 0 0; color: var(--muted-2); font-size: var(--fs-note); overflow-wrap: anywhere; }
+.watch-missing, .watch-stock-row .stock-name .watch-insight { color: var(--warn-text); }
+.watch-quick-filters { display: flex; gap: 5px; margin-top: 9px; flex-wrap: wrap; }
+.watch-quick-filters .segment { display: flex; align-items: center; justify-content: center; gap: 5px; flex: 1 1 auto; padding: 6px; min-height: 44px; font-size: 15px; background: #24282c; border: 1px solid var(--line); }
+.watch-quick-filters .segment.is-active { background: var(--orange); color: #130f09; border-color: var(--orange); }
+.watch-quick-filters .segment-count { margin: 0; min-width: 18px; padding: 1px 4px; font-size: 14px; }
+.watch-quick-filters .segment:not(.is-active):nth-child(n+5) .segment-count { color: var(--warn-text); }
+.watch-stock-row .stock-name .alert-bell { display: inline; }
+.watch-stock-row .stock-name .stock-reason { white-space: normal; overflow-wrap: anywhere; }
+.watch-stock-row .quote-stock-open { grid-column: auto; }
+@media (max-width: 760px), (min-width: 1040px) and (max-width: 1380px) {
+  .watch-tabs { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); padding: 0; }
+  .watch-tabs button { grid-column: span 3; min-width: 0; min-height: 44px; font-size: 14px; padding: 2px; justify-content: center; }
+  .watch-tabs button[data-watch-list] { gap: 3px; flex-wrap: wrap; }
+  .watch-tabs button[data-watch-list] em { min-width: 16px; padding: 2px 3px; font-size: 13px; }
+  .watch-tabs .ghost-button, .watch-tabs .watch-plan { grid-column: span 4; width: 100%; margin: 0; font-size: 14px; background: #16181a; border-top: 1px solid var(--line); }
+  .is-holdings .watch-tabs .watch-plan { grid-column: span 12; }
+  .watch-brief { padding: 8px; }
+  .watch-brief-top { gap: 3px 8px; justify-content: space-between; font-size: 13px; }
+  .watch-quick-filters { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); gap: 4px; margin-top: 6px; }
+  .watch-quick-filters .segment { grid-column: span 3; min-width: 0; font-size: 14px; gap: 3px; padding: 3px 1px; flex-wrap: wrap; white-space: normal; }
+  .watch-quick-filters .segment:nth-child(n+5) { grid-column: span 4; }
+  .watch-quick-filters .segment-count { font-size: 13px; min-width: 14px; padding: 1px 2px; }
 }
-
-.watch-brief-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 28px;
-}
-
-.watch-brief-lead {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  white-space: nowrap;
-}
-
-.watch-brief-lead > span {
-  color: var(--muted);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.watch-brief-lead strong {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-family: var(--mono);
-  color: var(--text);
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.watch-brief-lead small {
-  font-size: 26px;
-  font-weight: 500;
-  opacity: 0.72;
-}
-
-.watch-brief-stats {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px 30px;
-}
-
-.wb-stat {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  white-space: nowrap;
-}
-
-.wb-stat span {
-  color: var(--muted);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.wb-stat strong {
-  color: var(--text);
-  font-size: 20px;
-  font-weight: 800;
-}
-
-.wb-stat em {
-  font-style: normal;
-  font-family: var(--mono);
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.watch-brief-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 24px;
-}
-
-.watch-brief-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 15px;
-  font-weight: 500;
-}
-
-.watch-quick-filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.watch-quick-filters .segment {
-  flex: 0 0 auto;
-  padding: 11px 18px;
-  font-size: 18px;
+@media (max-width: 760px) {
+  .watch-stock-row.is-editing { min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .watch-stock-row.is-editing > [role=cell]:last-child { grid-column: 1 / -1; }
+  .watch-stock-row.is-editing .watch-select-box { width: 100%; min-height: 44px; }
 }
 
 .watch-manage-bar {
@@ -7608,10 +7534,6 @@ details[data-overnight-warnings-fold] > .overnight-warning {
     height: 44px;
   }
 
-  .watch-brief-controls {
-    flex-direction: column;
-    align-items: stretch;
-  }
 
   .today-focus-panel > header {
     align-items: start;
@@ -7680,9 +7602,6 @@ details[data-overnight-warnings-fold] > .overnight-warning {
     white-space: normal;
   }
 
-  .watch-brief-stats {
-    gap: 6px 20px;
-  }
 
   .technical-toolbar {
     grid-template-columns: minmax(0, 1fr);
@@ -7807,11 +7726,9 @@ details[data-overnight-warnings-fold] > .overnight-warning {
     min-width: 0;
   }
 
-  .watch-manage-bar,
-  .watch-manage-actions {
-    align-items: stretch;
-    flex-direction: column;
-  }
+  .watch-manage-bar { align-items: stretch; flex-direction: column; padding: 8px; gap: 6px; font-size: 14px; }
+  .watch-manage-actions { display: grid; grid-template-columns: 1fr .72fr 1.35fr; gap: 5px; }
+  .watch-manage-actions button { padding: 2px; font-size: 14px; }
 
   .watch-secondary-action,
   .watch-remove-selected {
@@ -10360,8 +10277,6 @@ details[data-overnight-warnings-fold] > .overnight-warning {
   .refresh-bar { align-items: center; }
   .refresh-bar button { flex: 0 0 auto; white-space: nowrap; min-height: 44px; }
   /* 自選股摘要「最新最強 股名 漲跌」桌機一行 nowrap；手機讓它換行，股名不截斷 */
-  .watch-brief-stats .wb-stat { white-space: normal; flex-wrap: wrap; min-width: 0; max-width: 100%; }
-  .watch-brief-stats .wb-stat strong { min-width: 0; overflow-wrap: anywhere; }
 }
 
 /* ===== 手機明細抽屜（M3，2026-09-13）===== */
@@ -10590,3 +10505,11 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 .quote-health dd, #qhCounts b { margin: 0; font: 700 16px var(--mono, monospace); }
 #qhRetry { width: 100%; min-height: 44px; }
 #qhRetry:disabled { opacity: .55; }
+
+@media (max-width: 360px) {
+  .watch-stock-row, .watch-stock-row.is-editing {
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "main quote" "hl vol" "turn turn";
+  }
+  .watch-stock-row .stock-cell:nth-child(4) { justify-content: flex-end; }
+}

@@ -77,7 +77,7 @@
 
 ### 一千檔同時改價
 
-[開啟行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)，選「排名輪換」。每一檔的名次都變了，但只要把領先的一組移到最後，另外 889 列就不必搬動。程式用[最長遞增子序列](app.js#L8716)找出能保留相對順序的列，再原地更新價量與走勢圖。
+[開啟行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)，選「排名輪換」。每一檔的名次都變了，但只要把領先的一組移到最後，另外 889 列就不必搬動。程式用[最長遞增子序列](app.js#L8791)找出能保留相對順序的列，再原地更新價量與走勢圖。
 
 <a href="https://kuotunyu.github.io/stock-cockpit/lab.html">
   <picture>
