@@ -95,6 +95,27 @@ test('new-order size obeys explicit cash including rounded minimum buy fee and i
   assert.equal(mod.calculateNewPositionSize({ ...base, availableCash: 0 }).shares, 0);
   assert.equal(mod.calculateNewPositionSize({ ...base, availableCash: null }).cashChecked, false);
 });
+test('decimal prices admit exactly funded lots without spending a cent over the cash limit', () => {
+  const base = { capital: 100000, riskPct: 5, entry: 32.2, stop: 31.2, costPolicy: { feeDiscount: 0.6, minFee: 20 } };
+  for (const [unitShares, availableCash, shares, buyFee, requiredCash] of [
+    [1000, 32227, 0, 0, 0],
+    [1000, 32228, 1000, 28, 32228],
+    [1000, 32229, 1000, 28, 32228],
+    [1000, 64454, 1000, 28, 32228],
+    [1000, 64454.99, 1000, 28, 32228],
+    [1000, 64455, 2000, 55, 64455],
+    [1000, 64456, 2000, 55, 64455],
+    [1, 32195.79, 998, 27, 32162.6],
+    [1, 32195.8, 999, 28, 32195.8],
+    [1, 32228, 1000, 28, 32228],
+  ]) {
+    const r = mod.calculateNewPositionSize({ ...base, unitShares, availableCash });
+    assert.deepEqual([r.shares, r.buyFee, r.requiredCash], [shares, buyFee, requiredCash], 'cash ' + availableCash);
+    assert.ok(r.requiredCash <= availableCash);
+  }
+  // Don't round a more precise input down to 32.20 and admit an unaffordable lot.
+  assert.equal(mod.calculateNewPositionSize({ ...base, entry: 32.204, unitShares: 1000, availableCash: 32228 }).shares, 0);
+});
 test('tiny-order minimum fee affects risk limit as well as affordability; invalid costs cannot pass', () => {
   const base = { capital: 1000, riskPct: 1, entry: 100, stop: 99, availableCash: 1000, costPolicy: { feeDiscount: 0.6, minFee: 20 } };
   assert.equal(mod.calculateNewPositionSize(base).shares, 0);

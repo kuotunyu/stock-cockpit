@@ -528,10 +528,16 @@ export async function createBrowserFixture({ scenario, setupFailure } = {}) {
         return selectors.map(selector => ({selector, before: zoom.bases.get(document.querySelector(selector)) || 0}));
       }, {factor, selectors: trackedSelectors});
       await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
-      const measurements = await page.evaluate(tracked => tracked.map(({selector, before}) => ({
-        selector, before,
-        after: Number.parseFloat(getComputedStyle(document.querySelector(selector)).fontSize),
-      })), tracked);
+      const measurements = await page.evaluate(async tracked => {
+        // Polling may have scheduled another reflow during the two frames above.
+        // Read in the same turn that the zoom sheet finishes being reapplied.
+        const zoom = window.__stock1BrowserTextZoom;
+        while (zoom.running) await zoom.running;
+        return tracked.map(({selector, before}) => ({
+          selector, before,
+          after: Number.parseFloat(getComputedStyle(document.querySelector(selector)).fontSize),
+        }));
+      }, tracked);
       for (const item of measurements) {
         assert.ok(item.before > 0, `文字放大目標不存在：${item.selector}`);
         assert.ok(Math.abs(item.after / item.before - factor) < 0.01, `${item.selector} 字級倍率應為 ${factor}x，實際 ${item.after / item.before}`);

@@ -125,7 +125,14 @@
     const budget = capital * riskPct / 100, perShareLoss = entry - stop + entry * 0.00471;
     const buyFee = shares => shares ? Math.max(costPolicy.minFee, Math.round(shares * entry * 0.001425 * costPolicy.feeDiscount)) : 0;
     const initialRisk = shares => shares * perShareLoss + Math.max(0, buyFee(shares) - shares * entry * 0.000855);
-    const cash = shares => shares * entry + buyFee(shares);
+    // Use integer cents for quoted prices so an exactly funded lot fits (32.2 * 1000 > 32200).
+    const entryCents = Math.round(entry * 100);
+    const cash = shares => {
+      const fee = buyFee(shares);
+      const totalCents = shares * entryCents + fee * 100;
+      if (entryCents / 100 === entry && Number.isInteger(fee) && Number.isSafeInteger(totalCents)) return totalCents / 100;
+      return shares * entry + fee;
+    };
     let low = 0, high = Math.min(Math.floor(budget / perShareLoss / unitShares), Math.floor(Number.MAX_SAFE_INTEGER / entry / unitShares));
     while (low < high) {
       const mid = Math.floor((low + high + 1) / 2), shares = mid * unitShares;
