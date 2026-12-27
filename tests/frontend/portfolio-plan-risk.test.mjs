@@ -18,6 +18,26 @@ test('explicit available cash has no implicit capital default and includes buy-f
   app.evalIn('savePositionSizing({availableCash:0})');
   assert.match(app.evalIn('renderPositionSizeStat({entry:100,structuralStop:99})'), /0 股/);
 });
+test('sizing card switches from odd shares to whole lots at the displayed fee-inclusive amounts', () => {
+  app.evalIn('savePositionSizing({capital:100000,riskPct:5})');
+  const field = app.doc.getElementById('swingAvailableCash');
+  const card = app.doc.createElement('div');
+  for (const [cash, quantity, required, fee] of [
+    [32227, '999 股', '32,196', 28],
+    [32228, '1 張', '32,228', 28],
+    [32229, '1 張', '32,228', 28],
+    [64454, '1 張', '32,228', 28],
+    [64455, '2 張', '64,455', 55],
+    [64456, '2 張', '64,455', 55],
+  ]) {
+    field.value = String(cash);
+    field.dispatchEvent(new app.win.Event('input', { bubbles: true }));
+    card.innerHTML = app.evalIn('renderPositionSizeStat({entry:32.2,structuralStop:31.2})');
+    const size = card.querySelector('.swing-stat-odd strong') ?? card.querySelector('strong');
+    assert.equal(size.textContent, quantity, 'cash ' + cash);
+    assert.ok(card.textContent.includes('需款 ' + required + '（含買入手續費 ' + fee + '）'));
+  }
+});
 test('available cash input preserves zero, stays RAM-only and resets on account switch', () => {
   assert.equal(json('!!document.getElementById("swingAvailableCash")'), true);
   app.evalIn(`document.getElementById('swingAvailableCash').value='12345';document.getElementById('swingAvailableCash').dispatchEvent(new Event('input',{bubbles:true}));`);
