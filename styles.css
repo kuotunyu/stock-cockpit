@@ -886,7 +886,6 @@ button.today-focus-card:focus-visible {
 }
 
 .today-focus-card:not(.is-watch) strong em {
-  color: var(--red);
   font-family: var(--mono);
   font-size: 21px;
   font-weight: 700;

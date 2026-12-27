@@ -28,6 +28,57 @@ test('已提交但回應丟失：先 canonical 核對，同一新增意圖不新
   assert.equal(app.evalIn('tradesState.records.length'),1);
 });
 
+for (const [clear, keep, estimate] of [['fee', 'tax', 86], ['tax', 'fee', 300]]) {
+  for (const saved of [false, true]) test(`清空 ${clear} 後斷線：${saved ? '查到已改回估算才確認成功' : '另一分頁新增交易不能當作清空成功'}`, async t => {
+    const app = await fixture(t);
+    const buy = {
+      ...fields, id: 'buy', date: compactToday(-3), tradeDate: compactToday(-3),
+      market: 'TWSE', instrumentType: 'stock', instrumentSource: 'user', session: 'regular',
+      brokerAccountId: 'default', currency: 'TWD', executedAt: '',
+      dayTrade: { status: 'none', matchedShares: 0, pairId: '' },
+    };
+    const sale = {
+      ...buy, id: 'sale', side: 'sell', date: fields.date, tradeDate: fields.date,
+      fee: 0, feeAmountTwd: 0, feeSource: 'broker', tax: 0, taxAmountTwd: 0, taxSource: 'manual',
+    };
+    const baseline = { ok: true, schemaVersion: 2, rev: 1, settings, records: [buy, sale] };
+    app.evalIn(`applyTradesPayload(${JSON.stringify(baseline)});
+      state.screen = 'watchlist'; state.watchList = 'hold';
+      holdingsPlanRiskState.loadAttempted = true; renderHoldingsPanel();`);
+    app.doc.querySelector('[data-trade-edit="sale"]').click();
+    const form = app.doc.querySelector('[data-trade-form]');
+    const input = form.elements[clear + 'AmountTwd'];
+    assert.equal(input.value, '0');
+    input.value = '';
+    input.dispatchEvent(new app.win.Event('input', { bubbles: true }));
+
+    const estimated = { ...sale, [clear]: estimate, [clear + 'AmountTwd']: estimate, [clear + 'Source']: 'estimated' };
+    const requests = [];
+    let body;
+    const originalFetch = app.win.fetch;
+    app.win.fetch = async (url, init) => {
+      if (url !== '/api/trades') return originalFetch(url, init);
+      requests.push(init.method || 'GET');
+      if (init.method === 'PUT') {
+        body = JSON.parse(init.body);
+        throw new Error('response lost');
+      }
+      return reply({ ...baseline, rev: 2, records: saved ? [buy, estimated] : [buy, sale, { ...buy, id: 'other' }] });
+    };
+    form.dispatchEvent(new app.win.Event('submit', { bubbles: true, cancelable: true }));
+    await setImmediate();
+    assert.deepEqual(requests, ['PUT', 'GET']);
+    assert.equal(body.rev, 1);
+    const sent = body.records.find(row => row.id === 'sale');
+    assert.equal(Object.hasOwn(sent, clear + 'AmountTwd'), false);
+    assert.equal(sent[keep + 'AmountTwd'], 0);
+    assert.equal(sent[keep + 'Source'], sale[keep + 'Source']);
+    assert.match(app.win.lastToast, saved ? /交易紀錄已修正/ : /原意圖不同/);
+    assert.equal(app.evalIn('tradesEditingId'), saved ? '' : 'sale');
+    if (!saved) assert.equal(app.doc.querySelector('[data-trade-form]').elements[clear + 'AmountTwd'].value, '');
+  });
+}
+
 test('GET 尚不存在保持未知；手動保存原 rev/ID，409 後確認且不重放新增',async(t)=>{
   const app=await fixture(t);let canonical={ok:true,rev:0,settings,records:[]};const bodies=[];
   app.win.fetch=async(_url,init)=>{

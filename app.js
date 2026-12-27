@@ -1359,7 +1359,7 @@ function renderFocusPickCard(groupKey, pick) {
   return `
     <button class="today-focus-card" ${overnightPickAttributes(pick, groupKey)} type="button">
       <span>${escapeHtml(meta.title)}</span>
-      <strong><span class="focus-pick-name">${escapeHtml(pick.name)}</span><em>${formatSignedPercent(pick.changePct)}</em></strong>
+      <strong><span class="focus-pick-name">${escapeHtml(pick.name)}</span><em class="${toneFromNet(pick.changePct)}">${formatSignedPercent(pick.changePct)}</em></strong>
       <p>${escapeHtml(reason)}</p>
       <small>${escapeHtml(pick.code)} / 分數 ${escapeHtml(String(pick.score ?? "--"))}</small>
     </button>
@@ -3715,6 +3715,13 @@ function tradesIntentMatches(latest, next, baseline) {
     const actual = latest.records?.find(item => item.id === record.id);
     if (JSON.stringify(record) === JSON.stringify(before)) return true;
     if (!actual) return false;
+    // 清空實際費稅時，JSON 會省略來源欄位。另一分頁也可能推進 rev，
+    // 因此還要確認這一筆已改回估算，不能只比對剩下的欄位。
+    if (record.side === 'buy' || record.side === 'sell') {
+      for (const key of ['feeSource', 'taxSource']) {
+        if (['broker', 'manual'].includes(before?.[key]) && !Object.hasOwn(record, key) && actual[key] !== 'estimated') return false;
+      }
+    }
     return Object.keys(record).every(key => {
       if (derived.has(key) || (key.startsWith('fee') && record.feeSource === 'estimated') || (key.startsWith('tax') && record.taxSource === 'estimated')) return true;
       if (before && JSON.stringify(record[key]) === JSON.stringify(before[key])) return true;

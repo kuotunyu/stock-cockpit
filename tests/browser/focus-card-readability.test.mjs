@@ -8,6 +8,34 @@ import { createBrowserFixture, visibleNav } from "../helpers/browser-fixtures.mj
 
 const MOBILE_WIDTHS = [375, 390, 430];
 
+test("隔日沖重點卡的漲、跌、平盤文字顏色與下方清單一致", async () => {
+  const fixture = await createBrowserFixture({ scenario: "populated" });
+  try {
+    const { page } = fixture;
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const changes = await page.evaluate(() => {
+        const groups = overnightState.groups;
+        groups.strongContinuation[0].changePct = 3.03;
+        groups.volumeDanger[0].changePct = -2.51;
+        groups.pullbackReversal[0].changePct = 0;
+        renderOvernightGroups();
+        return [...document.querySelectorAll("button.today-focus-card")].map(card => {
+          const pct = card.querySelector("strong > em");
+          const pick = document.querySelector(`.overnight-pick[data-overnight-code="${card.dataset.overnightCode}"]`);
+          const listed = pick.querySelector(".pick-quote > span:last-child strong");
+          return { text: pct.textContent, color: getComputedStyle(pct).color, listedColor: getComputedStyle(listed).color };
+        });
+      });
+      assert.deepEqual(changes.map(row => row.text), ["▲3.03%", "▼2.51%", "0.00%"]);
+      assert.equal(new Set(changes.map(row => row.color)).size, 3, `${width}px 三種方向應可區分`);
+      for (const row of changes) assert.equal(row.color, row.listedColor, `${width}px ${row.text}`);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("手機重點卡：3 字內股名一行完整，漲幅另起一行不重疊；桌機仍同列兩欄；點卡與回焦不變", { timeout: 120_000 }, async () => {
   const fixture = await createBrowserFixture({ scenario: "populated" });
   try {
