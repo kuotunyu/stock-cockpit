@@ -1,5 +1,7 @@
 # Stock1 測試套件
 
+[儲存耗時分解](../docs/save-cost.md) 以 `node scripts/profile-save.mjs 20 raw pretty` 追蹤合成自選股 PUT。請用 Node.js 24，輸出最後一行為 JSON。診斷程序只在載入伺服器時插入計時點，`compact` 實驗只修改該程序的 JSON 排版。重啟子程序仍使用原版伺服器。`node --test tests/backend/save-cost.test.mjs` 檢查計時位置、樣本排序與報告表格，CI 不跑耗時實驗。
+
 `operational-status` 另驗台北午夜前／後同一 HTTP 投影的今日上限、失敗日與計數保留、GET 無寫入及解除 blocker 後仍須真正成功保存才清旗標。`detail-empty-state` 依實際 `loadedOnce/error` 驗初始等待、離線失敗、完成空資料與有效股票保留；PWA 真離線重開同步核對右側占位。
 
 `measurement-diagnostics` 用確定性小型工作量驗全部 renderer 探針的 `missing`／`not-called`／`measured`、巢狀 raw 樣本、安裝錯誤與 finally 復原；Chromium `measurement-probes` 只跑一輪真 renderer 核對序列化接線。`verification-measurement` 的自建空 DB 與 atomic blocker 只在局部捕獲並斷言已知 admin／unlink 訊息，缺訊息或重複訊息會失敗，未知 stderr 與例外保留。這些診斷修正不要求重跑完整 O08 分組，也不改寫歷史量測。

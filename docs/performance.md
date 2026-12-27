@@ -8,6 +8,8 @@
 
 [逐筆樣本與實驗設定](benchmarks/verification-78c7f8c.json) · [量測程式](../scripts/verification-measurement.mjs) · [核對表格的測試](../tests/backend/verification-report.test.mjs)
 
+後續實驗追蹤了每筆請求從送出到讀完回應的時間，並實測[省略 JSON 縮排能省下多少等待](save-cost.md)。
+
 ## 比較的是哪一段工作？
 
 兩組都使用 [`78c7f8c`](https://github.com/kuotunyu/stock-cockpit/tree/78c7f8cdb3596bf7d623ab3d8635e8191d920502) 的寫入流程，只改變已完成的候選池驗證紀錄如何保存證據。

@@ -5,7 +5,6 @@ import {mkdir, rm, readdir, stat} from 'node:fs/promises';
 import {resolve, dirname, basename, join} from 'node:path';
 import {tmpdir, cpus, totalmem} from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
 import {bootServer} from '../tests/helpers/test-server.mjs';
 import {surveillanceRoutes, fundamentalsRoutes, stockDayAllRow, tpexDailyCloseRow} from '../tests/helpers/fixtures.mjs';
@@ -67,7 +66,7 @@ export function validateMeasurementOptions(days,format) {
 }
 const bytes=x=>Buffer.byteLength(JSON.stringify(x,null,2)+'\n');
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-const timed=async fn=>{const start=performance.now();const value=await fn();return {ms:performance.now()-start,value};};
+const timed=async fn=>{const start=performance.now();const value=await fn();return {start,ms:performance.now()-start,value};};
 const selected=db=>Object.fromEntries(['verificationPublications','verificationCaptures','verificationBenchmarks','tradePlans','watchLists','dataRevs'].map(key=>[key,db[key]]));
 const memory=()=>{const {rss,heapUsed,external,arrayBuffers}=process.memoryUsage();return {rss,heapUsed,external,arrayBuffers};};
 function ownedDirectory(path) {const p=resolve(path);assert.equal(dirname(p),resolve(tmpdir()));assert.ok(basename(p).startsWith('stock1-test-'));return p;}
@@ -79,7 +78,7 @@ async function request(srv,path,init) {const response=await srv.api(path,init);c
 function coldRestart(dataDir,expected) {
   // 真 startServer 包含 O04 identity，前一 writer 必須先 shutdown；只交給 child 自己建立的 temp 路徑。
   ownedDirectory(dataDir);
-  const helper=pathToFileURL(resolve('tests/helpers/test-server.mjs')).href;
+  const helper=new URL('../tests/helpers/test-server.mjs',import.meta.url).href;
   const child=`import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {importServer} from ${JSON.stringify(helper)};
 const t=performance.now();const srv=await importServer({dataDir:${JSON.stringify(dataDir)},env:{UPDATE_CHECK:'off',DISABLE_CLOSE_SCHEDULER:'1'}});
 try {const server=await srv.mod.startServer(0,'127.0.0.1');const readyMs=performance.now()-t;assert.notEqual(server.address().port,5174);const db=await srv.mod.loadDb();
@@ -90,7 +89,7 @@ const hash=createHash('sha256').update(JSON.stringify(value)).digest('hex');asse
   return {...JSON.parse(result.trim().split('\n').at(-1)),processWallMs:performance.now()-start};
 }
 
-async function backendMeasurement(days,format,buildSyntheticDb) {
+export async function backendMeasurement(days,format,buildSyntheticDb,onRound) {
   const srv=await withExpectedFixtureDiagnostic(()=>bootServer({routes:[...surveillanceRoutes({reference:[stockDayAllRow({code:'2330',close:100})],tpexReference:[tpexDailyCloseRow({code:'5347',close:100})]}),...fundamentalsRoutes({}),
     {match:/mis\.twse\.com\.tw/,reply:{msgArray:[]}},
     {match:/query1\.finance\.yahoo\.com/,reply:{chart:{result:[]}}}],env:{UPDATE_CHECK:'off',DISABLE_CLOSE_SCHEDULER:'1'}}),{kind:'admin'});
@@ -138,6 +137,7 @@ async function backendMeasurement(days,format,buildSyntheticDb) {
       assert.equal(s.value.status,200);assert.equal(s.value.body.rev,rev+1);rev=s.value.body.rev;
       assert.equal(r.value.status,200);assert.ok([rev-1,rev].includes(r.value.body.rev));assert.equal(q.value.status,200);
       assert.strictEqual(await m.loadDb(),db);
+      onRound?.(m, i, alonePut, s);
       if(i>=0){for(const [key,value]of Object.entries({saveMs:standaloneSave.ms,summaryComputeMs:sum.ms,personalSaveWithQueueMs:s.ms,readDuringSaveMs:r.ms,quoteDuringSaveMs:q.ms,backgroundCommitMs:bg.ms,queueEntryIncludingDraftCloneMs:queueEntry,rssBytes:memory().rss,heapUsedBytes:memory().heapUsed,externalBytes:memory().external}))raw[key].push(value);
         for(const [key,value]of Object.entries({saveMs:standaloneSave.ms,personalSaveMs:alonePut.ms,readMs:aloneRead.ms,quoteMs:aloneQuote.ms}))isolated[key].push(value);}
     }
