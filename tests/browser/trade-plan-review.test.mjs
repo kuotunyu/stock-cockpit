@@ -1,7 +1,7 @@
 // 手機固定導覽真實 200% 文字：所有七標籤、邊界與內容底部留白。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBrowserFixture,visibleNav} from '../helpers/browser-fixtures.mjs';
+import {apiResponse,createBrowserFixture,visibleNav} from '../helpers/browser-fixtures.mjs';
 test('T11 navigation labels remain distinct at 375px and 200% text', {timeout:90000},async()=>{
  const f=await createBrowserFixture({scenario:'populated'});try{
   const {page}=f;await page.setViewportSize({width:375,height:1000});await f.emulateTextZoom(2,['.bottom-nav .nav-label-wide']);
@@ -94,11 +94,44 @@ test('T11 quote buttons reopen after Escape and retain identity through real pol
  const f=await createBrowserFixture({scenario:'populated'});try{
   const {page}=f;await page.setViewportSize({width:375,height:900});
   for(const screen of ['screener','watchlist']){
-   await visibleNav(page,screen).click();const button=page.locator(`[data-screen-panel=${screen}] .quote-stock-open`).first();await button.waitFor();const code=await button.getAttribute('data-code');
+   await visibleNav(page,screen).click();
+   const row=page.locator(`[data-screen-panel=${screen}] .stock-row[data-code="6488"]`);
+   const button=row.locator('.quote-stock-open');
+   await button.waitFor();
    const open=async()=>{await button.focus();await page.keyboard.press('Enter');await page.locator('#detailPanel.is-open').waitFor({state:'visible'});};
    const close=async()=>{await page.keyboard.press('Escape');await page.locator('#detailPanel.is-open').waitFor({state:'detached'});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.equal(await button.evaluate(n=>n===document.activeElement),true,JSON.stringify(await page.evaluate(()=>({tag:document.activeElement.tagName,role:document.activeElement.getAttribute('role'),code:document.activeElement.dataset.code}))));};
    await open();await close();await open();
-   await page.evaluate(selector=>window.__quoteOpenerBeforePoll=document.querySelector(selector),`[data-screen-panel=${screen}] .quote-stock-open[data-code="${code}"]`);await f.advancePollingCycle();assert.equal(await page.evaluate(()=>window.__quoteOpenerBeforePoll.isConnected),false);await close();
+   const before=await button.elementHandle();
+   const beforeRow=await row.elementHandle();
+   const price=row.locator('.price-chip');
+   assert.equal(await price.innerText(),screen==='screener'?'426':'428');
+   // advancePollingCycle 只等大盤，需要確認同輪個股請求與更新也已結束。
+   const [quotes]=await Promise.all([
+    page.waitForResponse(res=>{const url=new URL(res.url());return url.pathname==='/api/quotes'&&url.searchParams.get('codes')?.split(',').includes('6488');}),
+    f.advancePollingCycle(),
+   ]);
+   await quotes.finished();
+   await page.waitForFunction(()=>!autoRefreshInFlight);
+   if(screen==='screener'){
+    assert.ok(await row.evaluate((node,previous)=>node===previous,beforeRow));
+    assert.ok(await button.evaluate((node,previous)=>node===previous,before));
+    await close();await open();
+    // 同一檔改價後，Escape 仍應回到可操作的按鈕，即使原列已重建。
+    const oldOpener=await button.elementHandle();
+    await page.route(f.server.baseUrl+'/api/quotes?**',route=>{
+     const request=route.request();
+     const {body}=apiResponse(new URL(request.url()),request.method(),'populated');
+     const quote=body.quotes.find(item=>item.code==='6488');
+     if(quote)Object.assign(quote,{price:428,change:13,changePct:3.13});
+     return route.fulfill({json:body});
+    });
+    await page.evaluate(()=>refreshLiveData());
+    assert.equal(await price.innerText(),'428');
+    assert.equal(await oldOpener.evaluate(node=>node.isConnected),false);
+   }else{
+    assert.equal(await before.evaluate(node=>node.isConnected),false);
+   }
+   await close();
    await button.locator('xpath=ancestor::*[@role="row"]').locator('.stock-cell:not(.spark-cell)').last().click();/* M2：走勢圖格在手機藏起來，整列點擊改點最後一個看得見的格 */await page.locator('#detailPanel.is-open').waitFor({state:'visible'});await close();
   }
  }catch(e){await f.captureFailure('t11-fix1-quote-focus');throw e;}finally{await f.close();}

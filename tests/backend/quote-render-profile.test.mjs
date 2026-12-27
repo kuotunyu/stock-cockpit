@@ -86,3 +86,37 @@ test('正式渲染最佳化報告的八組統計與追蹤中位數皆能從逐�
   const rows = (await read('quote-optimization.md')).split(/\r?\n/).filter(line => /^\| (260|1000) \|/.test(line));
   assert.deepEqual(rows.sort(), expected.sort());
 });
+
+test('從 800 筆更新樣本重算增量報告，逐輪核對未變動列的沿用數', async () => {
+  const read = name => readFile(new URL('../../docs/' + name, import.meta.url), 'utf8');
+  const { plan, records, columns } = JSON.parse(await read('benchmarks/quote-updates-7d06440.json'));
+  assert.deepEqual(columns, ['js', 'twoRaf', 'retainedRows']);
+  assert.deepEqual(plan.order, ['260 base', '260 incremental', '1000 incremental', '1000 base']);
+  assert.deepEqual(records.map(r => [r.count, r.mode, r.changed].join(' ')),
+    plan.order.flatMap(group => {
+      const count = Number(group.split(' ')[0]);
+      return [0, 1, count / 10, count].map(changed => group + ' ' + changed);
+    }));
+  const stats = new Map();
+  for (const { count, changed, mode, samples } of records) {
+    assert.equal(samples.length, 50);
+    for (const [js, total, retained] of samples) {
+      assert.ok(total >= js && js > 0);
+      assert.equal(retained, mode === 'base' ? 0 : count - changed);
+    }
+    const js = describeSamples(samples.map(row => row[0]));
+    const frame = describeSamples(samples.map(row => row[1]));
+    stats.set([count, changed, mode].join(' '), [js.p95, frame.p50, frame.p95]);
+  }
+  const expected = [];
+  for (const count of [260, 1000]) {
+    for (const changed of [0, 1, count / 10, count]) {
+      const get = mode => stats.get([count, changed, mode].join(' '));
+      const updated = get('incremental');
+      const deltas = get('base').map((n, i) => n.toFixed(1) + ' → ' + updated[i].toFixed(1));
+      expected.push('| ' + [count, changed, count - changed, ...deltas].join(' | ') + ' |');
+    }
+  }
+  const rows = (await read('quote-updates.md')).split(/\r?\n/).filter(line => /^\| (260|1000) \|/.test(line));
+  assert.deepEqual(rows, expected);
+});

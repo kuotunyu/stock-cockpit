@@ -10303,6 +10303,8 @@ details[data-overnight-warnings-fold] > .overnight-warning {
   .watch-stock-row { min-width: 0; }
   .stock-row .stock-cell { padding: 0; border: 0; justify-content: flex-start; }
   .stock-row .stock-main { grid-area: main; gap: 8px; }
+  /* 手機放大文字後，WebKit 沿用舊節點時可能漏算換行的處置短註。 */
+  .screener-screen .stock-main { grid-template-rows: max-content; }
   .stock-row .quote-value { grid-area: quote; flex-direction: column; align-items: flex-end; text-align: right; }
   .stock-row .stock-cell:nth-child(3) { grid-area: hl; }
   .stock-row .stock-cell:nth-child(4) { grid-area: vol; }

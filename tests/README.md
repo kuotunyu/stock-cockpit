@@ -1,5 +1,7 @@
 # Stock1 測試套件
 
+[行情列表增量更新](../docs/quote-updates.md) 用 `node scripts/profile-quote-updates.mjs 260` 或 `1000` 量測四種變動比例。加上 `--base` 會讀取本機 Git 歷史中 `7d06440` 的 app.js。用 `node --test tests/backend/quote-render-profile.test.mjs` 重算表格，另有 `tests/frontend/quote-incremental.test.mjs` 和 `tests/browser/quote-incremental.test.mjs` 驗證列內容、順序、按鈕、焦點與提醒草稿。
+
 [行情列表最佳化](../docs/quote-optimization.md) 用 `node scripts/profile-quotes.mjs 260` 或 `1000` 在隔離 Chromium 記錄更新與排序。每組使用獨立程序，JSON 在輸出最後一行。預設使用正式樣式。`--defer` 只供嘗試整列延後，重現[第一輪實驗](../docs/quote-render.md)需用該文指定的原版程式。日常測試透過 `tests/backend/quote-render-profile.test.mjs` 核對兩篇報告，另用 `tests/browser/quote-render-profile.test.mjs` 在 20 列小清單測渲染及追蹤流程。CI 不依機器速度判定通過。
 
 `node --test tests/browser/quote-scroll.test.mjs` 使用 80 列測快速捲動、畫面外更新、焦點和列高，涵蓋 1280／768／375px 與行情文字 100%／200%。安裝 `npx playwright install webkit` 並設定環境變數 `STOCK1_QUOTE_WEBKIT=1` 可以在本機加驗 WebKit。預設 CI 使用 Chromium。

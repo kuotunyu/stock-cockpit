@@ -40,7 +40,7 @@ async function inspectList({ mobile, count, factor }) {
   const start = sheet.cssRules.length;
   const targets = ['.stock-name strong', '.stock-name > span', '.stock-reason', '.surv-tag', '.surv-note',
     '.price-chip', '.quote-change', '.quote-kind', '.metric-stack'];
-  // 跨過手機斷點後先按新欄寬重建，避免拿前一版面的換行結果當作基準。
+  // 跨過手機斷點後先等新欄寬套用，沿用的舊列也必須能正確換行。
   renderLiveDataUpdate();
   await frames();
   const sizes = targets.map(s => parseFloat(getComputedStyle(list.querySelector(s)).fontSize));
@@ -75,6 +75,8 @@ async function inspectList({ mobile, count, factor }) {
     await frames();
     const button = row.querySelector('.quote-stock-open');
     const rect = button.getBoundingClientRect();
+    const main = button.parentElement.getBoundingClientRect();
+    if (rect.top < main.top - 1 || rect.bottom > main.bottom + 1) throw new Error('股名或處置短註超出儲存格 ' + i);
     const graph = row.querySelector('svg');
     if (getComputedStyle(row).contentVisibility !== 'visible' || !rect.width || rect.bottom <= 0 ||
         rect.top >= innerHeight || button.dataset.code !== String(1000 + i)) throw new Error('捲動目標錯誤 ' + i);

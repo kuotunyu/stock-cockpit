@@ -1,8 +1,10 @@
 # 1,000 檔行情更新，為什麼保留畫面外的走勢圖？
 
-**這版把 1,000 檔更新的 p95 從 617.5 ms 降到 438.1 ms，排序從 663.6 ms 降到 435.7 ms。** 桌機 Chromium 這輪合成測試分別少等了 29.1% 和 34.3%。保留全部列和小走勢圖，使用者快速往下捲時仍能比較相鄰股票。
+> 後續的[增量更新實驗](quote-updates.md)另測只有部分股票變動時，可以沿用多少列。本文保留整批重畫時的結果。
 
-[400 筆樣本和 24 次追蹤](benchmarks/quote-optimization-9d7c8f1.json) · [量測程式](../scripts/profile-quotes.mjs) · [捲動測試](../tests/browser/quote-scroll.test.mjs) · [前一輪實驗](quote-render.md)
+**這版把 1,000 檔更新的 p95 從 617.5 ms 降到 438.1 ms，排序從 663.6 ms 降到 435.7 ms。** 桌機 Chromium 這輪合成測試分別少等了 29.1% 和 34.3%。保留全部列和小走勢圖，兩個引擎在快速捲動的取樣位置都能找到報價和走勢圖。
+
+[400 筆樣本和 24 次追蹤](benchmarks/quote-optimization-9d7c8f1.json) · [量測程式](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/scripts/profile-quotes.mjs) · [捲動測試](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/tests/browser/quote-scroll.test.mjs) · [前一輪實驗](quote-render.md)
 
 ## 最快的版本有什麼代價？
 
@@ -10,9 +12,9 @@
 
 - **延後整列**在[第一輪實驗](quote-render.md)只花了 151.3 ms 更新 1,000 檔。但 94px 是最低列高。這批附注意標籤的資料實際每列約 125px，試跑時整張表初始高度約 95,603px，完整排版約 125,172px。每次換掉 DOM，瀏覽器就得重新估計未顯示列的高度。
 - **只延後 SVG**保住了列高。快速捲動時，WebKit 在 520 個取樣點中有 465 次回報中央列的圖形尚未就緒。這是瀏覽器的可見性檢查，無法直接推算使用者看見幾張空白畫面。
-- **保留 SVG，調整繪製順序**是本次採用的方案。在[盤中選股的樣式](../styles.css#L2435)裡，把圖層順序限制在清單內，讓各列的 SVG 排在一般內容之後繪製。它們仍參與排版。手機沿用原來的雙行報價，走勢圖在明細查看。
+- **保留 SVG，調整繪製順序**是本次採用的方案。在[盤中選股的樣式](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/styles.css#L2435)裡，把圖層順序限制在清單內，讓各列的 SVG 排在一般內容之後繪製。它們仍參與排版。手機沿用原來的雙行報價，走勢圖在明細查看。
 
-另外，[行情列模板](../app.js#L8521)直接輸出表格角色、個股按鈕與自選編輯控制項。以前每次更新都走訪即將丟掉的列，插入新內容後又逐列搬動節點。現在只需[同步表頭](../app.js#L8660)，空清單也能正確宣告排序方向。
+另外，[行情列模板](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/app.js#L8521)直接輸出表格角色、個股按鈕與自選編輯控制項。以前每次更新都走訪即將丟掉的列，插入新內容後又逐列搬動節點。現在只需[同步表頭](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/app.js#L8660)，空清單也能正確宣告排序方向。
 
 ## 完整結果
 
@@ -35,7 +37,7 @@
 
 ## 把捲動也列入驗收
 
-在 1,000 檔桌機清單，每次畫面回呼捲 480px，到底再回頂部，每個條件各取 520 次。檢查面板中線上的報價、代號順序與 SVG 可見性。兩個引擎在新版都沒有漏掉取樣點。把第一次觀察整理成[獨立測試](../scripts/profile-quote-scroll.mjs)後再跑一次，以下是兩輪的回呼間隔 p95。
+在 1,000 檔桌機清單，每次畫面回呼捲 480px，到底再回頂部，每個條件各取 520 次。檢查面板中線上的報價、代號順序與 SVG 可見性。兩個引擎在新版都沒有漏掉取樣點。把第一次觀察整理成[獨立測試](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/scripts/profile-quote-scroll.mjs)後再跑一次，以下是兩輪的回呼間隔 p95。
 
 | 瀏覽器引擎 | 第一次，原版 → 新版 | 複測，原版 → 新版 |
 | --- | ---: | ---: |
@@ -44,13 +46,13 @@
 
 **WebKit 的高速捲動在兩輪都比較慢。** Chromium 的改善幅度也沒有穩定重現。這是程式驅動的快速捲動，沒有測量手機實機觸控延遲。
 
-WebKit 原版在中段更新時會捲回最上方。新版[保存盤中選股背景更新前的捲動位置](../app.js#L13113)，桌機保存面板，窄版保存整頁。第 501 列原序更新後，兩個引擎的垂直位移均為 0px。股票換序時保留按鈕焦點所屬的代號，不保證該股仍排在原位。
+WebKit 原版在中段更新時會捲回最上方。新版[保存盤中選股背景更新前的捲動位置](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/app.js#L13113)，桌機保存面板，窄版保存整頁。第 501 列原序更新後，兩個引擎的垂直位移均為 0px。股票換序時保留按鈕焦點所屬的代號，不保證該股仍排在原位。
 
-[瀏覽器回歸測試](../tests/browser/quote-scroll.test.mjs)用較短的 80 列，涵蓋 1280、768、375px 及行情文字 100%／200%。測試長股名、處置短註、收盤標記、快速捲動、畫面外更新走勢、列高與焦點。[模板測試](../tests/frontend/quote-row-markup.test.mjs)另驗隔日沖、自選編輯、到價提醒和特殊字元。
+[瀏覽器回歸測試](https://github.com/kuotunyu/stock-cockpit/blob/7d06440ebd9166c3800e6d40cfb1d80b41dabada/tests/browser/quote-scroll.test.mjs)用較短的 80 列，涵蓋 1280、768、375px 及行情文字 100%／200%。測試長股名、處置短註、收盤標記、快速捲動、畫面外更新走勢、列高與焦點。[模板測試](../tests/frontend/quote-row-markup.test.mjs)另驗隔日沖、自選編輯、到價提醒和特殊字元。
 
 ## 如何重現
 
-準備兩份獨立目錄，分別使用[原版 `9d7c8f1`](https://github.com/kuotunyu/stock-cockpit/tree/9d7c8f1c18646ad66a61b0b3ee78cf756a3e848e) 與包含本文的新版。在兩份目錄各自執行 `npm ci`、`npx playwright install chromium`。按下列順序逐行執行，各程序最後一行為 JSON。
+準備兩份獨立目錄，分別使用[原版 `9d7c8f1`](https://github.com/kuotunyu/stock-cockpit/tree/9d7c8f1c18646ad66a61b0b3ee78cf756a3e848e) 與[當時的新版 `7d06440`](https://github.com/kuotunyu/stock-cockpit/tree/7d06440ebd9166c3800e6d40cfb1d80b41dabada)。在兩份目錄各自執行 `npm ci`、`npx playwright install chromium`。按下列順序逐行執行，各程序最後一行為 JSON。
 
 ```sh
 # 原版

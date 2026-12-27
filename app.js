@@ -2335,7 +2335,7 @@ function clearUserScopedState({ renderNow = true } = {}) {
     // 儲存空間不可用不影響記憶體與畫面清除。
   }
   // render() 只更新目前分頁；私人資料也可能留在已渲染但隱藏的頁面，必須同步清空。
-  [el.watchRows, el.priceAlertBox, el.holdingsPanel, document.getElementById("moreDetail")].forEach((node) => {
+  [el.screenerRows, el.watchRows, el.priceAlertBox, el.holdingsPanel, document.getElementById("moreDetail")].forEach((node) => {
     if (node) node.replaceChildren();
   });
   document.querySelectorAll('.swing-stat-size').forEach(node => node.remove());
@@ -8625,7 +8625,45 @@ function renderListFilterStatus() {
     : "清單篩選（點開查看適用範圍）";
 }
 
-function renderRows(container, list, screen = state.screen) {
+// 報價物件會原地更新，提醒與處置標籤又有各自的來源。比對完整模板輸出，
+// 不另維護一份欄位清單。只記住仍有節點的列，不用代號長期持有舊 DOM。
+const screenerRowHtml = new WeakMap();
+
+function patchScreenerRows(container, list, markup) {
+  const next = new Map(list.map((stock, i) => [stock.code, markup[i]]));
+  if (next.size !== list.length) return false;
+
+  const keep = new Map();
+  const stale = [];
+  for (const row of container.children) {
+    const code = row.dataset.code;
+    if (!code || !screenerRowHtml.has(row) || keep.has(code)) return false;
+    if (screenerRowHtml.get(row) === next.get(code)) keep.set(code, row);
+    else stale.push(row);
+  }
+  if (!keep.size) return false;
+
+  // 先移走失效列，避免一檔從頭排到尾時把中間所有股票也搬一遍。
+  let template;
+  if (keep.size !== next.size) {
+    template = document.createElement("template");
+    template.innerHTML = markup.filter((_, i) => !keep.has(list[i].code)).join("");
+  }
+  for (const row of stale) row.remove();
+  let cursor = container.firstElementChild;
+  for (const [code, html] of next) {
+    let row = keep.get(code);
+    if (!row) {
+      row = template.content.firstElementChild;
+      screenerRowHtml.set(row, html);
+    }
+    if (row === cursor) cursor = cursor.nextElementSibling;
+    else container.insertBefore(row, cursor);
+  }
+  return true;
+}
+
+function renderRows(container, list, screen = state.screen, { live = false } = {}) {
   syncQuoteTableHeader(container);
   if (!list.length) {
     // 還在第一次載入時顯示載入中，避免被誤會成「真的沒有符合的股票」。
@@ -8653,7 +8691,15 @@ function renderRows(container, list, screen = state.screen) {
       : `<div class="empty-state">沒有符合條件的標的</div>`;
     return;
   }
-  container.innerHTML = list.map((stock) => rowTemplate(stock, screen)).join("");
+  const screener = container === el.screenerRows && screen === "screener";
+  // 讓各列之間沒有獨立的空白文字節點，增刪時不留下分隔符。
+  const markup = list.map((stock) => rowTemplate(stock, screen).trim());
+  if (screener && live && patchScreenerRows(container, list, markup)) return;
+  container.innerHTML = markup.join("");
+  if (screener) {
+    let i = 0;
+    for (const row of container.children) screenerRowHtml.set(row, markup[i++]);
+  }
 }
 
 // 空結果和載入中也要同步表頭排序。只處理表頭，不走訪即將被替換的行情列。
@@ -8662,7 +8708,7 @@ function syncQuoteTableHeader(container) {
   if (!table) return;
   table.setAttribute("role", "table");
   table.setAttribute("aria-label", "行情比較");
-  container.setAttribute("role", "rowgroup");
+  if (container.getAttribute("role") !== "rowgroup") container.setAttribute("role", "rowgroup");
   const head = table.querySelector(".table-head");
   head.setAttribute("role", "row");
   for (const item of [...head.children]) {
@@ -12952,7 +12998,7 @@ function syncMobileSortControls(screenEl) {
   }
 }
 
-function renderActiveScreen() {
+function renderActiveScreen({ live = false } = {}) {
   const activeScreen = document.querySelector(`[data-screen-panel="${state.screen}"]`);
   syncMobileSortControls(activeScreen);
   activeScreen?.querySelectorAll(".table-head button").forEach((button) => {
@@ -12982,7 +13028,7 @@ function renderActiveScreen() {
     });
     const screenerHead = document.querySelector('[data-screen-panel="screener"] .screen-head');
     screenerHead?.classList.toggle("is-turnover-mode", state.universe === "turnover");
-    renderRows(el.screenerRows, filterStocks("screener"), "screener");
+    renderRows(el.screenerRows, filterStocks("screener"), "screener", { live });
     renderStrategyInfo();
     return;
   }
@@ -13055,9 +13101,14 @@ function captureLiveFocus() {
 }
 
 function restoreLiveFocus(snapshot) {
-  if (!snapshot || snapshot.element.isConnected) return;
+  if (!snapshot) return;
   const current = document.activeElement;
   if (current && current !== document.body && current !== document.documentElement) return;
+  if (snapshot.element.isConnected) {
+    // insertBefore 搬移同一列時，原按鈕仍在文件內，但焦點可能已經掉到 body。
+    if (snapshot.scopeId === "screenerRows") snapshot.element.focus({ preventScroll: true });
+    return;
+  }
 
   let replacement = snapshot.id ? document.getElementById(snapshot.id) : null;
   if (!replacement && snapshot.data.length) {
@@ -13100,7 +13151,7 @@ function render({ preserveLiveDrafts = false, restoreFocus = false } = {}) {
     }
   }
   updateActiveNav();
-  if (!preserveActiveScreen) renderActiveScreen();
+  if (!preserveActiveScreen) renderActiveScreen({ live: preserveLiveDrafts });
   renderListFilterStatus();
   renderMarketPill();
   renderDataStatus();

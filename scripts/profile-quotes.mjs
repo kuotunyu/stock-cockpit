@@ -116,10 +116,13 @@ async function measure({ count, warmup, repeats, trace }) {
         await frame();
         const ready = performance.now();
         if (trace) performance.mark(label + '-end');
+        verify(direction);
+        // 第一輪暖機有部分平盤列保持原價，走增量更新，沒有整表 setter 計時點。
+        // 只有實際採樣的全表變動與排序才應要求每個計時點都存在。
+        if (i < warmup) continue;
         const edges = [start, m.header, m.headerEnd, m.dom, m.domEnd, end, ready];
         if (!edges.every((n, j) => Number.isFinite(n) && (!j || n >= edges[j - 1]))) throw new Error('時間戳缺漏或倒序');
-        verify(direction);
-        if (i >= warmup) samples[action].push({
+        samples[action].push({
           js: end - start, twoRaf: ready - start, header: m.headerEnd - m.header,
           template: m.dom - m.headerEnd, dom: m.domEnd - m.dom,
         });
