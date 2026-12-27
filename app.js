@@ -2267,6 +2267,7 @@ function clearUserScopedState({ renderNow = true } = {}) {
   authScopeGeneration += 1;
   quoteMonitor = newQuoteMonitor(null);
   watchRound.clear();
+  pulseRound = null;
   watchSignalKey = "";
   el.watchBrief.replaceChildren();
   if (!healthModal.hidden) closeDialogLayer(healthModal);
@@ -2301,6 +2302,7 @@ function clearUserScopedState({ renderNow = true } = {}) {
   window.clearTimeout(alertSyncTimer);
   alertSyncTimer = 0;
   priceAlertsState.alerts = [];
+  alertFilter = "all";
   priceAlertsState.loaded = false;
   priceAlertsState.rev = 0;
   alertMutationVersion = 0;
@@ -2757,7 +2759,7 @@ function removePriceAlert(id) {
 function playAlertBeep() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
+    if (!Ctx) return false;
     const ctx = new Ctx();
     const beep = (at, freq) => {
       const osc = ctx.createOscillator();
@@ -2774,8 +2776,9 @@ function playAlertBeep() {
     beep(0, 880);
     beep(0.28, 1174);
     window.setTimeout(() => ctx.close().catch(() => {}), 900);
+    return true;
   } catch {
-    // 音效失敗不影響 toast 提醒
+    return false;
   }
 }
 
@@ -2865,11 +2868,11 @@ async function requestPriceAlertNotifications({ silent = false } = {}) {
   }
 }
 
-function notifyPriceAlert(alert, title, body) {
+function notifyPriceAlert(alert, title, body, { test = false } = {}) {
   if (priceAlertNotificationPermission() !== "granted") return false;
   // 使用者正在看這個畫面時，toast＋音效就夠了；再跳一個系統通知只是重複吵人。
   // hasFocus() 一起看，是為了涵蓋「分頁沒隱藏、但視窗被別的視窗蓋住」的情況。
-  if (!document.hidden && document.hasFocus?.() !== false) return false;
+  if (!test && !document.hidden && document.hasFocus?.() !== false) return false;
   try {
     // tag 用 alert id：同一筆提醒重複觸發會取代舊通知，不同筆則各自顯示，不會被併成一則。
     const notification = new window.Notification(title, {
@@ -4686,6 +4689,10 @@ function resolveDetailPanelOpener(trigger) {
   // 開明細前會重繪目前清單，原本被點的卡片因此可能已離開 DOM。
   // 依它的穩定 data 契約找回新節點，Escape 才能回到使用者剛才的位置。
   if (trigger.matches(".search-result")) return el.searchOpen;
+  if (trigger.matches("[data-alert-stock]")) {
+    return [...document.querySelectorAll("[data-alert-id]")].find(button => button.dataset.alertId === trigger.dataset.alertId)
+      || document.querySelector("[data-alert-filter]") || el.searchOpen;
+  }
   const code = normalizeStockCodeInput(
     trigger.dataset.noteOpen
       || trigger.dataset.overnightCode
@@ -4901,7 +4908,6 @@ function recordWatchRound(quotes, now = Date.now()) {
   const next = new Map();
   if (isTaiwanMarketSession(new Date(now))) {
     for (const q of quotes) {
-      if (!isInAnyWatchList(q.code)) continue;
       const price = positivePriceOrNull(q.price);
       const stamp = Stock1Risk.quoteStamp(q.asOf);
       if (price === null || q.priceStale || !["realtime", "broker-realtime"].includes(q.sourceKind)
@@ -4914,9 +4920,10 @@ function recordWatchRound(quotes, now = Date.now()) {
     }
   }
   watchRound = next;
+  roundReceivedAt = now;
 }
 
-function watchInsight(stock, now, open) {
+function quoteRoundStatus(stock, now, open) {
   const price = positivePriceOrNull(stock.price);
   const stamp = Stock1Risk.quoteStamp(stock.asOf);
   const unavailable = price === null || stock.riskQuote?.price === null;
@@ -4928,15 +4935,18 @@ function watchInsight(stock, now, open) {
   if (warning) return { warning };
   const round = watchRound.get(stock.code);
   if (!round || round.price !== price || round.stamp.ms !== stamp.ms || round.source !== stock.source || round.kind !== stock.sourceKind) return { warning: "本輪未確認" };
+  return { delta: round.delta };
+}
+
+function watchInsight(stock, now, open) {
+  const status = quoteRoundStatus(stock, now, open);
+  if (!open || status.warning) return status;
   let nearest = null;
   for (const alert of alertsForCode(stock.code)) {
-    const target = positivePriceOrNull(alert.price);
-    if (!alert.active || alert.triggeredAt || target === null || !["<=", ">="].includes(alert.op)) continue;
-    const gap = alert.op === "<=" ? price - target : target - price;
-    if (gap <= 0 || gap > target * 0.01 + 1e-9 || (nearest && gap >= nearest.gap)) continue;
-    nearest = { gap, target, direction: alert.op === "<=" ? "跌到" : "漲到" };
+    const distance = pendingDistance(alert, stock.price);
+    if (distance?.near && (!nearest || distance.gap < nearest.gap)) nearest = distance;
   }
-  return { delta: round.delta, nearest };
+  return { delta: status.delta, nearest };
 }
 
 function watchSignals(stocksInList) {
@@ -6184,6 +6194,82 @@ function renderMobileSettingsPanel() {
     </div>`;
 }
 
+// 只在畫面收到新一輪資料時提示一次。漲跌幅仍代表全日，底色方向只比較前一輪。
+let pulseRound = null;
+let roundReceivedAt = 0;
+function pulseChangedQuotes() {
+  if (pulseRound === watchRound) return;
+  pulseRound = watchRound;
+  if (!watchRound.size || document.hidden || networkOffline || awaitingReconnect || Date.now() - roundReceivedAt > 2000 ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rows = state.screen === "screener" ? el.screenerRows : state.screen === "watchlist" && state.watchList !== "hold" ? el.watchRows : null;
+  if (!rows) return;
+  for (const row of rows.children) {
+    const delta = watchRound.get(row.dataset.code)?.delta;
+    if (!delta) continue;
+    const chip = row.querySelector(".price-chip");
+    chip?.animate?.([
+      { boxShadow: "0 0 0 2px " + (delta > 0 ? "var(--red)" : "var(--green)") },
+      { boxShadow: "0 0 0 5px transparent" },
+    ], { duration: 1100, easing: "ease-out" });
+  }
+}
+
+function pendingDistance(alert, price) {
+  const target = positivePriceOrNull(alert.price);
+  if (!alert.active || alert.triggeredAt || target === null || !["<=", ">="].includes(alert.op)) return null;
+  const gap = alert.op === "<=" ? price - target : target - price;
+  if (gap <= 0) return null;
+  return { gap, target, near: gap <= target * 0.01 + 1e-9, direction: alert.op === "<=" ? "跌到" : "漲到" };
+}
+
+let alertFilter = "all";
+function alertCenterEntry(alert, stock, now, open) {
+  if (alert.triggeredAt) return { alert, stock, group: "done", text: "已觸發 · " + formatLocalTime(alert.triggeredAt) };
+  if (!alert.active) return { alert, stock, group: "paused", text: "已停止" };
+  const warning = !stock ? "等待報價" : !open ? "非盤中" : quoteRoundStatus(stock, now, open).warning;
+  const distance = !warning && pendingDistance(alert, stock.price);
+  const text = warning || (distance
+    ? "現價 " + formatQuotePrice(stock.price) + " · 距目標 " + formatQuotePrice(distance.gap) + " 元"
+    : "等待下一筆有效報價");
+  return { alert, stock, group: distance?.near ? "near" : "waiting", text, gap: distance?.gap ?? Infinity };
+}
+
+function renderAlertCenter() {
+  const now = new Date();
+  const open = isTaiwanMarketSession(now);
+  const byCode = new Map(stocks.map(s => [s.code, s]));
+  const entries = priceAlertsState.alerts.map(a => alertCenterEntry(a, byCode.get(a.code), now.getTime(), open));
+  const rank = { near: 0, waiting: 1, done: 2, paused: 3 };
+  entries.sort((a,b) => rank[a.group] - rank[b.group] || (a.group === "done"
+    ? Date.parse(b.alert.triggeredAt) - Date.parse(a.alert.triggeredAt) : a.gap - b.gap));
+  const match = (row, key) => key === "all" || row.group === key || (key === "waiting" && row.group === "near");
+  const filters = [["all","全部"], ["waiting","等待中"], ["near","接近目標"], ["done","已觸發"]];
+  const visible = entries.filter(row => match(row, alertFilter));
+  const empty = !authState.user ? "登入後可建立和同步提醒。" : entries.length ? "這個分類目前沒有提醒。" :
+    priceAlertsState.loaded ? "還沒有提醒。在個股明細輸入目標價即可新增。" : "尚未取得提醒清單。";
+  return `
+    <div class="alert-filters" role="group" aria-label="提醒分類">
+      ${filters.map(([key, label]) => `<button type="button" data-alert-filter="${key}" aria-pressed="${alertFilter === key}">${label} <b>${entries.filter(row => match(row, key)).length}</b></button>`).join("")}
+    </div>
+    <p class="alert-explain">接近目標包含在等待中，距目標價 1% 以內，僅計入兩分鐘內的盤中報價。</p>
+    <div class="alert-manage">
+      ${visible.map(({alert,stock,group,text}) => {
+        const code = escapeHtml(alert.code);
+        const condition = (alert.op === "<=" ? "跌到 " : "漲到 ") + formatQuotePrice(alert.price);
+        return `<div class="center-alert is-${group}">
+          <button class="center-stock" type="button" data-alert-stock="${code}" data-alert-id="${escapeHtml(alert.id)}">
+            <strong>${code} ${escapeHtml(stock?.name || "")} ›</strong>
+            <span>${condition}${group === "near" ? " · 接近目標" : group === "waiting" ? " · 等待中" : ""}</span>
+            <small>${escapeHtml(text)}</small>
+            ${alert.note ? `<small>${escapeHtml(alert.note)}</small>` : ""}
+          </button>
+          <button class="alert-del" data-alert-remove="${escapeHtml(alert.id)}" type="button" aria-label="刪除 ${code} ${condition} 提醒">刪除</button>
+        </div>`;
+      }).join("") || `<p class="alert-manage-empty">${empty}</p>`}
+    </div>`;
+}
+
 function renderMorePanel() {
   const screen = document.querySelector('[data-screen-panel="more"]');
   const panel = screen?.querySelector(".settings-panel");
@@ -6228,7 +6314,7 @@ function renderMorePanel() {
   const sourceDetail = currentSource === "official"
     ? dataState.source || officialInfo?.description || "TWSE MIS + official daily close fallback"
     : brokerInfo?.description || "券商 API 抽象介面已預留";
-  const alertStatus = signalCount ? `${signalCount} 檔訊號` : "尚未產生";
+  const alertStatus = `${priceAlertsState.alerts.filter(a => a.active && !a.triggeredAt).length} 筆等待中`;
   const notificationPermission = priceAlertNotificationPermission();
   const notificationLabel = {
     granted: "已開啟",
@@ -6291,8 +6377,8 @@ function renderMorePanel() {
     {
       key: "alerts",
       icon: "bell",
-      title: "訊號提醒",
-      desc: "本機提示，不是手機推播",
+      title: "提醒中心",
+      desc: "到價進度、音效與桌面通知",
       status: alertStatus,
     },
     {
@@ -6362,38 +6448,25 @@ function renderMorePanel() {
       <button class="more-primary" data-action="refresh-data" type="button">重新抓目前來源</button>
       ${renderOperationalStatus()}
     `,
-    alerts: `
+    alerts: activePanel === "alerts" ? `
       <header>
-        <span class="more-kicker">提醒中心</span>
-        <h2>訊號提醒</h2>
+        <span class="more-kicker">訊號提醒 · 隔日沖 ${signalCount ? `${signalCount} 檔` : "尚無訊號"}</span>
+        <h2 id="alertCenterTitle" tabindex="-1">提醒中心</h2>
       </header>
-      <p><strong>到價提醒</strong>：在個股明細的價格下方設定「漲到／跌到某價」。分頁在前景時每 10 秒對照現價，一觸價就跳畫面提示＋音效（觸發一次即停，不重複吵）。</p>
-      <p>分頁切走或視窗最小化時改走背景監看：只抓有提醒的那幾檔、盤中最快 30 秒一輪（瀏覽器對隱藏分頁還會再節流），到價時發桌面通知。<strong>瀏覽器整個關掉就收不到</strong>——這個 App 沒有伺服器推播。</p>
-      ${priceAlertsState.alerts.length
-        ? `<div class="alert-manage">${priceAlertsState.alerts
-            .map((alert) => {
-              const stock = stocks.find((item) => item.code === alert.code);
-              return `
-                <div class="alert-row ${alert.triggeredAt ? "is-done" : ""}">
-                  <span class="alert-cond"><b>${escapeHtml(stock?.name || alert.code)}</b> ${alert.code} ${alert.op === "<=" ? "跌到" : "漲到"} ${formatNumber(alert.price)}</span>
-                  <span class="alert-state">${alert.triggeredAt ? `已觸發 ${escapeHtml(formatLocalTime(alert.triggeredAt))}` : "等待中"}</span>
-                  <button class="alert-del" data-alert-remove="${escapeHtml(alert.id)}" type="button" aria-label="刪除這個提醒">刪除</button>
-                </div>`;
-            })
-            .join("")}</div>`
-        : `<p class="alert-manage-empty">${authState.user ? "目前沒有設定任何到價提醒。" : "登入後才能設定與同步到價提醒。"}</p>`}
-      <dl>
-        <div><dt>隔日沖訊號</dt><dd>${signalCount ? `${signalCount} 檔` : "尚未產生"}</dd></div>
-        <div><dt>到價提醒</dt><dd>${priceAlertsState.alerts.filter((alert) => alert.active).length} 筆等待中</dd></div>
-        <div><dt>桌面通知</dt><dd class="${notificationTone}">${escapeHtml(notificationLabel)}</dd></div>
-      </dl>
+      <p>${currentSource === "broker" ? "券商模式須手動更新，背景不監看。" : "盤中前景約每 10 秒查詢，背景最快每 30 秒一次。關閉瀏覽器後不會收到提醒。"} 到價只提醒一次。</p>
+      <div class="alert-tests">
+        <button type="button" data-test-sound>試聽音效</button>
+        ${notificationPermission === "granted" ? '<button type="button" data-test-notification>測試桌面通知</button>' : ""}
+        <span class="${notificationTone}">桌面通知 · ${escapeHtml(notificationLabel)}</span>
+      </div>
       ${notificationPermission === "default"
         ? `<button class="more-primary" data-action="enable-alert-notifications" type="button">開啟桌面通知</button>`
         : ""}
       ${notificationPermission === "denied"
         ? `<p class="more-note">瀏覽器已封鎖這個網站的通知權限，App 這邊無法自己打開；要恢復請到瀏覽器網址列左側的鎖頭圖示 → 網站設定 → 通知，改成「允許」。</p>`
         : ""}
-    `,
+      <div id="alertCenterList">${renderAlertCenter()}</div>
+    ` : "",
     risk: `
       <header>
         <span class="more-kicker">公式規則</span>
@@ -13120,6 +13193,7 @@ function renderWatchBrief(signals) {
         </button>`).join("")}
     </div>
     ${hints[state.watchFilter] ? `<p class="watch-brief-hint">${hints[state.watchFilter]}</p>` : ""}
+    ${state.watchFilter === "near" ? '<button type="button" class="watch-secondary-action" data-setting="alerts">開啟提醒中心 ›</button>' : ""}
     ${missing.length ? `<p class="watch-brief-hint watch-missing">尚未載入 ${escapeHtml(missing.join("、"))}，未列入統計</p>` : ""}
   `;
 }
@@ -13357,7 +13431,10 @@ function render({ preserveLiveDrafts = false, restoreFocus = false } = {}) {
     }
   }
   updateActiveNav();
-  if (!preserveActiveScreen) renderActiveScreen({ live: preserveLiveDrafts });
+  if (!preserveActiveScreen) {
+    renderActiveScreen({ live: preserveLiveDrafts });
+    pulseChangedQuotes();
+  }
   renderListFilterStatus();
   renderMarketPill();
   renderDataStatus();
@@ -13859,6 +13936,36 @@ document.addEventListener("click", async (event) => {
     return;
   }
 
+  const filter = event.target.closest("[data-alert-filter]");
+  if (filter) {
+    alertFilter = filter.dataset.alertFilter;
+    document.getElementById("alertCenterList").innerHTML = renderAlertCenter();
+    document.querySelector('[data-alert-filter][aria-pressed="true"]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest("[data-test-sound]")) {
+    showToast(playAlertBeep() ? "已嘗試播放，若沒有聲音請檢查裝置音量與瀏覽器設定" : "此裝置無法播放提醒音效");
+    return;
+  }
+  if (event.target.closest("[data-test-notification]")) {
+    const sent = notifyPriceAlert({id:"test"}, "提醒中心測試", "這是測試通知，沒有觸發到價提醒。", { test: true });
+    showToast(sent ? "已送出測試通知，請檢查系統通知" : "無法送出，請檢查瀏覽器通知權限");
+    return;
+  }
+  const stockButton = event.target.closest("[data-alert-stock]");
+  if (stockButton) {
+    const code = normalizeStockCodeInput(stockButton.dataset.alertStock);
+    const scope = authScopeGeneration;
+    const stock = stocks.find(s => s.code === code) || await ensureStockForDetailCode(code);
+    if (scope !== authScopeGeneration || state.screen !== "more" || state.morePanel !== "alerts") return;
+    if (!stock) { showToast("尚未取得這檔股票的報價"); return; }
+    state.selectedCode = state.technicalCode = code;
+    renderDetail();
+    refreshLucideIcons();
+    openDetailPanel(stockButton);
+    return;
+  }
+
   const noteOpen = event.target.closest("[data-note-open]");
   if (noteOpen) {
     const code = normalizeStockCodeInput(noteOpen.dataset.noteOpen);
@@ -14116,7 +14223,12 @@ document.addEventListener("click", async (event) => {
       if (!brokerSettingsState.loaded) loadBrokerSettings();
       showToast("券商 API 金鑰請只放在後端設定，不要放手機網頁");
     } else if (settingName === "alerts") {
-      showToast("目前只有畫面內提示，尚未接手機推播");
+      alertFilter = "all";
+      activateScreen("more");
+      const heading = document.getElementById("alertCenterTitle");
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: "start" });
+      return;
     } else if (settingName === "risk") {
       showToast("風險規則已固定套用在隔日沖公式");
     }
@@ -15676,7 +15788,18 @@ document.getElementById("qhRetry").addEventListener("click", () => {
   if (!networkOffline && !loginGateLocked() && !marketDataController) void loadMarketData({ notify: true });
 });
 function refreshWatchWarnings() {
-  if (state.screen !== "watchlist" || state.watchList === "hold" || document.hidden) return;
+  if (document.hidden) return;
+  if (state.screen === "more" && state.morePanel === "alerts") {
+    const list = document.getElementById("alertCenterList");
+    if (!list) return;
+    const next = renderAlertCenter();
+    if (next === list.innerHTML) return;
+    const focus = captureLiveFocus();
+    list.innerHTML = next;
+    restoreLiveFocus(focus);
+    return;
+  }
+  if (state.screen !== "watchlist" || state.watchList === "hold") return;
   const signals = watchSignals(getActiveWatchStocks());
   const key = JSON.stringify([...signals]);
   if (watchSignalKey !== key) renderLiveDataUpdate();
@@ -15690,6 +15813,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   networkOffline = false;
   awaitingReconnect = true;
+  refreshWatchWarnings();
   renderSourceSwitch();
   if (!marketDataController) void refreshLiveData();
 });
