@@ -38,3 +38,34 @@ test('盤中長股名不跨欄，手機看得到價量與舊報價，說明可�
     await f.close();
   }
 });
+
+test('行情連線面板可用鍵盤開關，裝置離線與查詢失敗分開，收到新回應才復原', { timeout: 45000 }, async () => {
+  const f = await createBrowserFixture({ scenario: 'populated' });
+  const { page } = f;
+  try {
+    await page.waitForFunction(() => quoteMonitor.received && !marketDataController);
+    const trigger = page.locator('#quoteHealthOpen');
+    await trigger.press('Enter');
+    assert.match(await page.locator('#qhCost').textContent(), /^\d+ ms$/);
+    await page.keyboard.press('Escape');
+    // closeDialogLayer 在下一個動畫影格回焦。
+    await page.waitForSelector("#quoteHealthOpen:focus", { timeout: 3000 });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => document.querySelector('#sourceMeta').textContent.includes('裝置離線'));
+    await trigger.click();
+    assert.ok(await page.locator('#qhRetry').isDisabled());
+    assert.ok(await page.locator('.quote-health').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.route('**/api/quotes?*', route => route.fulfill({ status: 503, json: { ok: false, error: 'test' } }));
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => document.querySelector('#qhState').textContent.includes('查詢失敗'));
+    assert.match(await page.locator('#qhLast').textContent(), /秒前/);
+    await page.unroute('**/api/quotes?*');
+    await page.locator('#qhRetry').click();
+    await page.waitForFunction(() => document.querySelector('#qhState').textContent.includes('已收到回應'));
+    await page.locator('#qhClose').click();
+    assert.ok(await page.locator('#quoteHealthModal').isHidden());
+  } finally {
+    await f.close();
+  }
+});

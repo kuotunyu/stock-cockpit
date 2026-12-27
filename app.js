@@ -2265,6 +2265,8 @@ function clearUserScopedState({ renderNow = true } = {}) {
   notesState.code = "";
   notesState.notes = [];
   authScopeGeneration += 1;
+  quoteMonitor = newQuoteMonitor(null);
+  if (!healthModal.hidden) closeDialogLayer(healthModal);
   watchListWrite.pending = null;
   alertWrite.pending = null;
   tradesWrite.pending = null;
@@ -5289,6 +5291,7 @@ function renderSourceSwitch() {
   if (selected === "broker") {
     const broker = sourceState.sources?.broker;
     meta.textContent = broker?.configured ? `券商 / 更新 ${dataState.lastUpdated || "尚未更新"}` : "券商 API 未設定";
+    renderQuoteHealth();
     return;
   }
   if (dataState.lastUpdated) {
@@ -5296,6 +5299,7 @@ function renderSourceSwitch() {
   } else {
     meta.textContent = "官方 / 等待更新";
   }
+  renderQuoteHealth();
 }
 
 function renderDataStatus() {
@@ -6417,6 +6421,11 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
   const codes = trackedCodes.join(",");
   const codesKey = codes;
   const source = getSelectedSource();
+  if (quoteMonitor.source !== source) quoteMonitor = newQuoteMonitor(source);
+  const monitor = quoteMonitor;
+  const started = performance.now();
+  monitor.pending = Date.now();
+  renderSourceSwitch();
   try {
     // 後端每次最多接受 100 檔，避免單一公開請求被放大成數百個上游連線；
     // 三份自選股各可 100 檔，因此前端要分批並保留完整追蹤集合，不能靜默截掉第 101 檔以後。
@@ -6431,6 +6440,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
       throw new Error(failed.error || "API 回傳格式不正確");
     }
     const quotes = payloads.flatMap((payload) => payload.quotes);
+    const elapsed = performance.now() - started;
     const byCode = new Map(stocks.map((stock) => [stock.code, stock]));
     quotes.forEach((quote) => {
       const existing = byCode.get(quote.code);
@@ -6440,6 +6450,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
         upsertStockFromQuote(quote);
       }
     });
+    recordQuoteRound(monitor, quotes, trackedCodes, elapsed);
     dataState.mode = payloads[0]?.sourceKey || source;
     dataState.loadedOnce = true;
     dataState.source = [...new Set(payloads.map((payload) => payload.source).filter(Boolean))].join(" + ") || getSelectedSourceLabel();
@@ -6464,6 +6475,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
   } catch (error) {
     if (requestId !== marketDataRequestSeq || source !== getSelectedSource() || codesKey !== getTrackedQuoteCodes().join(",")) return false;
     if (handleAuthRequired(error)) return false;
+    monitor.failures++;
     if (source === "broker") {
       switchToOfficialFallback(error.message || "券商行情失敗", { notify: true, refresh: true });
       return false;
@@ -6485,7 +6497,11 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
     if (notify) showToast(`${getSelectedSourceLabel()}更新失敗`);
     return true;
   } finally {
-    if (requestId === marketDataRequestSeq) marketDataController = null;
+    if (requestId === marketDataRequestSeq) {
+      marketDataController = null;
+      monitor.pending = null;
+      renderSourceSwitch();
+    }
   }
 }
 
@@ -14621,6 +14637,7 @@ window.setInterval(() => {
   void refreshLiveData();
   void refreshBackgroundPriceAlerts();
   syncQuotePhaseCopy();
+  if (!document.hidden) renderSourceSwitch();
 }, 10 * 1000);
 
 document.addEventListener("visibilitychange", () => {
@@ -15487,5 +15504,122 @@ async function startDataLoads(isAuthenticated) {
     loadSurveillanceBoard();
   }
 }
+
+// 僅保留本分頁目前來源的計時與報價時間，不保存價格、帳號或代號。
+function newQuoteMonitor(source) {
+  return { source, received: null, pending: null, samples: [], stamps: [], fallback: 0, missing: 0, failures: 0 };
+}
+let quoteMonitor = newQuoteMonitor(null);
+let networkOffline = navigator.onLine === false;
+let awaitingReconnect = false;
+
+function recordQuoteRound(monitor, quotes, codes, duration) {
+  const byCode = new Map(quotes.map(q => [q.code, q]));
+  const stamps = [];
+  let missing = 0, fallback = 0;
+  for (const code of codes) {
+    const q = byCode.get(code);
+    if (!q || positivePriceOrNull(q.price) === null) missing++;
+    else if (q.priceStale || q.sourceKind === "daily-close") fallback++;
+    else stamps.push(Stock1Risk.quoteStamp(q.asOf));
+  }
+  monitor.samples = [...monitor.samples.slice(-19), Math.round(duration)];
+  Object.assign(monitor, { received: Date.now(), pending: null, stamps, missing, fallback, failures: 0 });
+  if (monitor === quoteMonitor && !networkOffline) awaitingReconnect = false;
+}
+
+function quoteHealthView(monitor, now, open) {
+  const { stamps, fallback, missing, received, failures, pending, samples } = monitor;
+  const ages = [];
+  let unknown = 0, old = 0;
+  for (const stamp of stamps) {
+    if (!stamp?.timed || stamp.ms > now) { unknown++; continue; }
+    const age = now - stamp.ms;
+    if (age > Stock1Risk.QUOTE_TOLERANCE_MS) old++;
+    ages.push(age);
+  }
+  ages.sort((a,b) => a - b);
+  const seconds = ms => Math.max(0, Math.floor(ms / 1000)) + " 秒";
+  const gap = received === null ? null : now - received;
+  const waiting = pending !== null && now - pending >= 20000;
+  const stalled = open && monitor.source === "official" && gap >= 30000;
+  let warning = "";
+  if (networkOffline) warning = "裝置離線";
+  else if (failures) warning = "查詢失敗 " + failures + " 次";
+  else if (awaitingReconnect) warning = "已連網，待確認行情";
+  else if (waiting) warning = "回應超過 20 秒";
+  else if (stalled) warning = seconds(gap) + "未收到行情";
+  else if (received !== null && missing && !stamps.length && !fallback) warning = "未取得報價";
+  else if (open && old) warning = "舊報價 " + old + " 檔";
+  else if (open && unknown) warning = "時間待確認 " + unknown + " 檔";
+  else if (missing) warning = "缺價 " + missing + " 檔";
+  else if (open && fallback && !stamps.length) warning = "僅有收盤備援";
+  else if (dataState.error || dataState.degraded) warning = "部分來源異常";
+  const median = values => {
+    const mid = Math.floor(values.length / 2);
+    return (values[mid] + values[Math.floor((values.length - 1) / 2)]) / 2;
+  };
+  return {
+    warning,
+    status: warning || (received === null ? "等待首次回應" : !open ? "非盤中" : monitor.source === "broker" ? "券商手動更新" : "已收到回應"),
+    last: gap === null ? "尚未收到" : seconds(gap) + "前",
+    cost: samples.length ? samples.at(-1) + " ms" : "—",
+    typical: samples.length ? Math.round(median([...samples].sort((a,b) => a - b))) + " ms" : "—",
+    age: !open ? "非盤中不判定" : ages.length ? "中位 " + seconds(median(ages)) + " · 最久 " + seconds(ages.at(-1)) : "無有效時間",
+    coverage: open ? [ages.length - old, old, unknown, fallback, missing] : null,
+  };
+}
+
+function renderQuoteHealth() {
+  const trigger = document.getElementById("quoteHealthOpen");
+  const meta = document.getElementById("sourceMeta");
+  const dialog = document.getElementById("quoteHealthModal");
+  if (!trigger || !meta || !dialog) return;
+  const source = getSelectedSource();
+  const monitor = quoteMonitor.source === source ? quoteMonitor : newQuoteMonitor(source);
+  const open = isTaiwanMarketSession();
+  const view = quoteHealthView(monitor, Date.now(), open);
+  trigger.classList.toggle("is-warning", Boolean(view.warning));
+  if (view.warning) meta.textContent = view.warning + (monitor.received !== null && !view.warning.includes("未收到") ? " · 上次回應 " + view.last : "");
+  trigger.setAttribute("aria-label", meta.textContent + "，查看行情連線與延遲");
+  if (dialog.hidden) return;
+  const put = (id, value) => { document.getElementById(id).textContent = value; };
+  put("qhState", getSelectedSourceLabel() + " · " + view.status);
+  put("qhLast", view.last);
+  put("qhCost", view.cost);
+  put("qhTypical", view.typical);
+  put("qhSamples", "最近 " + monitor.samples.length + " 輪中位數");
+  put("qhAge", view.age);
+  const counts = document.getElementById("qhCounts");
+  counts.hidden = !view.coverage;
+  if (view.coverage) view.coverage.forEach((n, i) => { counts.children[i].querySelector("b").textContent = n; });
+  put("qhHint", networkOffline ? "請檢查裝置網路。離線期間無法取得新行情。" :
+    monitor.failures ? "請檢查網路和本機服務。畫面可能保留上次價格。" :
+    source === "broker" ? "券商模式需要手動查詢。" :
+    open ? "盤中前景約每 10 秒查詢。滿 30 秒沒有新回應會提示。" : "非盤中暫停自動查詢個股。");
+  document.getElementById("qhRetry").disabled = networkOffline || monitor.pending !== null || loginGateLocked();
+}
+
+const healthModal = document.getElementById("quoteHealthModal");
+document.getElementById("quoteHealthOpen").addEventListener("click", event => {
+  openDialogLayer(healthModal, { trigger: event.currentTarget, initialFocus: "#qhClose" });
+  renderSourceSwitch();
+});
+healthModal.addEventListener("click", event => {
+  if (event.target === healthModal || event.target.closest("#qhClose")) closeDialogLayer(healthModal);
+});
+document.getElementById("qhRetry").addEventListener("click", () => {
+  if (!networkOffline && !loginGateLocked() && !marketDataController) void loadMarketData({ notify: true });
+});
+window.addEventListener("offline", () => {
+  networkOffline = true;
+  renderSourceSwitch();
+});
+window.addEventListener("online", () => {
+  networkOffline = false;
+  awaitingReconnect = true;
+  renderSourceSwitch();
+  if (!marketDataController) void refreshLiveData();
+});
 
 initializeApp();

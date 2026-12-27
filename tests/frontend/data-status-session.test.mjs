@@ -29,6 +29,7 @@ function renderWithPhase(phase, patch = {}, seedStocks = null) {
     getQuoteSessionPhase = () => ${JSON.stringify(phase)};
     stocks.length = 0;
     ${seedStocks ? `${JSON.stringify(seedStocks)}.forEach((s) => stocks.push(s));` : ""}
+    quoteMonitor = newQuoteMonitor("official"); // 清掉 harness 啟動時刻意模擬的離線失敗。
     Object.assign(dataState, {
       mode: "official", source: "TWSE + TPEx", lastUpdated: "10:12:33",
       quoteCount: 120, realtimeCount: 118, fallbackCount: 2,
@@ -78,6 +79,7 @@ test("S2 after-close（多數行情日是今天）：改稱今日收盤與取得
     app.evalIn(`
       window.__origPhase = window.__origPhase || getQuoteSessionPhase;
       getQuoteSessionPhase = () => "after-close";
+      quoteMonitor = newQuoteMonitor("official");
       Object.assign(dataState, { mode: "official", source: "TWSE + TPEx", lastUpdated: "10:12:33", quoteCount: 120, realtimeCount: 118, fallbackCount: 2, warnings: [], degraded: false, error: "", failedSince: "", loadedOnce: true });
       marketSessionState.stock = { date: "1970-01-01", tradingDay: true };
       renderDataStatus();
@@ -285,4 +287,33 @@ test("更多 → 資料源：開休市狀態警告不再只存在 state 裡", ()
   assert.match(html.withWarning, /開休市狀態暫時無法確認/);
   assert.match(html.withWarning, /&lt;b&gt;/);
   assert.equal(html.without, "");
+});
+
+test("報價年齡、查詢耗時與失聯各自判定，收盤備援、缺價、無效時間分列", () => {
+  const result = json(`(() => {
+    const monitor = newQuoteMonitor("official");
+    const now = Date.parse("2026-09-07T02:04:00Z");
+    const quotes = ["10:04:00", "10:02:00", "10:01:59", "10:04:01", "", "10:03:00"].map((t, i) =>
+      ({ code: String(i), price: 100, asOf: t ? "2026/09/07 " + t : "2026/09/07", priceStale: i === 5 }));
+    for (let i = 0; i <= 20; i++) recordQuoteRound(monitor, quotes, ["0","1","2","3","4","5","6"], i * 10);
+    monitor.received = now;
+    dataState.error = "";
+    dataState.degraded = false;
+    const read = (delta, open = true) => quoteHealthView(monitor, now + delta, open);
+    const fresh = read(0), stalled = read(30000), closed = read(30000, false);
+    monitor.source = "broker";
+    const manual = read(30000);
+    monitor.pending = now;
+    return { fresh, stalled, closed, manual, pending: read(20000) };
+  })()`);
+  assert.deepEqual(result.fresh.coverage, [2, 1, 2, 1, 1]);
+  assert.equal(result.fresh.typical, "105 ms");
+  assert.equal(result.fresh.cost, "200 ms");
+  assert.match(result.fresh.age, /中位 120 秒.*最久 121 秒/);
+  assert.match(result.fresh.warning, /舊報價/);
+  assert.match(result.stalled.warning, /30 秒未收到行情/);
+  assert.equal(result.closed.warning, "缺價 1 檔", "盤後仍揭露缺價，但不判定斷線或舊價");
+  assert.equal(result.closed.coverage, null);
+  assert.doesNotMatch(result.manual.warning, /未收到/);
+  assert.match(result.pending.warning, /20 秒/);
 });

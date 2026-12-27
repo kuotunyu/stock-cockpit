@@ -69,7 +69,7 @@
               <button class="is-active" data-source-option="official" type="button">官方資料</button>
               <button data-source-option="broker" type="button">券商資料</button>
             </div>
-            <small id="sourceMeta">等待更新</small>
+            <button type="button" id="quoteHealthOpen" aria-haspopup="dialog" aria-controls="quoteHealthModal" title="查看行情連線與延遲"><small id="sourceMeta">等待更新</small></button>
           </div>
           <div class="top-actions">
             <button class="icon-button" id="searchOpen" type="button" aria-label="搜尋" aria-haspopup="dialog" aria-controls="searchModal">
@@ -486,6 +486,26 @@
       </nav>
     </div>
 
+    <div class="modal-backdrop" id="quoteHealthModal" hidden>
+      <section class="quote-health" role="dialog" aria-modal="true" aria-labelledby="qhTitle" tabindex="-1">
+        <header><h2 id="qhTitle">行情連線與延遲</h2><button type="button" class="icon-button" id="qhClose" aria-label="關閉行情連線與延遲">✕</button></header>
+        <strong id="qhState"></strong>
+        <p id="qhHint"></p>
+        <dl>
+          <div><dt>上次收到回應</dt><dd id="qhLast"></dd></div>
+          <div><dt>本輪查詢耗時</dt><dd id="qhCost"></dd></div>
+          <div><dt id="qhSamples"></dt><dd id="qhTypical"></dd></div>
+        </dl>
+        <p>從送出到收齊全部批次，含伺服器處理時間。僅統計本頁最近 20 次成功查詢。</p>
+        <h3>上次回應的個股報價</h3>
+        <strong id="qhAge"></strong>
+        <div id="qhCounts">
+          <span>兩分鐘內<b></b></span><span>舊報價<b></b></span><span>時間異常或不明<b></b></span><span>收盤備援<b></b></span><span>缺價<b></b></span>
+        </div>
+        <p>用裝置時間減去個股報價時間。超過兩分鐘列為舊報價，也可能只是沒有新成交。收盤備援、缺價與無效時間不列入計算。</p>
+        <button id="qhRetry" type="button" class="watch-secondary-action">重新查詢行情</button>
+      </section>
+    </div>
     <div class="modal-backdrop" id="searchModal" hidden>
       <section class="search-modal" role="dialog" aria-modal="true" aria-label="搜尋股票" tabindex="-1">
         <header>
