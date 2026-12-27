@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 562" width="1200" height="562" role="img" aria-labelledby="title desc">
+  <title id="title">保存相同驗證證據時，主檔大小和更新自選股的等待時間</title>
+  <desc id="desc">比較三種合成資料量，每組含兩筆待驗紀錄。背景同時寫入時，20 個完成日的自選股 PUT p95 從 2124.0 毫秒降至 107.4 毫秒。詳細數值見下表。</desc>
+  <style>
+    text { font-family: "Noto Sans TC","Microsoft JhengHei",sans-serif; font-weight: 600; fill: #f2f0ec }
+    .mono { font-family: ui-monospace,Consolas,monospace; font-weight: 600 }
+    .sub { fill: #bec8d0; font-size: 20px }
+    .packed { fill: #ffb748 }
+  </style>
+  <rect width="1200" height="562" rx="16" fill="#101418"/>
+  <text x="34" y="53" font-size="31">只改一檔自選股，要等多久？</text>
+  <text x="1160" y="52" class="sub" text-anchor="end">合成資料　／　每組 50 次</text>
+  <path d="M34 85H1166 M34 258H1166 M34 380H1166 M34 502H1166" stroke="#394047" stroke-width="2"/>
+  <g font-size="22">
+    <text x="35" y="125">完成日</text><text x="150" y="125">格式</text>
+    <text x="288" y="125">主檔大小 (MiB)</text><text x="721" y="125">背景寫入時的儲存耗時 (p95, ms)</text>
+  </g>
+  <text class="mono" x="71" y="206" text-anchor="middle" font-size="33">1</text>
+  <text class="mono" x="149" y="185" font-size="23">raw</text>
+  <rect x="288" y="167" width="257" height="22" fill="#262e35"/>
+  <rect x="288" y="167" width="12.32" height="22" fill="#9face0"/>
+  <text class="mono" text-anchor="end" x="659" y="185" font-size="23">4.79</text>
+  <rect x="721" y="167" width="325" height="22" fill="#262e35"/>
+  <rect x="721" y="167" width="17.10" height="22" fill="#9face0"/>
+  <text class="mono" text-anchor="end" x="1160" y="185" font-size="23">118.4</text>
+  <text class="mono packed" x="149" y="228" font-size="23">packed</text>
+  <rect x="288" y="210" width="257" height="22" fill="#262e35"/>
+  <rect x="288" y="210" width="1.05" height="22" fill="#ffb748"/>
+  <text class="mono packed" text-anchor="end" x="659" y="228" font-size="23">0.41</text>
+  <rect x="721" y="210" width="325" height="22" fill="#262e35"/>
+  <rect x="721" y="210" width="3.09" height="22" fill="#ffb748"/>
+  <text class="mono packed" text-anchor="end" x="1160" y="228" font-size="23">21.4</text>
+  <text class="mono" x="71" y="328" text-anchor="middle" font-size="33">5</text>
+  <text class="mono" x="149" y="307" font-size="23">raw</text>
+  <rect x="288" y="289" width="257" height="22" fill="#262e35"/>
+  <rect x="288" y="289" width="59.69" height="22" fill="#9face0"/>
+  <text class="mono" text-anchor="end" x="659" y="307" font-size="23">23.23</text>
+  <rect x="721" y="289" width="325" height="22" fill="#262e35"/>
+  <rect x="721" y="289" width="77.25" height="22" fill="#9face0"/>
+  <text class="mono" text-anchor="end" x="1160" y="307" font-size="23">534.8</text>
+  <text class="mono packed" x="149" y="350" font-size="23">packed</text>
+  <rect x="288" y="332" width="257" height="22" fill="#262e35"/>
+  <rect x="288" y="332" width="3.33" height="22" fill="#ffb748"/>
+  <text class="mono packed" text-anchor="end" x="659" y="350" font-size="23">1.30</text>
+  <rect x="721" y="332" width="325" height="22" fill="#262e35"/>
+  <rect x="721" y="332" width="5.58" height="22" fill="#ffb748"/>
+  <text class="mono packed" text-anchor="end" x="1160" y="350" font-size="23">38.6</text>
+  <text class="mono" x="71" y="450" text-anchor="middle" font-size="33">20</text>
+  <text class="mono" x="149" y="429" font-size="23">raw</text>
+  <rect x="288" y="411" width="257" height="22" fill="#262e35"/>
+  <rect x="288" y="411" width="245.06" height="22" fill="#9face0"/>
+  <text class="mono" text-anchor="end" x="659" y="429" font-size="23">95.35</text>
+  <rect x="721" y="411" width="325" height="22" fill="#262e35"/>
+  <rect x="721" y="411" width="306.80" height="22" fill="#9face0"/>
+  <text class="mono" text-anchor="end" x="1160" y="429" font-size="23">2124.0</text>
+  <text class="mono packed" x="149" y="472" font-size="23">packed</text>
+  <rect x="288" y="454" width="257" height="22" fill="#262e35"/>
+  <rect x="288" y="454" width="11.93" height="22" fill="#ffb748"/>
+  <text class="mono packed" text-anchor="end" x="659" y="472" font-size="23">4.64</text>
+  <rect x="721" y="454" width="325" height="22" fill="#262e35"/>
+  <rect x="721" y="454" width="15.51" height="22" fill="#ffb748"/>
+  <text class="mono packed" text-anchor="end" x="1160" y="472" font-size="23">107.4</text>
+  <text x="35" y="540" class="sub">只改變已完成的候選池驗證證據格式。延遲包含 HTTP 回應，不含首次壓縮。</text>
+</svg>
