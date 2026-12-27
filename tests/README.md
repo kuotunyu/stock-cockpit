@@ -1,5 +1,7 @@
 # Stock1 測試套件
 
+[行情列表效能分析](../docs/quote-render.md) 用 `node scripts/profile-quotes.mjs 260` 或 `1000` 在隔離 Chromium 記錄更新與排序。末尾加 `--defer` 可量測延後繪製的對照組。每組請用獨立程序執行，JSON 在輸出的最後一行。日常測試透過 `tests/backend/quote-render-profile.test.mjs` 核對樣本、重疊事件和報告，另用 `tests/browser/quote-render-profile.test.mjs` 在 20 列小清單測渲染及追蹤流程。CI 不跑完整量測，也不依機器速度判定通過。
+
 [儲存耗時分解](../docs/save-cost.md) 以 `node scripts/profile-save.mjs 20 raw pretty` 追蹤合成自選股 PUT。請用 Node.js 24，輸出最後一行為 JSON。診斷程序只在載入伺服器時插入計時點，`compact` 實驗只修改該程序的 JSON 排版。重啟子程序仍使用原版伺服器。`node --test tests/backend/save-cost.test.mjs` 檢查計時位置、樣本排序與報告表格，CI 不跑耗時實驗。
 
 `operational-status` 另驗台北午夜前／後同一 HTTP 投影的今日上限、失敗日與計數保留、GET 無寫入及解除 blocker 後仍須真正成功保存才清旗標。`detail-empty-state` 依實際 `loadedOnce/error` 驗初始等待、離線失敗、完成空資料與有效股票保留；PWA 真離線重開同步核對右側占位。

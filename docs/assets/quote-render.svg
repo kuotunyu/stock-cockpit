@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="692" viewBox="0 0 1200 692" role="img" aria-labelledby="title desc">
+<title id="title">盤中選股列表，原版與延後繪製的時間比較</title>
+<desc id="desc">260 與 1000 列，每組操作各量 50 次。依到第二次動畫回呼的時間排序，長條顯示第 48 筆的同步執行時間和回傳後等待時間。數值見表格。</desc>
+<style>text { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; font-weight:600; fill:#f6f6f3 } .dim { fill:#c1cbd4; font-size:21px } .mono { font-family:Consolas,monospace; font-size:25px } .experiment {fill:#57d7b4} </style>
+<rect width="1200" height="692" rx="16" fill="#101418"/>
+<text x="37" y="56" font-size="33">行情列表更新，時間花在哪裡？</text>
+<text x="1163" y="54" text-anchor="end" class="dim">Chromium　/　每組 50 次</text>
+<rect x="38.00" y="93" width="19.00" height="19" fill="#9eaee8"/>
+<text x="69" y="111" font-size="22">同步 JavaScript</text>
+<rect x="328.00" y="93" width="19.00" height="19" fill="#ffb857"/>
+<text x="359" y="111" font-size="22">回傳後到第二次畫面更新回呼</text>
+<text x="1163" y="111" text-anchor="end" font-size="22">總耗時 p95（ms）</text>
+<path d="M36 143H1164 M36 384H1164 M36 626H1164" stroke="#38444c" stroke-width="2"/>
+<text x="38" y="267" font-size="25">260 檔</text>
+<text x="164" y="212" font-size="23">更新</text>
+<text x="245" y="187" font-size="22">原版</text>
+<rect x="328.00" y="167" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="167" width="23.12" height="24" fill="#9eaee8"/>
+<rect x="351.12" y="167" width="105.87" height="24" fill="#ffb857"/>
+<text x="1158" y="187" text-anchor="end" class="mono">166.8</text>
+<text x="245" y="242" font-size="22" class="experiment">延後</text>
+<rect x="328.00" y="222" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="222" width="31.63" height="24" fill="#9eaee8"/>
+<rect x="359.63" y="222" width="19.95" height="24" fill="#ffb857"/>
+<text x="1158" y="242" text-anchor="end" class="mono experiment">66.7</text>
+<text x="164" y="322" font-size="23">排序</text>
+<text x="245" y="297" font-size="22">原版</text>
+<rect x="328.00" y="277" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="277" width="31.24" height="24" fill="#9eaee8"/>
+<rect x="359.24" y="277" width="112.75" height="24" fill="#ffb857"/>
+<text x="1158" y="297" text-anchor="end" class="mono">186.2</text>
+<text x="245" y="352" font-size="22" class="experiment">延後</text>
+<rect x="328.00" y="332" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="332" width="34.03" height="24" fill="#9eaee8"/>
+<rect x="362.03" y="332" width="17.71" height="24" fill="#ffb857"/>
+<text x="1158" y="352" text-anchor="end" class="mono experiment">66.9</text>
+<text x="38" y="507" font-size="25">1000 檔</text>
+<text x="164" y="452" font-size="23">更新</text>
+<text x="245" y="427" font-size="22">原版</text>
+<rect x="328.00" y="407" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="407" width="66.66" height="24" fill="#9eaee8"/>
+<rect x="394.66" y="407" width="513.11" height="24" fill="#ffb857"/>
+<text x="1158" y="427" text-anchor="end" class="mono">749.7</text>
+<text x="245" y="482" font-size="22" class="experiment">延後</text>
+<rect x="328.00" y="462" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="462" width="85.84" height="24" fill="#9eaee8"/>
+<rect x="413.84" y="462" width="31.17" height="24" fill="#ffb857"/>
+<text x="1158" y="482" text-anchor="end" class="mono experiment">151.3</text>
+<text x="164" y="562" font-size="23">排序</text>
+<text x="245" y="537" font-size="22">原版</text>
+<rect x="328.00" y="517" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="517" width="76.56" height="24" fill="#9eaee8"/>
+<rect x="404.56" y="517" width="551.39" height="24" fill="#ffb857"/>
+<text x="1158" y="537" text-anchor="end" class="mono">812.0</text>
+<text x="245" y="592" font-size="22" class="experiment">延後</text>
+<rect x="328.00" y="572" width="696.00" height="24" fill="#242d34"/>
+<rect x="328.00" y="572" width="86.54" height="24" fill="#9eaee8"/>
+<rect x="414.54" y="572" width="40.83" height="24" fill="#ffb857"/>
+<text x="1158" y="592" text-anchor="end" class="mono experiment">164.7</text>
+<path d="M560.00 151V616" stroke="#e9ecee" stroke-dasharray="5 5" stroke-width="1.5"/>
+<text x="38" y="666" class="dim">虛線為 300 ms 調查門檻。每條取總耗時排名第 48 的那一次，兩段屬於同一次操作。</text>
+</svg>
