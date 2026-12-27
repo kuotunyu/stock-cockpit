@@ -8,9 +8,10 @@
 
 | 要回答的問題 | 程式入口 | 可核對的證據 |
 | --- | --- | --- |
-| 哪次掃描算正式發布？ | [`publishVerification`](../server.mjs#L10396) 依策略、交易日和選股版本辨認首次完整發布 | [更正、重跑與零訊號](../tests/backend/verification-publication.test.mjs) |
-| 當時已經看得到清單了嗎？ | [`confirmVerificationPublication`](../server.mjs#L10472) 保存確認可讀的時間，與開始寫入的時間共同界定範圍 | [跨開盤的觀察](../tests/backend/verification-population.test.mjs#L49-L62) |
-| 哪些訊號可以放在一起比較？ | [`summarizeMatureVerification`](../server.mjs#L10246) 分開統計已成熟、未成熟與日期證據不足的樣本 | [五個獨立的合成案例](verification-review-template.md) |
+| 哪次掃描符合正式發布條件？ | [`verification-policy.mjs`](../verification-policy.mjs) 判斷選股版本、掃描範圍與資料完整性 | [不載入伺服器的規則測試](../tests/backend/verification-policy.test.mjs) |
+| 兩份清單先後送到，哪份留下來？ | [`publishVerification`](../server.mjs#L10317) 在同一筆寫入中先檢查重送，再依首次發布紀錄決定新版本的類別 | [交換順序](../tests/backend/demo-replay.test.mjs) · [並發與寫入失敗](../tests/backend/verification-publication.test.mjs) |
+| 當時已經看得到清單了嗎？ | [`confirmVerificationPublication`](../server.mjs#L10389) 保存確認可讀的時間，與開始寫入的時間共同界定範圍 | [跨開盤的觀察](../tests/backend/verification-population.test.mjs#L49-L62) |
+| 哪些訊號可以放在一起比較？ | [`summarizeMatureVerification`](../server.mjs#L10174) 分開統計已成熟、未成熟與日期證據不足的樣本 | [五個獨立的合成案例](verification-review-template.md) |
 | 如何保留原始觀察，又減少占用空間？ | [`verification-evidence.mjs`](../verification-evidence.mjs) 對重複證據做無損壓縮，日常摘要直接讀結果 | [完整性、原始格式與大小上限](../tests/backend/verification-compression-diagnostics.test.mjs) |
 
 收盤排程預設每 10 分鐘檢查一次（`SCHEDULER=off` 可關閉）。兩市場收盤資料對齊後才進行正式採集。整批檔案延遲時，排程可以補採前一個交易日，會另記實際發布時間。長時間關機留下的缺口無法由最新收盤資料重建。
@@ -21,6 +22,9 @@
 |---|---|
 | `index.html`、`app.js`、`styles.css` | 七個主畫面、前端狀態與渲染、Canvas 圖表、桌面／手機樣式；原生 JS，無打包流程 |
 | `server.mjs` | 原生 HTTP API、資料來源、快取、選股與驗證、帳本、帳號、持久化及收盤排程 |
+| `verification-policy.mjs` | 判斷模型版本、發布識別、完整性和發布類別，不存取資料庫 |
+| `stable-json.mjs` | 固定物件鍵排序，讓驗證模型、備份和交易計畫沿用同一套序列化格式 |
+| `demo/` | GitHub Pages 互動展示，公開兩種發布順序的合成結果與操作影片 |
 | `sw.js`、`manifest.json`、`icon.svg` | PWA 安裝與離線外殼；API 仍需連線 |
 | `lucide.min.js`、`fonts/` | 自架圖示與字型；授權分別保留於程式檔頭及字型目錄 |
 | `scripts/`、`start.bat` | 啟動、LAN、密鑰產生、外部備份、覆蓋率與日期體檢 |
@@ -44,7 +48,7 @@ flowchart TD
 
 ## 交易佇列與寫入時序
 
-帳本與選股證據共用一份 JSON。啟動時先取得寫入租約，避免同一台主機上的兩個程序同時寫入相同檔案。程序內的 [`commitDbMutation`](../server.mjs#L2169) 依序從已提交的資料製作草稿，保存成功後才發布。這讓備份和本機啟動容易管理，也讓每次寫入的成本隨整份資料增長。多台主機不能共用同一份資料同時寫入。
+帳本與選股證據共用一份 JSON。啟動時先取得寫入租約，避免同一台主機上的兩個程序同時寫入相同檔案。程序內的 [`commitDbMutation`](../server.mjs#L2177) 依序從已提交的資料製作草稿，保存成功後才發布。這讓備份和本機啟動容易管理，也讓每次寫入的成本隨整份資料增長。多台主機不能共用同一份資料同時寫入。
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '22px', 'actorFontSize': '20px', 'messageFontSize': '18px', 'noteFontSize': '18px'}}}%%

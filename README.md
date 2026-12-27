@@ -64,6 +64,7 @@
 下載或 clone 專案後，在根目錄用 Node.js 24 執行以下指令。這組測試直接呼叫後端的發布與統計函式，只用合成資料和臨時目錄，免裝 npm 套件，也不需要券商帳號。
 
 ```sh
+node --test tests/backend/verification-policy.test.mjs
 node --test tests/backend/demo-replay.test.mjs
 node --test tests/backend/verification-publication.test.mjs
 node --test tests/backend/verification-population.test.mjs
@@ -117,7 +118,9 @@ npm install
 
 「更多 → 資料來源 → 保存與正式採集狀態」可展開查詢行情讀取、資料保存、兩策略正式採集及歷史待補。保存旗標只反映本程序有沒有尚未恢復的已知失敗，查詢不會試寫磁碟。正式零訊號仍是成功發布；尚無採集證據的原因保持未知，背景補驗受阻不會撤銷已發布清單。待補按全部保存版本的份／筆／批分列，包含尚未到期的觀察；查詢本身不重新選股或啟動補驗。
 
-後端身份在模組載入時固定，指紋涵蓋 `server.mjs`、`portfolio-risk.js`、`verification-evidence.mjs`、`cache-utils.mjs`、`package.json`、`package-lock.json` 的來源快照（未涵蓋 `date-utils.mjs`），並附當時的 Git commit／dirty。它不涵蓋環境設定、實際 node_modules bytes 或 V8 bytecode，也不保證邊更新邊載入時各檔案一致；dirty、無 Git 或 Git 狀態未知時，commit 不能精確代表全部來源。GitHub 比對以啟動時 commit 為起點，不代表磁碟或本分頁已更新。
+後端在載入時記錄來源指紋和當時的 Git commit 與工作樹狀態。指紋涵蓋 `server.mjs`、`portfolio-risk.js`、`verification-evidence.mjs`、`verification-policy.mjs`、`stable-json.mjs`、`date-utils.mjs`、`cache-utils.mjs`、`package.json`、`package-lock.json`。只更新日期或發布規則也會提示重啟。
+
+指紋不涵蓋環境設定、實際安裝的套件內容或 V8 bytecode。載入期間若同時修改檔案，各檔可能來自不同版本。工作樹有變更、無 Git 或 Git 狀態未知時，commit 無法精確代表全部來源。GitHub 比對以啟動時的 commit 為起點，磁碟或本分頁仍可能停在其他版本。
 
 前端 `APP_SHELL_VERSION` 是載入 `app.js` 時固定的外殼發行宣告：伺服器送出 `app.js` 與 `sw.js` 時，把原始碼裡的佔位字串換成「所有外殼資產內容雜湊」（`stock1-shell-` 加 12 碼），任何一個外殼資產改了版本就換、Service Worker 快取名跟著換；維護 HTML／CSS／JS 不需要再手動遞增版號。啟動器的 runtime 安裝 stamp 同樣不是完整性認證：它比對 lock metadata、套件版本／入口與實際檔案清單及大小；不替代 npm tarball integrity 或安全稽核。
 
