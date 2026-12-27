@@ -106,32 +106,38 @@ test('T11 quote buttons reopen after Escape and retain identity through real pol
    const price=row.locator('.price-chip');
    assert.equal(await price.innerText(),screen==='screener'?'426':'428');
    // advancePollingCycle 只等大盤，需要確認同輪個股請求與更新也已結束。
-   const [quotes]=await Promise.all([
-    page.waitForResponse(res=>{const url=new URL(res.url());return url.pathname==='/api/quotes'&&url.searchParams.get('codes')?.split(',').includes('6488');}),
-    f.advancePollingCycle(),
-   ]);
-   await quotes.finished();
-   await page.waitForFunction(()=>!autoRefreshInFlight);
+   const poll=async()=>{
+    const [quotes]=await Promise.all([
+     page.waitForResponse(res=>{const url=new URL(res.url());return url.pathname==='/api/quotes'&&url.searchParams.get('codes')?.split(',').includes('6488');}),
+     f.advancePollingCycle(),
+    ]);
+    await quotes.finished();
+    await page.waitForFunction(()=>!autoRefreshInFlight);
+   };
+   await poll();
    if(screen==='screener'){
     assert.ok(await row.evaluate((node,previous)=>node===previous,beforeRow));
     assert.ok(await button.evaluate((node,previous)=>node===previous,before));
     await close();await open();
-    // 同一檔改價後，Escape 仍應回到可操作的按鈕，即使原列已重建。
+    // 股名、收盤狀態和注意標籤不變。純報價更新後，Escape 應回到同一顆按鈕。
     const oldOpener=await button.elementHandle();
     await page.route(f.server.baseUrl+'/api/quotes?**',route=>{
      const request=route.request();
      const {body}=apiResponse(new URL(request.url()),request.method(),'populated');
      const quote=body.quotes.find(item=>item.code==='6488');
-     if(quote)Object.assign(quote,{price:428,change:13,changePct:3.13});
+     if(quote)Object.assign(quote,{price:428,change:13,changePct:3.13,unitLots:6,volumeLots:3327});
      return route.fulfill({json:body});
     });
-    await page.evaluate(()=>refreshLiveData());
+    await poll();
     assert.equal(await price.innerText(),'428');
-    assert.equal(await oldOpener.evaluate(node=>node.isConnected),false);
+    assert.equal(await row.locator('.quote-change').innerText(),'▲3.13%');
+    assert.equal(await oldOpener.evaluate(node=>node.isConnected),true);
+    await close();
+    assert.ok(await oldOpener.evaluate(node=>node===document.activeElement));
    }else{
     assert.equal(await before.evaluate(node=>node.isConnected),false);
+    await close();
    }
-   await close();
    await button.locator('xpath=ancestor::*[@role="row"]').locator('.stock-cell:not(.spark-cell)').last().click();/* M2：走勢圖格在手機藏起來，整列點擊改點最後一個看得見的格 */await page.locator('#detailPanel.is-open').waitFor({state:'visible'});await close();
   }
  }catch(e){await f.captureFailure('t11-fix1-quote-focus');throw e;}finally{await f.close();}

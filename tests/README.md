@@ -1,6 +1,8 @@
 # Stock1 測試套件
 
-[行情列表增量更新](../docs/quote-updates.md) 用 `node scripts/profile-quote-updates.mjs 260` 或 `1000` 量測四種變動比例。加上 `--base` 會讀取本機 Git 歷史中 `7d06440` 的 app.js。用 `node --test tests/backend/quote-render-profile.test.mjs` 重算表格，另有 `tests/frontend/quote-incremental.test.mjs` 和 `tests/browser/quote-incremental.test.mjs` 驗證列內容、順序、按鈕、焦點與提醒草稿。
+[整批行情更新](../docs/quote-bulk.md) 用 `node scripts/profile-quote-updates.mjs 260` 或 `1000` 量測六種情境。`--base` 讀取本機 Git 歷史中 `18d30aa` 的 app.js 和 styles.css，`--reduce` 在減少動態效果模式測三種整批更新，`--reverse-only` 單獨測排名反轉。`node --test tests/backend/quote-bulk-profile.test.mjs` 重算主表和複測表。另用 `tests/frontend/quote-bulk.test.mjs` 核對正常更新、混合重建及單檔換位的搬動範圍。
+
+重現[第一版增量更新](../docs/quote-updates.md)請使用該文指定的 `18d30aa` 工作目錄，當時的 `--base` 比較 `7d06440`。現行的 `tests/frontend/quote-incremental.test.mjs` 和 `tests/browser/quote-incremental.test.mjs` 驗證列內容、順序、按鈕、焦點與提醒草稿。
 
 [行情列表最佳化](../docs/quote-optimization.md) 用 `node scripts/profile-quotes.mjs 260` 或 `1000` 在隔離 Chromium 記錄更新與排序。每組使用獨立程序，JSON 在輸出最後一行。預設使用正式樣式。`--defer` 只供嘗試整列延後，重現[第一輪實驗](../docs/quote-render.md)需用該文指定的原版程式。日常測試透過 `tests/backend/quote-render-profile.test.mjs` 核對兩篇報告，另用 `tests/browser/quote-render-profile.test.mjs` 在 20 列小清單測渲染及追蹤流程。CI 不依機器速度判定通過。
 

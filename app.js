@@ -8436,7 +8436,7 @@ function filterStocks(screen) {
   });
 }
 
-function sparkline(points, change) {
+function sparklineGeometry(points, change) {
   const width = 86;
   const height = 50;
   const min = Math.min(...points);
@@ -8451,6 +8451,10 @@ function sparkline(points, change) {
     .join(" ");
   const direction = signedDirection(change);
   const color = direction > 0 ? "var(--red)" : direction < 0 ? "var(--green)" : "#aab4be";
+  return { width, height, d, color };
+}
+
+function sparkline({ width, height, d, color }) {
   return `
     <svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
       <line class="spark-base" x1="2" x2="${width - 2}" y1="${height / 2}" y2="${height / 2}"></line>
@@ -8518,68 +8522,87 @@ function renderSurveillanceBadge(info) {
   return `<span class="surv-tag is-${escapeHtml(info.kind)}" title="${escapeHtml(tip)}">${escapeHtml(info.label)}</span>${shortNote ? `<small class="surv-note">${escapeHtml(shortNote)}</small>` : ""}`;
 }
 
-function rowTemplate(stock, screen = state.screen) {
+// 模板和盤中更新共用同一份顯示值。行情物件會原地改寫，這裡只保留已格式化的快照。
+function quoteRowView(stock, screen) {
   // priceStale 只表示這筆是官方收盤／昨收，不代表漲跌方向消失。
   // 收盤相對昨收仍是有效的台股紅漲綠跌；新鮮度由「收盤」文字揭露。
   const movement = toneFromNet(stock.change);
   const hotChip = Math.abs(stock.change) > 9.7 ? (stock.change >= 0 ? "hot-red" : "hot-green") : "";
   const kbarSignal = stock.signal || signalFromChange(stock.change);
   const quoteChange = formatSignedPercent(stock.change);
-  const selected = stock.code === state.selectedCode ? "is-selected" : "";
-  const isMarked = state.watchSelection.has(stock.code);
-  const marked = isMarked ? "is-marked" : "";
   const reason = getStockReason(stock, screen);
   const sparkValues = (stock.spark || []).map(Number).filter(Number.isFinite);
   const dayHigh = Number.isFinite(Number(stock.high)) ? Number(stock.high) : (sparkValues.length ? Math.max(...sparkValues) : null);
   const dayLow = Number.isFinite(Number(stock.low)) ? Number(stock.low) : (sparkValues.length ? Math.min(...sparkValues) : null);
-  const code = escapeHtml(stock.code);
-  const watch = screen === "watchlist";
   const hasAlert = alertsForCode(stock.code).some((alert) => alert.active);
   const label = ["查看", stock.name, stock.code, hasAlert && "🔔", reason,
     stock.surveillance?.label, surveillanceShortNote(stock.surveillance?.kind)].filter(Boolean).join(" ");
 
+  return {
+    code: stock.code, name: stock.name, selected: stock.code === state.selectedCode ? "is-selected" : "",
+    hasAlert, stale: Boolean(stock.priceStale), badge: renderSurveillanceBadge(stock.surveillance),
+    label, reason, kbarClass: `kbar ${kbarSignal}`,
+    quoteClass: `stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}`,
+    chipClass: `price-chip ${hotChip}`, price: formatQuotePrice(stock.price), quoteChange,
+    high: formatOptionalNumber(dayHigh), low: formatOptionalNumber(dayLow),
+    volumeClass: `stock-cell metric-stack ${movement}`,
+    unit: formatOptionalNumber(stock.unit), total: formatOptionalNumber(stock.total),
+    totalClass: stock.total > 5000 ? "flow-pill" : "",
+    turnover: stock.turnover ? `${formatNumber(stock.turnover)}%` : "--",
+    avgVol: stock.avgVol ? formatNumber(stock.avgVol) : "--",
+    ratioClass: stock.avgVol >= 1 ? movement : "",
+    spark: sparklineGeometry(stock.spark, stock.change),
+  };
+}
+
+function rowTemplate(stock, screen = state.screen, view = quoteRowView(stock, screen)) {
+  const code = escapeHtml(view.code);
+  const watch = screen === "watchlist";
+  const isMarked = state.watchSelection.has(stock.code);
+  const marked = isMarked ? "is-marked" : "";
+
   // 直接產生最終表格與原生按鈕。避免更新時逐列拆開舊按鈕、搬移子節點再補語意。
   const cells = `
     <span role="cell" class="stock-cell stock-main">
-      <span class="kbar ${escapeHtml(kbarSignal)}"><i class="kbar-dir" aria-hidden="true"></i></span>
-      <button type="button" class="quote-stock-open${watch ? " watch-row-select" : ""}" data-code="${code}" aria-label="${escapeHtml(label)}">
+      <span class="${escapeHtml(view.kbarClass)}"><i class="kbar-dir" aria-hidden="true"></i></span>
+      <button type="button" class="quote-stock-open${watch ? " watch-row-select" : ""}" data-code="${code}" aria-label="${escapeHtml(view.label)}">
         <span class="stock-name">
-          <strong>${escapeHtml(stock.name)}</strong>
-          <span>${code}${hasAlert ? `<span class="alert-bell" title="已設到價提醒">🔔</span>` : ""}</span>
-          <small class="stock-reason">${escapeHtml(reason)}</small>
-          ${stock.surveillance ? `<span class="surv-line">${renderSurveillanceBadge(stock.surveillance)}</span>` : ""}
+          <strong>${escapeHtml(view.name)}</strong>
+          <span>${code}${view.hasAlert ? `<span class="alert-bell" title="已設到價提醒">🔔</span>` : ""}</span>
+          <small class="stock-reason">${escapeHtml(view.reason)}</small>
+          ${view.badge ? `<span class="surv-line">${view.badge}</span>` : ""}
         </span>
       </button>
     </span>
-    <span role="cell" class="stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}">
-      <span class="quote-price"><span class="price-chip ${hotChip}">${formatQuotePrice(stock.price)}</span></span>
-      <span class="quote-change">${stock.priceStale ? '<small class="quote-kind">收盤</small>' : ""}<span>${quoteChange}</span></span>
+    <span role="cell" class="${view.quoteClass}">
+      <span class="quote-price"><span class="${view.chipClass}">${view.price}</span></span>
+      <span class="quote-change">${view.stale ? '<small class="quote-kind">收盤</small>' : ""}<span>${view.quoteChange}</span></span>
     </span>
     <span role="cell" class="stock-cell metric-stack">
-      <span class="positive">${formatOptionalNumber(dayHigh)}</span>
-      <span class="negative">${formatOptionalNumber(dayLow)}</span>
+      <span class="positive">${view.high}</span>
+      <span class="negative">${view.low}</span>
     </span>
-    <span role="cell" class="stock-cell metric-stack ${movement}">
-      <span>${formatOptionalNumber(stock.unit)}</span>
+    <span role="cell" class="${view.volumeClass}">
+      <span>${view.unit}</span>
       <span class="flow-split"></span>
-      <span class="${stock.total > 5000 ? "flow-pill" : ""}">${formatOptionalNumber(stock.total)}</span>
+      <span class="${view.totalClass}">${view.total}</span>
     </span>
     <span role="cell" class="stock-cell metric-stack">
-      <span>${stock.turnover ? `${formatNumber(stock.turnover)}%` : "--"}</span>
-      <span class="${stock.avgVol >= 1 ? movement : ""}">${stock.avgVol ? formatNumber(stock.avgVol) : "--"}</span>
+      <span>${view.turnover}</span>
+      <span class="${view.ratioClass}">${view.avgVol}</span>
     </span>
-    <span role="cell" class="stock-cell spark-cell">${sparkline(stock.spark, stock.change)}</span>
+    <span role="cell" class="stock-cell spark-cell">${sparkline(view.spark)}</span>
   `;
 
   const editing = watch && state.watchEditMode;
   const watchClasses = watch ? `watch-stock-row ${editing ? "is-editing" : ""} ${marked}` : "";
   const action = editing
-    ? `<span role="cell"><button class="watch-select-box ${marked}" data-watch-select="${code}" type="button" aria-pressed="${isMarked}" aria-label="${isMarked ? "取消選取" : "選取"} ${escapeHtml(stock.name)}">
+    ? `<span role="cell"><button class="watch-select-box ${marked}" data-watch-select="${code}" type="button" aria-pressed="${isMarked}" aria-label="${isMarked ? "取消選取" : "選取"} ${escapeHtml(view.name)}">
         <i data-lucide="${isMarked ? "check" : "square"}"></i>
       </button></span>`
     : "";
   return `
-    <div class="stock-row ${watchClasses} ${selected}" data-code="${code}" role="row" tabindex="-1">
+    <div class="stock-row ${watchClasses} ${view.selected}" data-code="${code}" role="row" tabindex="-1">
       ${cells}
       ${action}
     </div>
@@ -8625,40 +8648,116 @@ function renderListFilterStatus() {
     : "清單篩選（點開查看適用範圍）";
 }
 
-// 報價物件會原地更新，提醒與處置標籤又有各自的來源。比對完整模板輸出，
-// 不另維護一份欄位清單。只記住仍有節點的列，不用代號長期持有舊 DOM。
-const screenerRowHtml = new WeakMap();
+// 只快取選股頁仍在使用的節點。股名、私人提醒、處置標籤或收盤標記
+// 改變時交回完整模板，避免增量路徑再維護一份按鈕和標籤結構。
+const screenerRowViews = new WeakMap();
 
-function patchScreenerRows(container, list, markup) {
-  const next = new Map(list.map((stock, i) => [stock.code, markup[i]]));
-  if (next.size !== list.length) return false;
+function canPatchQuote(previous, next) {
+  return previous.name === next.name && previous.badge === next.badge &&
+    previous.hasAlert === next.hasAlert && previous.stale === next.stale &&
+    previous.selected === next.selected;
+}
 
-  const keep = new Map();
-  const stale = [];
-  for (const row of container.children) {
-    const code = row.dataset.code;
-    if (!code || !screenerRowHtml.has(row) || keep.has(code)) return false;
-    if (screenerRowHtml.get(row) === next.get(code)) keep.set(code, row);
-    else stale.push(row);
+function patchQuoteCells(row, prev, next) {
+  // cell 順序與 rowTemplate 相同。只寫有差異的文字與屬性，不讀取版面尺寸。
+  const cells = row.children;
+  if (prev.kbarClass !== next.kbarClass) cells[0].firstElementChild.className = next.kbarClass;
+  if (prev.reason !== next.reason) cells[0].querySelector(".stock-reason").textContent = next.reason;
+  if (prev.label !== next.label) cells[0].lastElementChild.setAttribute("aria-label", next.label);
+  if (prev.quoteClass !== next.quoteClass) cells[1].className = next.quoteClass;
+  if (prev.chipClass !== next.chipClass || prev.price !== next.price) {
+    const chip = cells[1].firstElementChild.firstElementChild;
+    if (prev.chipClass !== next.chipClass) chip.className = next.chipClass;
+    if (prev.price !== next.price) chip.textContent = next.price;
   }
-  if (!keep.size) return false;
+  if (prev.quoteChange !== next.quoteChange) cells[1].lastElementChild.lastElementChild.textContent = next.quoteChange;
+  if (prev.high !== next.high) cells[2].firstElementChild.textContent = next.high;
+  if (prev.low !== next.low) cells[2].lastElementChild.textContent = next.low;
+  if (prev.volumeClass !== next.volumeClass) cells[3].className = next.volumeClass;
+  if (prev.unit !== next.unit) cells[3].firstElementChild.textContent = next.unit;
+  if (prev.total !== next.total) cells[3].lastElementChild.textContent = next.total;
+  if (prev.totalClass !== next.totalClass) cells[3].lastElementChild.className = next.totalClass;
+  if (prev.turnover !== next.turnover) cells[4].firstElementChild.textContent = next.turnover;
+  if (prev.avgVol !== next.avgVol) cells[4].lastElementChild.textContent = next.avgVol;
+  if (prev.ratioClass !== next.ratioClass) cells[4].lastElementChild.className = next.ratioClass;
+  if (prev.spark.d !== next.spark.d || prev.spark.color !== next.spark.color) {
+    const path = cells[5].firstElementChild.lastElementChild;
+    if (prev.spark.d !== next.spark.d) path.setAttribute("d", next.spark.d);
+    if (prev.spark.color !== next.spark.color) path.setAttribute("stroke", next.spark.color);
+  }
+}
 
-  // 先移走失效列，避免一檔從頭排到尾時把中間所有股票也搬一遍。
+// 依新排名讀取舊索引。最長遞增子序列中的股票可留在原處，
+// 例如第一名跌到最後，只需搬它一列。新列的索引為 -1。
+function stableQuotePositions(indices) {
+  const tails = [];
+  const previous = [];
+  for (let i = 0; i < indices.length; i++) {
+    if (indices[i] < 0) continue;
+    let left = 0, right = tails.length;
+    while (left < right) {
+      const mid = (left + right) >>> 1;
+      if (indices[tails[mid]] < indices[i]) left = mid + 1;
+      else right = mid;
+    }
+    previous[i] = left ? tails[left - 1] : -1;
+    tails[left] = i;
+  }
+  const stable = new Set();
+  for (let i = tails.at(-1); i >= 0; i = previous[i]) stable.add(i);
+  return stable;
+}
+
+function patchScreenerRows(container, list, views) {
+  const positions = new Map(views.map((view, i) => [view.code, i]));
+  if (positions.size !== views.length) return false;
+
+  const rows = new Array(views.length);
+  const indices = new Array(views.length).fill(-1);
+  const stale = [];
+  let reordered = false, last = -1, index = 0;
+  for (const row of container.children) {
+    const old = screenerRowViews.get(row);
+    if (!old || old.code !== row.dataset.code || row.childElementCount !== 6) return false;
+    const i = positions.get(old.code);
+    if (i === undefined || !canPatchQuote(old, views[i])) {
+      stale.push(row);
+    } else {
+      if (rows[i]) return false;
+      rows[i] = row;
+      indices[i] = index;
+      if (i < last) reordered = true;
+      last = i;
+    }
+    index++;
+  }
+  if (last < 0) return false;
+
+  const stable = reordered && stableQuotePositions(indices);
   let template;
-  if (keep.size !== next.size) {
+  if (indices.includes(-1)) {
     template = document.createElement("template");
-    template.innerHTML = markup.filter((_, i) => !keep.has(list[i].code)).join("");
+    template.innerHTML = views.map((view, i) =>
+      rows[i] ? "" : rowTemplate(list[i], "screener", view).trim()).join("");
   }
   for (const row of stale) row.remove();
-  let cursor = container.firstElementChild;
-  for (const [code, html] of next) {
-    let row = keep.get(code);
+  let before = null;
+  for (let i = views.length - 1; i >= 0; i--) {
+    const view = views[i];
+    let row = rows[i];
     if (!row) {
-      row = template.content.firstElementChild;
-      screenerRowHtml.set(row, html);
+      row = template.content.lastElementChild;
+      container.insertBefore(row, before);
+    } else {
+      patchQuoteCells(row, screenerRowViews.get(row), view);
+      if (reordered && !stable.has(i)) {
+        // 有支援時保留移動中的原生焦點，其他瀏覽器由 restoreLiveFocus 回復。
+        if (container.moveBefore) container.moveBefore(row, before);
+        else container.insertBefore(row, before);
+      }
     }
-    if (row === cursor) cursor = cursor.nextElementSibling;
-    else container.insertBefore(row, cursor);
+    screenerRowViews.set(row, view);
+    before = row;
   }
   return true;
 }
@@ -8693,12 +8792,12 @@ function renderRows(container, list, screen = state.screen, { live = false } = {
   }
   const screener = container === el.screenerRows && screen === "screener";
   // 讓各列之間沒有獨立的空白文字節點，增刪時不留下分隔符。
-  const markup = list.map((stock) => rowTemplate(stock, screen).trim());
-  if (screener && live && patchScreenerRows(container, list, markup)) return;
-  container.innerHTML = markup.join("");
+  const views = screener ? list.map(stock => quoteRowView(stock, screen)) : null;
+  if (screener && live && patchScreenerRows(container, list, views)) return;
+  container.innerHTML = list.map((stock, i) => rowTemplate(stock, screen, views?.[i]).trim()).join("");
   if (screener) {
     let i = 0;
-    for (const row of container.children) screenerRowHtml.set(row, markup[i++]);
+    for (const row of container.children) screenerRowViews.set(row, views[i++]);
   }
 }
 

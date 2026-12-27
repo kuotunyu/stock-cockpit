@@ -2361,6 +2361,9 @@ button.today-focus-card:focus-visible {
   padding: 0;
 }
 
+/* 換位時斑馬紋跟著新排名立刻切換，只在滑鼠移入時漸變。 */
+#screenerRows .stock-row:not(:hover) { transition-property: none; }
+
 .screener-screen .stock-cell {
   padding: 10px;
   font-size: 19px;
@@ -10066,6 +10069,10 @@ details[data-overnight-warnings-fold] > .overnight-warning {
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
   }
+  /* 盤中同時翻轉上千筆漲跌時，0.01ms 仍會為每個變色欄位建立轉場。 */
+  #screenerRows *,
+  #screenerRows *::before,
+  #screenerRows *::after { transition-property: none; }
 }
 
 /* D-20：驗證／回測的淨報酬並陳。毛值維持原本視覺權重，淨值用較低調的樣式跟在後面，

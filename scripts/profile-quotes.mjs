@@ -40,15 +40,17 @@ export async function prepareQuoteList({ count, defer = false }) {
   }
 }
 
-// 只在表頭同步與原生 setter 的邊界計時，避免每列多呼叫計時器。
+// 計時到表頭、顯示值準備與套用 DOM 的邊界，不在每列內插入計時器。
 async function measure({ count, warmup, repeats, trace }) {
   const container = el.screenerRows;
   const sort = document.querySelector('.screener-screen .table-head [data-sort="price"]');
   const table = container.closest('.table-scroller');
   if (!sort?.offsetWidth || !container.offsetWidth) throw new Error('盤中選股清單未顯示');
   const original = window.syncQuoteTableHeader;
+  const patch = window.patchScreenerRows;
   const html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
-  if (typeof original !== 'function' || !html?.set || Object.hasOwn(container, 'innerHTML')) throw new Error('量測位置改變');
+  if (typeof original !== 'function' || typeof patch !== 'function' ||
+      !html?.set || Object.hasOwn(container, 'innerHTML')) throw new Error('量測位置改變');
   const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
   const samples = { update: [], sort: [] };
   let marks = null;
@@ -87,10 +89,20 @@ async function measure({ count, warmup, repeats, trace }) {
       original(target);
       stamp('headerEnd');
     };
+    window.patchScreenerRows = function (...args) {
+      if (args[0] !== container || !marks) return patch(...args);
+      stamp('dom');
+      const applied = patch(...args);
+      if (!applied) throw new Error('純行情更新意外退回整表重建');
+      stamp('domEnd');
+      marks.mode = 'patch';
+      return applied;
+    };
     Object.defineProperty(container, 'innerHTML', { ...html, set(value) {
       stamp('dom');
       html.set.call(this, value);
       stamp('domEnd');
+      if (marks) marks.mode = 'rebuild';
     } });
     sort.focus({ preventScroll: true });
     for (let i = 0; i < warmup + repeats; i++) {
@@ -117,20 +129,20 @@ async function measure({ count, warmup, repeats, trace }) {
         const ready = performance.now();
         if (trace) performance.mark(label + '-end');
         verify(direction);
-        // 第一輪暖機有部分平盤列保持原價，走增量更新，沒有整表 setter 計時點。
-        // 只有實際採樣的全表變動與排序才應要求每個計時點都存在。
-        if (i < warmup) continue;
+        if (m.mode !== (action === 'update' ? 'patch' : 'rebuild')) throw new Error('更新或排序量測路徑不符');
         const edges = [start, m.header, m.headerEnd, m.dom, m.domEnd, end, ready];
         if (!edges.every((n, j) => Number.isFinite(n) && (!j || n >= edges[j - 1]))) throw new Error('時間戳缺漏或倒序');
+        if (i < warmup) continue;
         samples[action].push({
-          js: end - start, twoRaf: ready - start, header: m.headerEnd - m.header,
-          template: m.dom - m.headerEnd, dom: m.domEnd - m.dom,
+          mode: m.mode, js: end - start, twoRaf: ready - start, header: m.headerEnd - m.header,
+          prepare: m.dom - m.headerEnd, dom: m.domEnd - m.dom,
         });
       }
     }
     return samples;
   } finally {
     window.syncQuoteTableHeader = original;
+    window.patchScreenerRows = patch;
     delete container.innerHTML;
   }
 }
