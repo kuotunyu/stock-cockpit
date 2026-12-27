@@ -2429,6 +2429,13 @@ button.today-focus-card:focus-visible {
   border-radius: 8px;
 }
 
+/* 走勢圖是 flex 子項。讓同一張表的 SVG 排在一般內容之後繪製，
+   減少 Chromium 圖層劃分成本。層級止於清單，保留列高與畫面外的圖。 */
+@media screen and (min-width: 761px) {
+  #screenerRows { isolation: isolate; }
+  #screenerRows .spark-cell svg { z-index: 1; }
+}
+
 .empty-state {
   /* 空狀態是訊息，不撐 704px 假寬度——窄欄（470px 中欄）也要能直接讀 */
   min-width: 0;

@@ -2,11 +2,11 @@
 
 盤中選股一次更新整張表。即使螢幕只看得到幾列，原版也會重建所有股票的報價、個股按鈕與 SVG 走勢圖。保留完整清單，只讓瀏覽器延後處理畫面外的列，能省下多少等待？
 
-**1,000 檔更新的 p95 從 749.7 ms 降到 151.3 ms，切換漲跌幅排序從 812.0 ms 降到 164.7 ms。** 這是桌機版 Chromium 的單機對照實驗。延後繪製只用於測試頁，正式介面維持原樣。
+**1,000 檔更新的 p95 從 749.7 ms 降到 151.3 ms，切換漲跌幅排序從 812.0 ms 降到 164.7 ms。** 這是桌機版 Chromium 的單機實驗。後續驗證發現整列估高會影響捲動，因此正式版保留自然列高，改變走勢圖的繪製順序。[查看正式版的量測與取捨](quote-optimization.md)。
 
 ![合成資料對照。原版在 1,000 檔時，更新與排序各 50 次都超過 300 ms。延後組均在 300 ms 內。](assets/quote-render.svg)
 
-[逐輪樣本與實驗設定](benchmarks/quote-render-a6aaaa0.json) · [量測程式](../scripts/profile-quotes.mjs) · [核對表格的測試](../tests/backend/quote-render-profile.test.mjs)
+[逐輪樣本與實驗設定](benchmarks/quote-render-a6aaaa0.json) · [量測程式](https://github.com/kuotunyu/stock-cockpit/blob/9d7c8f1c18646ad66a61b0b3ee78cf756a3e848e/scripts/profile-quotes.mjs) · [核對表格的測試](../tests/backend/quote-render-profile.test.mjs)
 
 ## 為什麼要量兩個時間？
 
@@ -35,7 +35,7 @@
 <details>
 <summary>查看八組各自位於 p95 的那一次操作</summary>
 
-[行情列表的渲染程式](../app.js#L8623)先對舊列跑一次 `syncQuoteTableSemantics`，組好字串後以 `innerHTML` 替換內容，再對新列補齊表格角色和個股按鈕。計時器只裝在這兩次呼叫和容器的原生 setter 邊界。其他 JS 包含篩選、排序、策略統計、明細與其餘同步處理。每列取自同一次操作，四捨五入可能產生尾差。
+[行情列表的渲染程式](https://github.com/kuotunyu/stock-cockpit/blob/9d7c8f1c18646ad66a61b0b3ee78cf756a3e848e/app.js#L8623)先對舊列跑一次 `syncQuoteTableSemantics`，組好字串後以 `innerHTML` 替換內容，再對新列補齊表格角色和個股按鈕。計時器只裝在這兩次呼叫和容器的原生 setter 邊界。其他 JS 包含篩選、排序、策略統計、明細與其餘同步處理。每列取自同一次操作，四捨五入可能產生尾差。
 
 | 檔數 | 版本 | 操作 | 輪次 | 舊列語意 | 模板拼接 | DOM 替換 | 新列語意 | 其他 JS | 回傳後 | 合計 |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -81,13 +81,13 @@
 }
 ```
 
-94px 取自[桌機版行情列的最小高度](../styles.css#L2359)。兩組都保留所有 DOM 列，也都執行原本的篩選、排序、模板與語意同步。暖機前先檢查實際樣式。計時結束後，透過 `checkVisibility` 確認瀏覽器當下略過延後組的末列內容，捲到末列後再確認個股按鈕可見。
+94px 取自[桌機版行情列的最小高度](https://github.com/kuotunyu/stock-cockpit/blob/9d7c8f1c18646ad66a61b0b3ee78cf756a3e848e/styles.css#L2359)。兩組都保留所有 DOM 列，也都執行原本的篩選、排序、模板與語意同步。暖機前先檢查實際樣式。計時結束後，透過 `checkVisibility` 確認瀏覽器當下略過延後組的末列內容，捲到末列後再確認個股按鈕可見。
 
-**下一步先驗捲動體驗。** 延後工作可能把成本移到捲動當下。這次只驗證清單尾端可見，還沒有量快速捲動的流暢度、長股名或放大字體的高度變化，也沒有涵蓋手機實機和其他瀏覽器。現有證據支持繼續驗證這條規則，暫時保留正式樣式。
+本輪只確認能捲到末列。[後續驗收](quote-optimization.md)另測長股名、200% 文字與不同引擎的捲動位置。
 
 ## 如何重現？
 
-使用 [`a6aaaa0` 的應用程式](https://github.com/kuotunyu/stock-cockpit/tree/a6aaaa08448319e829ba88936d0d84d9e083f35d) 與本報告隨附的量測程式。在專案根目錄安裝依賴與 Chromium 後，依下列順序逐一執行，每一行使用新的 Node.js 程序。輸出最後一行是 JSON。
+請在 [`9d7c8f1`](https://github.com/kuotunyu/stock-cockpit/tree/9d7c8f1c18646ad66a61b0b3ee78cf756a3e848e) 的獨立副本執行。這版同時包含 `a6aaaa0` 的原始介面及當時的量測程式。每行指令使用新的程序，量測輸出的最後一行是 JSON。
 
 ```sh
 npm ci

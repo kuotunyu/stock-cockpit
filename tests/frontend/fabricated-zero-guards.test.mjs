@@ -258,8 +258,9 @@ test("upsertStockFromPick：訊號沒有單量欄位 → unit 保留未知，列
     upsertStockFromPick(${pickFixture("1106", 1.8)});
     const stock = stocks.find((item) => item.code === "1106");
     const detail = buildIndicatorDetail(stock)["量價摘要"];
-    const row = rowTemplate(stock, "watchlist");
-    const flowCell = (row.match(/<span class="stock-cell metric-stack[^"]*">\\s*<span>([^<]*)<\\/span>\\s*<span class="flow-split">/) || [])[1] || "";
+    const row = document.createElement("div");
+    row.innerHTML = rowTemplate(stock, "watchlist");
+    const flowCell = row.querySelector(".metric-stack .flow-split").previousElementSibling.textContent;
     // 先記下訊號階段的值：之後的報價會就地合併到同一個物件。
     const unitBefore = stock.unit; const totalBefore = stock.total;
     upsertStockFromQuote(${quoteFixture("1106")});

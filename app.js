@@ -8504,14 +8504,18 @@ function getStockReason(stock, screen = state.screen) {
 
 // 注意/處置/全額交割標籤：badge 顯示主標籤，處置/全額交割另帶短註（手機看得到），
 // 完整說明（分盤撮合・預收款券・多不可當沖）放 title。
+function surveillanceShortNote(kind) {
+  return kind === "disposition" ? "分盤・預收" : kind === "changed" ? "預收全額" : "";
+}
+
 function renderSurveillanceBadge(info) {
   if (!info) return "";
-  const shortNote = info.kind === "disposition" ? "分盤・預收" : info.kind === "changed" ? "預收全額" : "";
+  const shortNote = surveillanceShortNote(info.kind);
   // 注意股的 title 直接講「為什麼」（交易所公布的注意交易資訊原文）；完整說明在明細面板的「注意／處置」區。
   const tip = info.kind === "attention"
     ? `注意股${Number(info.count) > 1 ? `（累計 ${info.count} 次）` : ""}：${info.reason || "交易所今天列入注意交易資訊；點開明細看說明"}`
     : info.label + (info.note ? `：${info.note}` : "");
-  return `<span class="surv-tag is-${info.kind}" title="${escapeHtml(tip)}">${escapeHtml(info.label)}</span>${shortNote ? `<small class="surv-note">${escapeHtml(shortNote)}</small>` : ""}`;
+  return `<span class="surv-tag is-${escapeHtml(info.kind)}" title="${escapeHtml(tip)}">${escapeHtml(info.label)}</span>${shortNote ? `<small class="surv-note">${escapeHtml(shortNote)}</small>` : ""}`;
 }
 
 function rowTemplate(stock, screen = state.screen) {
@@ -8522,62 +8526,63 @@ function rowTemplate(stock, screen = state.screen) {
   const kbarSignal = stock.signal || signalFromChange(stock.change);
   const quoteChange = formatSignedPercent(stock.change);
   const selected = stock.code === state.selectedCode ? "is-selected" : "";
-  const marked = state.watchSelection.has(stock.code) ? "is-marked" : "";
+  const isMarked = state.watchSelection.has(stock.code);
+  const marked = isMarked ? "is-marked" : "";
   const reason = getStockReason(stock, screen);
   const sparkValues = (stock.spark || []).map(Number).filter(Number.isFinite);
   const dayHigh = Number.isFinite(Number(stock.high)) ? Number(stock.high) : (sparkValues.length ? Math.max(...sparkValues) : null);
   const dayLow = Number.isFinite(Number(stock.low)) ? Number(stock.low) : (sparkValues.length ? Math.min(...sparkValues) : null);
+  const code = escapeHtml(stock.code);
+  const watch = screen === "watchlist";
+  const hasAlert = alertsForCode(stock.code).some((alert) => alert.active);
+  const label = ["查看", stock.name, stock.code, hasAlert && "🔔", reason,
+    stock.surveillance?.label, surveillanceShortNote(stock.surveillance?.kind)].filter(Boolean).join(" ");
+
+  // 直接產生最終表格與原生按鈕。避免更新時逐列拆開舊按鈕、搬移子節點再補語意。
   const cells = `
-    <span class="stock-cell stock-main">
-      <span class="kbar ${kbarSignal}"><i class="kbar-dir" aria-hidden="true"></i></span>
-      <span class="stock-name">
-        <strong>${escapeHtml(stock.name)}</strong>
-        <span>${stock.code}${alertsForCode(stock.code).some((alert) => alert.active) ? `<span class="alert-bell" title="已設到價提醒">🔔</span>` : ""}</span>
-        <small class="stock-reason">${escapeHtml(reason)}</small>
-        ${stock.surveillance ? `<span class="surv-line">${renderSurveillanceBadge(stock.surveillance)}</span>` : ""}
-      </span>
+    <span role="cell" class="stock-cell stock-main">
+      <span class="kbar ${escapeHtml(kbarSignal)}"><i class="kbar-dir" aria-hidden="true"></i></span>
+      <button type="button" class="quote-stock-open${watch ? " watch-row-select" : ""}" data-code="${code}" aria-label="${escapeHtml(label)}">
+        <span class="stock-name">
+          <strong>${escapeHtml(stock.name)}</strong>
+          <span>${code}${hasAlert ? `<span class="alert-bell" title="已設到價提醒">🔔</span>` : ""}</span>
+          <small class="stock-reason">${escapeHtml(reason)}</small>
+          ${stock.surveillance ? `<span class="surv-line">${renderSurveillanceBadge(stock.surveillance)}</span>` : ""}
+        </span>
+      </button>
     </span>
-    <span class="stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}">
+    <span role="cell" class="stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}">
       <span class="quote-price"><span class="price-chip ${hotChip}">${formatQuotePrice(stock.price)}</span></span>
       <span class="quote-change">${stock.priceStale ? '<small class="quote-kind">收盤</small>' : ""}<span>${quoteChange}</span></span>
     </span>
-    <span class="stock-cell metric-stack">
+    <span role="cell" class="stock-cell metric-stack">
       <span class="positive">${formatOptionalNumber(dayHigh)}</span>
       <span class="negative">${formatOptionalNumber(dayLow)}</span>
     </span>
-    <span class="stock-cell metric-stack ${movement}">
+    <span role="cell" class="stock-cell metric-stack ${movement}">
       <span>${formatOptionalNumber(stock.unit)}</span>
       <span class="flow-split"></span>
       <span class="${stock.total > 5000 ? "flow-pill" : ""}">${formatOptionalNumber(stock.total)}</span>
     </span>
-    <span class="stock-cell metric-stack">
+    <span role="cell" class="stock-cell metric-stack">
       <span>${stock.turnover ? `${formatNumber(stock.turnover)}%` : "--"}</span>
       <span class="${stock.avgVol >= 1 ? movement : ""}">${stock.avgVol ? formatNumber(stock.avgVol) : "--"}</span>
     </span>
-    <span class="stock-cell spark-cell">${sparkline(stock.spark, stock.change)}</span>
+    <span role="cell" class="stock-cell spark-cell">${sparkline(stock.spark, stock.change)}</span>
   `;
 
-  if (screen === "watchlist") {
-    const editClass = state.watchEditMode ? "is-editing" : "";
-    const action = state.watchEditMode
-      ? `<button class="watch-select-box ${marked}" data-watch-select="${stock.code}" type="button" aria-pressed="${state.watchSelection.has(stock.code)}" aria-label="${state.watchSelection.has(stock.code) ? "取消選取" : "選取"} ${escapeHtml(stock.name)}">
-          <i data-lucide="${state.watchSelection.has(stock.code) ? "check" : "square"}"></i>
-        </button>`
-      : "";
-    return `
-      <div class="stock-row watch-stock-row ${editClass} ${selected} ${marked}" data-code="${stock.code}">
-        <button class="watch-row-select" type="button" data-code="${stock.code}" aria-label="查看 ${escapeHtml(stock.name)} ${stock.code}">
-          ${cells}
-        </button>
-        ${action}
-      </div>
-    `;
-  }
-
+  const editing = watch && state.watchEditMode;
+  const watchClasses = watch ? `watch-stock-row ${editing ? "is-editing" : ""} ${marked}` : "";
+  const action = editing
+    ? `<span role="cell"><button class="watch-select-box ${marked}" data-watch-select="${code}" type="button" aria-pressed="${isMarked}" aria-label="${isMarked ? "取消選取" : "選取"} ${escapeHtml(stock.name)}">
+        <i data-lucide="${isMarked ? "check" : "square"}"></i>
+      </button></span>`
+    : "";
   return `
-    <button class="stock-row ${selected}" type="button" data-code="${stock.code}">
+    <div class="stock-row ${watchClasses} ${selected}" data-code="${code}" role="row" tabindex="-1">
       ${cells}
-    </button>
+      ${action}
+    </div>
   `;
 }
 
@@ -8621,7 +8626,7 @@ function renderListFilterStatus() {
 }
 
 function renderRows(container, list, screen = state.screen) {
-  syncQuoteTableSemantics(container);
+  syncQuoteTableHeader(container);
   if (!list.length) {
     // 還在第一次載入時顯示載入中，避免被誤會成「真的沒有符合的股票」。
     // 用三列固定高度的 skeleton 撐住版面（列高與真實 .stock-row 相同），文字給讀屏。
@@ -8649,29 +8654,29 @@ function renderRows(container, list, screen = state.screen) {
     return;
   }
   container.innerHTML = list.map((stock) => rowTemplate(stock, screen)).join("");
-  syncQuoteTableSemantics(container);
 }
 
-function syncQuoteTableSemantics(container) {
-  const table=container.closest('.table-scroller');if(!table)return;
-  table.setAttribute('role','table');table.setAttribute('aria-label','行情比較');container.setAttribute('role','rowgroup');
-  const head=table.querySelector('.table-head');head.setAttribute('role','row');
-  for(const item of [...head.children])if(item.getAttribute('role')!=='columnheader') {
-    const header=document.createElement('div');header.className='quote-column-header';header.setAttribute('role','columnheader');item.replaceWith(header);header.append(item);
-  }
-  for(const header of head.children){const button=header.querySelector('[data-sort]');if(button?.dataset.sort===state.sort)header.setAttribute('aria-sort',state.sortDir==='asc'?'ascending':'descending');else header.removeAttribute('aria-sort');}
-  for(let row of [...container.querySelectorAll('.stock-row:not(.is-skeleton)')]) {
-    if(row.tagName==='BUTTON') {const replacement=document.createElement('div');for(const attr of row.attributes)if(attr.name!=='type')replacement.setAttribute(attr.name,attr.value);replacement.append(...row.childNodes);row.replaceWith(replacement);row=replacement;}
-    row.setAttribute('role','row');row.tabIndex=-1;
-    const watch=row.querySelector('.watch-row-select');if(watch){watch.replaceWith(...watch.childNodes);}
-    for(const cell of row.querySelectorAll('.stock-cell'))cell.setAttribute('role','cell');
-    const first=row.querySelector('.stock-main');
-    if(first&&!first.querySelector('.quote-stock-open')) {
-      const button=document.createElement('button');button.type='button';button.className='quote-stock-open';button.dataset.code=row.dataset.code;
-      if(row.classList.contains('watch-stock-row'))button.classList.add('watch-row-select');
-      const name=first.querySelector('.stock-name');button.setAttribute('aria-label',`查看 ${name?.textContent?.trim() || row.dataset.code}`);if(name){name.replaceWith(button);button.append(name);}
+// 空結果和載入中也要同步表頭排序。只處理表頭，不走訪即將被替換的行情列。
+function syncQuoteTableHeader(container) {
+  const table = container.closest(".table-scroller");
+  if (!table) return;
+  table.setAttribute("role", "table");
+  table.setAttribute("aria-label", "行情比較");
+  container.setAttribute("role", "rowgroup");
+  const head = table.querySelector(".table-head");
+  head.setAttribute("role", "row");
+  for (const item of [...head.children]) {
+    let header = item;
+    if (item.getAttribute("role") !== "columnheader") {
+      header = document.createElement("div");
+      header.className = "quote-column-header";
+      header.setAttribute("role", "columnheader");
+      item.replaceWith(header);
+      header.append(item);
     }
-    const action=row.querySelector('.watch-select-box');if(action){const cell=document.createElement('span');cell.setAttribute('role','cell');action.replaceWith(cell);cell.append(action);}
+    const button = header.querySelector("[data-sort]");
+    if (button?.dataset.sort === state.sort) header.setAttribute("aria-sort", state.sortDir === "asc" ? "ascending" : "descending");
+    else header.removeAttribute("aria-sort");
   }
 }
 
@@ -13106,7 +13111,14 @@ function render({ preserveLiveDrafts = false, restoreFocus = false } = {}) {
 }
 
 function renderLiveDataUpdate() {
+  // WebKit 在替換整批行情列時可能把捲動位置歸零。桌機捲選股面板，
+  // 窄版捲整頁。只保留輪詢前的位置，使用者主動切頁、篩選、排序仍走 render()。
+  const panel = state.screen === "screener" ? el.screenerRows.closest(".screen") : null;
+  const pageTop = panel && document.scrollingElement?.scrollTop;
+  const panelTop = panel?.scrollTop;
   render({ preserveLiveDrafts: true, restoreFocus: true });
+  if (panelTop) panel.scrollTop = panelTop;
+  if (pageTop) document.scrollingElement.scrollTop = pageTop;
 }
 
 document.addEventListener("keydown", (event) => {

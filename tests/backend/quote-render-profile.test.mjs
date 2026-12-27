@@ -61,3 +61,28 @@ test('從同一批合成頁面的逐輪樣本重算報告，三次追蹤分開�
   assert.equal(rows.length, 24);
   assert.deepEqual(rows.sort(), expected.map(parts => '| ' + parts.join(' | ') + ' |').sort());
 });
+
+test('正式渲染最佳化報告的八組統計與追蹤中位數皆能從逐輪樣本重算', async () => {
+  const read = name => readFile(new URL('../../docs/' + name, import.meta.url), 'utf8');
+  const { plan, records, columns, traceColumns } = JSON.parse(await read('benchmarks/quote-optimization-9d7c8f1.json'));
+  assert.deepEqual(columns, ['js', 'twoRaf']);
+  assert.deepEqual(traceColumns, ['Layout', 'Layerize']);
+  assert.deepEqual(plan.order, ['260 base', '1000 base', '1000 product', '260 product']);
+  assert.deepEqual(records.map(r => [r.count, r.mode, r.action].join(' ')),
+    plan.order.flatMap(group => [group + ' update', group + ' sort']));
+  const expected = records.map(({ count, mode, action, samples, traces }) => {
+    assert.equal(samples.length, 50);
+    assert.equal(traces.length, 3);
+    for (const [js, total] of samples) assert.ok(total >= js && js > 0);
+    for (const trace of traces) assert.ok(trace.length === 2 && trace.every(x => Number.isFinite(x) && x > 0));
+    const js = describeSamples(samples.map(row => row[0]));
+    const frame = describeSamples(samples.map(row => row[1]));
+    const median = i => traces.map(row => row[i]).sort((a,b) => a-b)[1].toFixed(1);
+    const above = frame.raw.filter(x => x > plan.thresholds.twoRafP95Ms).length;
+    const parts = [count, mode === 'base' ? '原版' : '新版', action === 'update' ? '更新' : '排序',
+      js.p95.toFixed(1), frame.p50.toFixed(1), frame.p95.toFixed(1), above + ' / 50', median(0), median(1)];
+    return '| ' + parts.join(' | ') + ' |';
+  });
+  const rows = (await read('quote-optimization.md')).split(/\r?\n/).filter(line => /^\| (260|1000) \|/.test(line));
+  assert.deepEqual(rows.sort(), expected.sort());
+});

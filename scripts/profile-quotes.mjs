@@ -11,12 +11,13 @@ const sizes = [260, 1000];
 const actions = ['update', 'sort'];
 const traceNames = ['UpdateLayoutTree', 'Layout', 'PrePaint', 'Paint', 'Layerize'];
 
-async function prepare({ count, defer }) {
+export async function prepareQuoteList({ count, defer = false }) {
   await document.fonts.ready;
   // 先用原始小清單走過一次含模擬 API 的輪詢，再固定輸入以隔離 renderer。
   await refreshLiveData();
   autoRefreshInFlight = true;
   if (defer) {
+    // 只在診斷頁重試整列延後，正式版不會套用這條規則。
     const sheet = document.querySelector('link[href="styles.css"]').sheet;
     sheet.insertRule('#screenerRows > .stock-row { content-visibility: auto; contain-intrinsic-block-size: auto 94px; }', sheet.cssRules.length);
   }
@@ -39,13 +40,13 @@ async function prepare({ count, defer }) {
   }
 }
 
-// 在兩次語意同步之間，利用原生 setter 的邊界分開模板拼接與 DOM 替換，避免每列多呼叫計時器。
+// 只在表頭同步與原生 setter 的邊界計時，避免每列多呼叫計時器。
 async function measure({ count, warmup, repeats, trace }) {
   const container = el.screenerRows;
   const sort = document.querySelector('.screener-screen .table-head [data-sort="price"]');
   const table = container.closest('.table-scroller');
   if (!sort?.offsetWidth || !container.offsetWidth) throw new Error('盤中選股清單未顯示');
-  const original = window.syncQuoteTableSemantics;
+  const original = window.syncQuoteTableHeader;
   const html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
   if (typeof original !== 'function' || !html?.set || Object.hasOwn(container, 'innerHTML')) throw new Error('量測位置改變');
   const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -80,12 +81,11 @@ async function measure({ count, warmup, repeats, trace }) {
     marks[key] = performance.now();
   }
   try {
-    window.syncQuoteTableSemantics = function (target) {
+    window.syncQuoteTableHeader = function (target) {
       if (target !== container || !marks) return original(target);
-      const key = 'domEnd' in marks ? 'fresh' : 'old';
-      stamp(key);
+      stamp('header');
       original(target);
-      stamp(key + 'End');
+      stamp('headerEnd');
     };
     Object.defineProperty(container, 'innerHTML', { ...html, set(value) {
       stamp('dom');
@@ -116,18 +116,18 @@ async function measure({ count, warmup, repeats, trace }) {
         await frame();
         const ready = performance.now();
         if (trace) performance.mark(label + '-end');
-        const edges = [start, m.old, m.oldEnd, m.dom, m.domEnd, m.fresh, m.freshEnd, end, ready];
+        const edges = [start, m.header, m.headerEnd, m.dom, m.domEnd, end, ready];
         if (!edges.every((n, j) => Number.isFinite(n) && (!j || n >= edges[j - 1]))) throw new Error('時間戳缺漏或倒序');
         verify(direction);
         if (i >= warmup) samples[action].push({
-          js: end - start, twoRaf: ready - start, old: m.oldEnd - m.old, template: m.dom - m.oldEnd,
-          dom: m.domEnd - m.dom, fresh: m.freshEnd - m.fresh,
+          js: end - start, twoRaf: ready - start, header: m.headerEnd - m.header,
+          template: m.dom - m.headerEnd, dom: m.domEnd - m.dom,
         });
       }
     }
     return samples;
   } finally {
-    window.syncQuoteTableSemantics = original;
+    window.syncQuoteTableHeader = original;
     delete container.innerHTML;
   }
 }
@@ -217,18 +217,26 @@ function verifyLiveDraft() {
   }
 }
 
-async function checkScroll() {
+async function checkScroll(defer) {
   const last = el.screenerRows.lastElementChild;
   const button = last.querySelector('button.quote-stock-open');
-  const deferred = !button.checkVisibility({ contentVisibilityAuto: true });
+  const graph = last.querySelector('.spark-cell svg');
+  const visible = node => node.checkVisibility({ contentVisibilityAuto: true });
+  const deferred = !visible(graph);
+  if (!defer && (!visible(button) || deferred)) throw new Error('正式版不應略過個股按鈕或走勢圖');
   last.scrollIntoView({ block: 'center', behavior: 'instant' });
-  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  // 跳過整張表時，瀏覽器可能要到下一次可見性判定才啟用 SVG。這段獨立於更新和排序計時。
+  let frames = 0;
+  do {
+    await new Promise(done => requestAnimationFrame(done));
+    frames++;
+  } while (frames < 60 && (!visible(graph) || !visible(button)));
   const rect = button.getBoundingClientRect();
-  if (!button.checkVisibility({ contentVisibilityAuto: true }) || rect.width <= 0 ||
+  if (!visible(button) || !visible(graph) || rect.width <= 0 ||
       rect.top < 0 || rect.bottom > window.innerHeight || button.dataset.code !== last.dataset.code) {
-    throw new Error('捲至末列後，個股按鈕不可見');
+    throw new Error('捲至末列後，個股按鈕或走勢圖不可見');
   }
-  return deferred;
+  return { skippedOffscreen: deferred, jumpFrames: frames };
 }
 
 export async function profileQuotes(count, { smoke = false, defer = false } = {}) {
@@ -244,7 +252,7 @@ export async function profileQuotes(count, { smoke = false, defer = false } = {}
     page.on('pageerror', e => errors.push(e.message));
     await page.waitForFunction(() => !dataState.loading && stocks.length && !autoRefreshInFlight);
     const before = apiCalls.length;
-    await page.evaluate(prepare, { count, defer });
+    await page.evaluate(prepareQuoteList, { count, defer });
     assert.ok(apiCalls.slice(before).some(name => name.includes('/api/quotes')));
     const options = smoke ? { warmup: 1, repeats: 2 } : { warmup: MEASUREMENT.warmup, repeats: MEASUREMENT.repeats };
     const samples = await page.evaluate(measure, { ...options, count, trace: false });
@@ -254,11 +262,11 @@ export async function profileQuotes(count, { smoke = false, defer = false } = {}
         assert.ok(trace.Layout > 0 && trace.Paint > 0 && trace.Layerize > 0, '追蹤未涵蓋排版、繪製與圖層劃分');
       }
     }
-    const skippedOffscreen = await page.evaluate(checkScroll);
-    if (!smoke) assert.equal(skippedOffscreen, defer, '末列的延後繪製狀態不符');
+    const { skippedOffscreen, jumpFrames } = await page.evaluate(checkScroll, defer);
+    if (!smoke) assert.equal(skippedOffscreen, defer, '末列的繪製狀態與實驗設定不符');
     await page.evaluate(verifyLiveDraft);
     assert.deepEqual(errors, []);
-    return { count, defer, skippedOffscreen, chromium: browser.version(), viewport: page.viewportSize(), ...options, samples, traces };
+    return { count, defer, skippedOffscreen, jumpFrames, chromium: browser.version(), viewport: page.viewportSize(), ...options, samples, traces };
   } finally {
     await fixture?.close();
   }

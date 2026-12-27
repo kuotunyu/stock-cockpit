@@ -361,7 +361,7 @@ export async function assertExpectedLayout(page, { width, detailOpen = false }) 
 
 }
 
-export async function createBrowserFixture({ scenario, setupFailure } = {}) {
+export async function createBrowserFixture({ scenario, setupFailure, browserType = chromium } = {}) {
   assert.ok(SCENARIOS.has(scenario), `未知 browser scenario：${scenario}`);
   assert.ok(setupFailure === undefined || typeof setupFailure === "function", "setupFailure 必須是測試用 function");
   const server = await bootServer({ routes: [], env: { UPDATE_CHECK: "off", DISABLE_CLOSE_SCHEDULER: "1" } });
@@ -378,7 +378,7 @@ export async function createBrowserFixture({ scenario, setupFailure } = {}) {
   const externalRequests = [];
   const apiCalls = [];
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await browserType.launch({ headless: true });
     context = await browser.newContext({
       locale: "zh-TW",
       timezoneId: "Asia/Taipei",

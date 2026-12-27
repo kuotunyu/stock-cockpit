@@ -1,6 +1,8 @@
 # Stock1 測試套件
 
-[行情列表效能分析](../docs/quote-render.md) 用 `node scripts/profile-quotes.mjs 260` 或 `1000` 在隔離 Chromium 記錄更新與排序。末尾加 `--defer` 可量測延後繪製的對照組。每組請用獨立程序執行，JSON 在輸出的最後一行。日常測試透過 `tests/backend/quote-render-profile.test.mjs` 核對樣本、重疊事件和報告，另用 `tests/browser/quote-render-profile.test.mjs` 在 20 列小清單測渲染及追蹤流程。CI 不跑完整量測，也不依機器速度判定通過。
+[行情列表最佳化](../docs/quote-optimization.md) 用 `node scripts/profile-quotes.mjs 260` 或 `1000` 在隔離 Chromium 記錄更新與排序。每組使用獨立程序，JSON 在輸出最後一行。預設使用正式樣式。`--defer` 只供嘗試整列延後，重現[第一輪實驗](../docs/quote-render.md)需用該文指定的原版程式。日常測試透過 `tests/backend/quote-render-profile.test.mjs` 核對兩篇報告，另用 `tests/browser/quote-render-profile.test.mjs` 在 20 列小清單測渲染及追蹤流程。CI 不依機器速度判定通過。
+
+`node --test tests/browser/quote-scroll.test.mjs` 使用 80 列測快速捲動、畫面外更新、焦點和列高，涵蓋 1280／768／375px 與行情文字 100%／200%。安裝 `npx playwright install webkit` 並設定環境變數 `STOCK1_QUOTE_WEBKIT=1` 可以在本機加驗 WebKit。預設 CI 使用 Chromium。
 
 [儲存耗時分解](../docs/save-cost.md) 以 `node scripts/profile-save.mjs 20 raw pretty` 追蹤合成自選股 PUT。請用 Node.js 24，輸出最後一行為 JSON。診斷程序只在載入伺服器時插入計時點，`compact` 實驗只修改該程序的 JSON 排版。重啟子程序仍使用原版伺服器。`node --test tests/backend/save-cost.test.mjs` 檢查計時位置、樣本排序與報告表格，CI 不跑耗時實驗。
 
