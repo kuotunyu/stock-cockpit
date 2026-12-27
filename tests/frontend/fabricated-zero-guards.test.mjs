@@ -28,11 +28,12 @@ const STOCK_BASE = {
 test("到價提醒：沒有成交價的檔位不得以「現價 0」誤觸發", () => {
   const result = json(`(() => {
     stocks.length = 0;
-    stocks.push({ ...${JSON.stringify(STOCK_BASE)}, code: "2330", name: "台積電", price: null, priceStale: false });
+    stocks.push({ ...${JSON.stringify(STOCK_BASE)}, code: "2330", name: "台積電", price: null, priceStale: false, asOf: new Date().toISOString() });
     priceAlertsState.alerts = [
       { id: "a1", code: "2330", op: "<=", price: 900, active: true, triggeredAt: "" },
       { id: "a2", code: "2330", op: ">=", price: 900, active: true, triggeredAt: "" },
     ];
+    for (const alert of priceAlertsState.alerts) alert.createdAt = new Date(Date.now() - 60000).toISOString();
     const fired = checkPriceAlerts(null, { renderNow: false });
     return {
       fired,
@@ -48,8 +49,8 @@ test("到價提醒：沒有成交價的檔位不得以「現價 0」誤觸發", 
 test("到價提醒：有正成交價時仍照常觸發（防線不可過度收緊）", () => {
   const result = json(`(() => {
     stocks.length = 0;
-    stocks.push({ ...${JSON.stringify(STOCK_BASE)}, code: "2330", name: "台積電", price: 880, priceStale: false });
-    priceAlertsState.alerts = [{ id: "a1", code: "2330", op: "<=", price: 900, active: true, triggeredAt: "" }];
+    stocks.push({ ...${JSON.stringify(STOCK_BASE)}, code: "2330", name: "台積電", price: 880, priceStale: false, asOf: new Date().toISOString() });
+    priceAlertsState.alerts = [{ id: "a1", code: "2330", op: "<=", price: 900, active: true, triggeredAt: "", createdAt: new Date(Date.now() - 60000).toISOString() }];
     const fired = checkPriceAlerts(null, { renderNow: false });
     return { fired, active: priceAlertsState.alerts[0].active };
   })()`);

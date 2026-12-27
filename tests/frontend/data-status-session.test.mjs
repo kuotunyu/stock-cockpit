@@ -236,9 +236,9 @@ test("盤中選股 scope note：非盤中不再寫「即時・秒級更新」", 
     return out;
   })()`);
   assert.match(notes.open, /即時動能/);
-  assert.match(notes.open, /秒級更新/);
+  assert.match(notes.open, /約每 10 秒查詢/);
   assert.match(notes.afterClose, /最近行情動能|收盤後動能/);
-  assert.doesNotMatch(notes.afterClose, /秒級更新|即時動能/);
+  assert.doesNotMatch(notes.afterClose, /秒查詢|即時動能/);
 });
 
 test("S8 搜尋：官方清單附取得時間與「漲跌為最近收盤」，資料降級要說；warnings 進 title 且跳脫；無遠端列不顯示", async () => {

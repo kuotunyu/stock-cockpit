@@ -358,6 +358,7 @@ button {
 
 .screen-scope-note .scope-note-text { flex: 1 1 auto; min-width: 0; }
 /* 看過一次可收成一行（stock1.scopeNoteCollapsed.v1）：手機上這段常駐說明佔了 4~5 行 */
+.screen-scope-note.is-collapsed .scope-extra { display: none; }
 .screen-scope-note.is-collapsed .scope-note-text {
   white-space: nowrap;
   overflow: hidden;
@@ -2145,7 +2146,8 @@ button.today-focus-card:focus-visible {
   font-size: 22px;
   font-weight: 700;
   line-height: 1.25;
-  word-break: keep-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .stock-name span {
@@ -2198,7 +2200,7 @@ button.today-focus-card:focus-visible {
 }
 
 .quote-kind {
-  color: #d8e0e8;
+  color: var(--warn-text);
   font-family: var(--sans);
   font-size: 16px;
   font-weight: 800;
@@ -2316,7 +2318,7 @@ button.today-focus-card:focus-visible {
 .screener-screen .table-grid,
 .screener-screen .stock-row {
   min-width: 760px;
-  grid-template-columns: minmax(160px, 1.1fr) minmax(132px, 1.1fr) minmax(110px, 0.95fr) minmax(120px, 1fr) minmax(128px, 1fr) minmax(110px, 0.9fr);
+  grid-template-columns: minmax(160px, 1.55fr) minmax(132px, 1.1fr) minmax(110px, 0.95fr) minmax(120px, 1fr) minmax(128px, 1fr) minmax(110px, 0.9fr);
 }
 
 .screener-screen .table-head {
@@ -10363,10 +10365,9 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 }
 
 /* ===== 手機明細抽屜（M3，2026-09-13）===== */
-/* 到價提醒的 ⓘ：桌機不顯示（說明直接印在標題旁），≤760px 才出現並把長說明摺起來。
-   基底規則要放在 media 區塊之前，否則同特異性的 display:none 會蓋掉手機的 inline-flex。 */
+/* 到價提醒的詳細規則由 ⓘ 展開。 */
 .alert-help-toggle {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 44px;
@@ -10380,6 +10381,22 @@ details[data-overnight-warnings-fold] > .overnight-warning {
   cursor: pointer;
 }
 .alert-help-toggle[aria-expanded="true"] { color: var(--orange-2); }
+.alert-head small { display: none; }
+.price-alert-box.is-help-open .alert-head small { display: block; flex-basis: 100%; }
+.alert-mode { font-size: var(--fs-note); color: var(--muted-2); }
+.stock-row .stock-name .surv-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.stock-row .stock-name .surv-tag { display: inline-flex; width: auto; }
+.stock-row .quote-change:has(.quote-kind) { flex-direction: column-reverse; gap: 3px; }
+.stock-row .quote-kind { font-size: var(--fs-note); }
+.detail-top > div { min-width: 0; overflow-wrap: anywhere; }
+.detail-top:has(+ .price-hero.is-stale) #detailTags { color: var(--warn-text); }
+.detail-panel > .watch-secondary-action { margin: 8px 10px; width: calc(100% - 20px); min-height: 44px; }
+.detail-surv summary { cursor: pointer; font-size: var(--fs-note); color: var(--warn-text); line-height: 1.45; min-height: 44px; font-weight: 700; }
+.surv-more { margin-left: auto; }
+.surv-more::after { content: " ▾"; }
+.detail-surv details[open] .surv-more::after { content: " ▴"; }
+.detail-surv details[open] summary { border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.detail-surv details p + p, .detail-surv details ol + p { margin-top: 8px; }
 
 /* 到價提醒表單：type=number 的固有寬會把 grid item 的 min-content 撐到 403px（375px 手機被裁掉「新增」）；
    width:0 讓 input 只靠 flex:1 分配寬度。 */
@@ -10438,11 +10455,6 @@ details[data-overnight-warnings-fold] > .overnight-warning {
   .chart-metric { min-height: 52px; padding: 6px; gap: 3px; }
   .chart-metric em { font-size: 14px; }
   .chart-metric strong { font-size: 17px; }
-  .detail-panel > .watch-secondary-action { margin: 0 10px 8px; min-height: 44px; }
-  /* 到價提醒的長說明摺進 ⓘ */
-  .alert-help-toggle { display: inline-flex; }
-  .alert-head small { display: none; }
-  .price-alert-box.is-help-open .alert-head small { display: block; flex-basis: 100%; }
 }
 
 /* ===== 手機成績單逐日表、策略卡三段式、庫存摘要條（M4，2026-09-13）===== */
@@ -10545,13 +10557,13 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 .mobile-nav-mode .watch-secondary-action.is-active { border-color: var(--orange); color: var(--orange-2); }
 
 /* ===== 明細面板的注意／處置說明（2026-09-16）===== */
-.detail-surv { margin: 0 10px 8px; padding: 10px 12px; border: 1px solid rgba(245, 196, 90, 0.4); background: rgba(245, 196, 90, 0.08); display: grid; gap: 6px; }
+.detail-surv { margin: 0 10px 8px; padding: 0 12px; border: 1px solid rgba(245, 196, 90, 0.4); background: rgba(245, 196, 90, 0.08); display: grid; gap: 6px; }
 .detail-surv[hidden] { display: none; }
 .detail-surv:has(.surv-tag.is-disposition) { border-color: rgba(255, 90, 84, 0.5); background: rgba(255, 90, 84, 0.08); }
 .detail-surv:has(.surv-tag.is-changed) { border-color: rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.04); }
 .detail-surv-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .detail-surv-head small { color: var(--muted-2); font-size: var(--fs-note); font-weight: 700; }
-.detail-surv-link { margin-left: auto; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted-2); font-size: var(--fs-note); font-weight: 700; cursor: pointer; }
+.detail-surv-link { margin: 8px 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted-2); font-size: var(--fs-note); font-weight: 700; cursor: pointer; }
 .detail-surv-link:hover { color: var(--text); border-color: var(--muted); }
 .detail-surv p { margin: 0; font-size: var(--fs-body); line-height: 1.55; color: var(--text); }
 .detail-surv p strong { display: inline-block; margin-right: 6px; color: var(--warn-text); font-weight: 800; }
@@ -10559,6 +10571,6 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 .detail-surv-list li b { margin-right: 6px; color: var(--warn-text); font-weight: 800; }
 .detail-surv:has(.surv-tag.is-disposition) p strong { color: var(--up-text); }
 @media (max-width: 760px) {
-  .detail-surv { margin: 0 10px 6px; padding: 8px 10px; }
+  .detail-surv { margin: 0 10px 6px; padding: 0 10px; }
   .detail-surv-link { min-height: 44px; }
 }

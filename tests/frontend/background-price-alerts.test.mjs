@@ -9,20 +9,13 @@
 import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createAppWindow } from "../helpers/dom-harness.mjs";
-import { compactToday } from "../helpers/fixtures.mjs";
 
 let app;
 
 const USER = { id: "alert-user", username: "admin", displayName: "管理者", role: "admin" };
 
-// **必須用台北日期，不可以用 `new Date().toISOString()`（那是 UTC）**：
-// 台北 00:00–08:00 之間 UTC 還停在前一天，quote 的 asOf 會比 eligibleAlertQuoteCodes
-// 拿來比對的 getTaiwanClockParts().isoDate 早一天 → 報價被判定為不新鮮 → 提醒不觸發。
-// 2026-08-21 由 `npm run test:dates` 在「平日 02:00 盤前」抓到，這一檔 7 支測試全紅；
-// 平常在白天跑永遠是綠的，時間到了才會自己炸。
+// 使用含時區的完整時間，應用程式會依台北日期判定是否為當日報價。
 function quote(overrides = {}) {
-  const compact = compactToday(0);
-  const today = `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
   return {
     code: "2330",
     name: "台積電",
@@ -33,7 +26,7 @@ function quote(overrides = {}) {
     changePct: 10,
     sourceKind: "realtime",
     priceStale: false,
-    asOf: today,
+    asOf: new Date().toISOString(),
     ...overrides,
   };
 }
@@ -58,7 +51,7 @@ function armBackgroundAlert(app, { quotes = [quote()], hidden = true, session = 
       return realFetchApi(path, options);
     };
     priceAlertsState.alerts = [
-      { id: "a1", code: "2330", op: ">=", price: 1050, note: "", active: true, createdAt: "2026-08-01T00:00:00.000Z", triggeredAt: "" },
+      { id: "a1", code: "2330", op: ">=", price: 1050, note: "", active: true, createdAt: new Date(Date.now() - 60000).toISOString(), triggeredAt: "" },
     ];
     priceAlertsState.loaded = true;
     Object.defineProperty(document, "hidden", { configurable: true, value: ${JSON.stringify(hidden)} });
@@ -137,6 +130,13 @@ test("30 秒節流：連續呼叫只會真的跑一輪", async () => {
   await app.evalIn("refreshBackgroundPriceAlerts()");
   await app.settle(2);
   assert.equal(JSON.parse(app.evalIn("JSON.stringify(window.__quoteCalls)")).length, 1, "第二次應該被節流擋下");
+});
+
+test("同日且兩分鐘內的報價若早於提醒建立時間，背景監看不得消耗提醒", async () => {
+  armBackgroundAlert(app, { quotes: [quote({ asOf: new Date(Date.now() - 90000).toISOString() })] });
+  await app.evalIn("refreshBackgroundPriceAlerts()");
+  assert.equal(alertState(app).triggeredAt, "");
+  assert.equal(alertState(app).active, true);
 });
 
 test("新鮮度門檻與前景一致：昨收備援價不得觸發背景提醒", async () => {

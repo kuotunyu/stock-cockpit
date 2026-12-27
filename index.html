@@ -112,7 +112,7 @@
 
         <section class="screen screener-screen" data-screen-panel="screener">
           <div class="screen-head compact">
-            <p class="screen-scope-note"><span class="scope-note-text"><strong data-screener-scope-lead>即時</strong><span data-screener-scope-cadence>動能・觀察用：秒級更新、本機粗估</span>，只看「已載入的股票」(自選＋隔日沖＋你查過的)。想找<strong>波段</strong>型態＋完整進出場計畫 → 看「策略雷達」。</span><button type="button" class="scope-note-toggle" data-scope-note-toggle aria-expanded="true">收合</button></p>
+            <p class="screen-scope-note"><span class="scope-note-text"><strong data-screener-scope-lead>最近行情</strong><span data-screener-scope-cadence>動能</span><span class="scope-extra"> · 僅依已載入的股票估算</span></span><button type="button" class="scope-note-toggle" data-scope-note-toggle aria-expanded="true">收合</button></p>
             <div class="segment-tabs" role="tablist" aria-label="選股模式">
               <button class="segment is-active" data-universe="strong" type="button">強勢股</button>
               <button class="segment" data-universe="weak" type="button">弱勢股</button>
@@ -425,7 +425,6 @@
           </div>
         </section>
         <section class="price-alert-box" id="priceAlertBox" hidden></section>
-        <button type="button" class="watch-secondary-action" data-trade-plan-open="create" aria-haspopup="dialog">建立我的計畫</button>
         <p class="detail-strategy-basis" id="detailStrategyBasis" hidden></p>
         <!-- 注意／處置／全額交割：為什麼被列、要注意什麼（renderDetailSurveillance） -->
         <section class="detail-surv" id="detailSurveillance" hidden aria-label="注意與處置說明"></section>
@@ -448,6 +447,7 @@
             <canvas id="priceChart" width="680" height="480" role="button" tabindex="0" aria-label="放大個股 K 線圖" title="點一下放大，可拖曳查看每根 K 棒"></canvas>
           </div>
         </section>
+        <button type="button" class="watch-secondary-action" data-trade-plan-open="create" aria-haspopup="dialog">建立我的計畫</button>
         <section class="indicator-blocks" id="indicatorBlocks" aria-label="輔助指標"></section>
         <!-- 不掛 aria-live：這一區每 10 秒隨行情重繪，掛了讀屏每 10 秒被唸一遍；它是使用者主動點 tab 才換的內容。 -->
         <section class="indicator-detail" id="indicatorDetail"></section>

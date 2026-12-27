@@ -141,5 +141,5 @@
     const shares = low * unitShares;
     return { shares, lots: Math.floor(shares / 1000), unitShares, budget, requiredCash: cash(shares), buyFee: buyFee(shares), initialRiskCash: initialRisk(shares), cashChecked: availableCash !== null, availableCash, costBasis: 'round-trip-0.471pct-plus-buy-fee-excess' };
   }
-  root.Stock1Risk = Object.freeze({ calculatePortfolioPlanRisk, calculateNewPositionSize, portfolioQuoteEvidence, QUOTE_TOLERANCE_MS });
+  root.Stock1Risk = Object.freeze({ calculatePortfolioPlanRisk, calculateNewPositionSize, portfolioQuoteEvidence, quoteStamp, QUOTE_TOLERANCE_MS });
 })(globalThis);

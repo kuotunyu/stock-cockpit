@@ -15,6 +15,7 @@ function seed(alerts, stockRows) {
   // 觸發時 checkPriceAlerts 會呼叫 render() → filterStocks 等會讀 groups/strategies/spark，
   // fixture 要補上這些必要欄位，避免渲染鏈炸掉。
   const rows = stockRows.map((row) => ({
+    asOf: new Date().toISOString(),
     groups: [],
     strategies: [],
     spark: [],
@@ -26,7 +27,9 @@ function seed(alerts, stockRows) {
     ...row,
   }));
   app.evalIn(`
-    priceAlertsState.alerts = ${JSON.stringify(alerts)};
+    priceAlertsState.alerts = ${JSON.stringify(alerts)}.map(alert => ({
+      createdAt: new Date(Date.now() - 60000).toISOString(), ...alert,
+    }));
     stocks.length = 0;
     ${JSON.stringify(rows)}.forEach((row) => stocks.push(row));
   `);
@@ -102,6 +105,28 @@ test("checkPriceAlerts：除息日觸發的 toast 要加註除息缺口", () => 
     app.evalIn(`document.body.textContent`).includes("除息缺口"),
     "toast 要提醒使用者跌幅含除息缺口"
   );
+});
+
+test("同日舊價、早於建立時間、未來時間和無時分的價格都保留提醒，合格價才觸發", () => {
+  const now = Date.parse("2026-09-07T10:04:00+08:00");
+  const originalNow = app.evalIn("Date.now");
+  app.win.Date.now = () => now;
+  try {
+    for (const [asOf, createdAt, expected] of [
+      ["2026/09/07 10:01:59", "10:00:00", 0],
+      ["2026/09/07 10:03:15", "10:03:16", 0],
+      ["2026/09/07 10:04:01", "10:00:00", 0],
+      ["2026/09/07", "10:00:00", 0],
+      ["2026-09-07T02:02:00Z", "10:00:00", 1],
+    ]) {
+      seed([{ code: "2330", op: ">=", price: 100, active: true, createdAt: "2026-09-07T" + createdAt + "+08:00" }],
+        [{ code: "2330", price: 110, asOf }]);
+      assert.equal(app.evalIn('checkPriceAlerts(new Set(["2330"]), { renderNow: false })'), expected, asOf);
+      assert.equal(app.evalIn("priceAlertsState.alerts[0].active"), !expected);
+    }
+  } finally {
+    app.win.Date.now = originalNow;
+  }
 });
 
 test("addPriceAlert：驗證輸入；alertsForCode 過濾", () => {

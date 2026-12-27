@@ -2792,6 +2792,9 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true } = {}) {
     // 於是任何跌破提醒都會用「現價 0」立刻誤觸發並自我標記已觸發，真正到價時反而不再提醒。
     const price = positivePriceOrNull(stock?.price);
     if (!stock || price === null || stock.priceStale) continue;
+    const stamp = Stock1Risk.quoteStamp(stock.asOf);
+    const created = Date.parse(alert.createdAt);
+    if (quoteTimeWarning(stamp, Date.now()) || !Number.isFinite(created) || stamp.ms < created) continue;
     const hit = alert.op === "<=" ? price <= alert.price : price >= alert.price;
     if (!hit) continue;
     alert.triggeredAt = new Date().toISOString();
@@ -5047,7 +5050,8 @@ function renderScreenerScopeNote() {
   if (!lead || !cadence) return;
   const open = getQuoteSessionPhase() === "open";
   lead.textContent = open ? "即時" : "最近行情";
-  cadence.textContent = open ? "動能・觀察用：秒級更新、本機粗估" : "動能・觀察用：非盤中不更新、本機粗估";
+  cadence.textContent = !open ? "動能 · 非盤中不更新" :
+    getSelectedSource() === "broker" ? "動能 · 券商手動更新" : "動能 · 約每 10 秒查詢";
 }
 
 async function ensureMarketSessionStatus({ force = false } = {}) {
@@ -6394,7 +6398,7 @@ function eligibleAlertQuoteCodes(quotes) {
   const today = getTaiwanClockParts().isoDate;
   return new Set((quotes || [])
     .filter((quote) => {
-      const asOfDate = String(quote?.asOf || quote?.rawDate || "").slice(0, 10).replaceAll("/", "-");
+      const asOfDate = Stock1Risk.quoteStamp(quote?.asOf)?.day;
       return ["realtime", "broker-realtime"].includes(quote?.sourceKind)
         && quote?.priceStale !== true
         && positivePriceOrNull(quote?.price) !== null
@@ -8523,7 +8527,7 @@ function renderSurveillanceBadge(info) {
 }
 
 // 模板和盤中更新共用同一份顯示值。行情物件會原地改寫，這裡只保留已格式化的快照。
-function quoteRowView(stock, screen) {
+function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSession(new Date(now))) {
   // priceStale 只表示這筆是官方收盤／昨收，不代表漲跌方向消失。
   // 收盤相對昨收仍是有效的台股紅漲綠跌；新鮮度由「收盤」文字揭露。
   const movement = toneFromNet(stock.change);
@@ -8535,12 +8539,16 @@ function quoteRowView(stock, screen) {
   const dayHigh = Number.isFinite(Number(stock.high)) ? Number(stock.high) : (sparkValues.length ? Math.max(...sparkValues) : null);
   const dayLow = Number.isFinite(Number(stock.low)) ? Number(stock.low) : (sparkValues.length ? Math.min(...sparkValues) : null);
   const hasAlert = alertsForCode(stock.code).some((alert) => alert.active);
+  const status = stock.priceStale || stock.sourceKind === "daily-close" ? "收盤"
+    : open && ["realtime", "broker-realtime"].includes(stock.sourceKind)
+      ? quoteTimeWarning(Stock1Risk.quoteStamp(stock.asOf), now) || (/^Yahoo/.test(stock.source) ? "備援" : "")
+      : "";
   const label = ["查看", stock.name, stock.code, hasAlert && "🔔", reason,
-    stock.surveillance?.label, surveillanceShortNote(stock.surveillance?.kind)].filter(Boolean).join(" ");
+    stock.surveillance?.label, surveillanceShortNote(stock.surveillance?.kind), status].filter(Boolean).join(" ");
 
   return {
     code: stock.code, name: stock.name, selected: stock.code === state.selectedCode ? "is-selected" : "",
-    hasAlert, stale: Boolean(stock.priceStale), badge: renderSurveillanceBadge(stock.surveillance),
+    hasAlert, status, badge: renderSurveillanceBadge(stock.surveillance),
     label, reason, kbarClass: `kbar ${kbarSignal}`,
     quoteClass: `stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}`,
     chipClass: `price-chip ${hotChip}`, price: formatQuotePrice(stock.price), quoteChange,
@@ -8576,7 +8584,7 @@ function rowTemplate(stock, screen = state.screen, view = quoteRowView(stock, sc
     </span>
     <span role="cell" class="${view.quoteClass}">
       <span class="quote-price"><span class="${view.chipClass}">${view.price}</span></span>
-      <span class="quote-change">${view.stale ? '<small class="quote-kind">收盤</small>' : ""}<span>${view.quoteChange}</span></span>
+      <span class="quote-change">${view.status ? `<small class="quote-kind">${view.status}</small>` : ""}<span>${view.quoteChange}</span></span>
     </span>
     <span role="cell" class="stock-cell metric-stack">
       <span class="positive">${view.high}</span>
@@ -8654,7 +8662,7 @@ const screenerRowViews = new WeakMap();
 
 function canPatchQuote(previous, next) {
   return previous.name === next.name && previous.badge === next.badge &&
-    previous.hasAlert === next.hasAlert && previous.stale === next.stale &&
+    previous.hasAlert === next.hasAlert && previous.status === next.status &&
     previous.selected === next.selected;
 }
 
@@ -8792,7 +8800,9 @@ function renderRows(container, list, screen = state.screen, { live = false } = {
   }
   const screener = container === el.screenerRows && screen === "screener";
   // 讓各列之間沒有獨立的空白文字節點，增刪時不留下分隔符。
-  const views = screener ? list.map(stock => quoteRowView(stock, screen)) : null;
+  const now = new Date();
+  const open = isTaiwanMarketSession(now);
+  const views = list.map(stock => quoteRowView(stock, screen, now.getTime(), open));
   if (screener && live && patchScreenerRows(container, list, views)) return;
   container.innerHTML = list.map((stock, i) => rowTemplate(stock, screen, views?.[i]).trim()).join("");
   if (screener) {
@@ -11901,15 +11911,12 @@ function renderPriceAlertBox(stock) {
       </div>
     `)
     .join("");
-  const price = Number(stock.price);
-  const placeholder = Number.isFinite(price) ? String(price) : "目標價";
-  // 「僅在頁面顯示於前景時」這句是背景分頁不監控的誠實聲明，各時段都保留（既有測試釘住）；
-  // 只有「用哪種價判斷」跟著時段換名詞，非盤中另註明現在沒有新成交。
+  const broker = getSelectedSource() === "broker";
   // 與「更多 → 訊號提醒」同一份事實（tests/frontend/background-price-alerts 釘住的兩條路）：
   // 前景每 10 秒；分頁切到背景改走背景監看（只抓有提醒的檔、盤中最快 30 秒一輪、發桌面通知）；瀏覽器整個關掉就收不到。
   const phase = getQuoteSessionPhase();
   const backgroundNote = "；切到背景改為只監看有提醒的檔、盤中最快 30 秒一輪並發桌面通知；瀏覽器整個關掉就收不到（沒有伺服器推播）";
-  const runtimeHint = getSelectedSource() === "official"
+  const runtimeHint = !broker
     ? phase === "open"
       ? `頁面顯示於前景時每 10 秒用最新即時價判斷${backgroundNote}`
       : `頁面顯示於前景時每 10 秒用最新行情判斷（目前非盤中，只有${quotePriceNoun(phase)}，不會有新成交）${backgroundNote}`
@@ -11917,8 +11924,9 @@ function renderPriceAlertBox(stock) {
   box.innerHTML = `
     <div class="alert-head">
       <strong>到價提醒</strong>
+      <span class="alert-mode">${!authState.user ? "需登入" : broker ? "手動更新" : phase === "open" ? "前景約 10 秒查詢" : "等候開盤"}</span>
       <button type="button" class="alert-help-toggle" data-alert-help aria-expanded="${detailSheetState.alertHelpOpen ? "true" : "false"}" aria-label="到價提醒怎麼運作">ⓘ</button>
-      <small>${authState.user ? `${runtimeHint}（跳提示＋音效，觸發一次即停）` : "登入後可建立到價提醒；提醒依帳號保存"}</small>
+      <small>${authState.user ? `${runtimeHint}。只採用提醒建立後、時間在兩分鐘內的報價。觸發一次即停。` : "登入後可建立到價提醒；提醒依帳號保存"}</small>
     </div>
     ${rows}
     ${authState.user ? `
@@ -11927,19 +11935,28 @@ function renderPriceAlertBox(stock) {
           <option value=">=">漲到</option>
           <option value="<=">跌到</option>
         </select>
-        <input name="price" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="${escapeHtml(placeholder)}" aria-label="目標價" required />
+        <input name="price" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="目標價" aria-label="目標價" required />
         <button type="submit">新增</button>
       </form>` : `<button class="more-primary" data-login-alerts type="button">登入後建立提醒</button>`}
   `;
 }
 
+// 沿用庫存風險的時間容許值。報價時間較早也可能只是這段時間沒有新成交。
+function quoteTimeWarning(stamp, nowMs) {
+  if (!stamp?.timed) return "時間不明";
+  if (stamp.ms > nowMs) return "時間異常";
+  return nowMs - stamp.ms > Stock1Risk.QUOTE_TOLERANCE_MS ? "舊報價" : "";
+}
+
 function getQuoteDisplayContext(stock, now = new Date()) {
   const noLive = stock?.priceStale === true;
   const sourceKind = stock?.sourceKind || "";
-  const quoteDate = extractIsoDate(stock?.asOf);
+  const stamp = Stock1Risk.quoteStamp(stock?.asOf);
+  const quoteDate = stamp?.day || extractIsoDate(stock?.asOf);
   const today = getTaiwanClockParts(now).isoDate;
   const realtimeSource = sourceKind === "realtime" || sourceKind === "broker-realtime";
   const staleByDate = Boolean(realtimeSource && quoteDate && quoteDate !== today);
+  const warning = realtimeSource && isTaiwanRegularSession(now) ? quoteTimeWarning(stamp, now.getTime()) : "";
   let label;
   if (noLive) {
     label = isTaiwanRegularSession(now)
@@ -11947,8 +11964,14 @@ function getQuoteDisplayContext(stock, now = new Date()) {
       : quoteDate
         ? `${compactDateLabel(quoteDate)} 收盤`
         : "最近收盤";
+  } else if (warning === "時間異常") {
+    label = warning;
   } else if (staleByDate) {
     label = `最後成交 ${compactDateLabel(quoteDate)}`;
+  } else if (warning) {
+    label = warning === "舊報價" ? `${Math.floor((now.getTime() - stamp.ms) / 60000)} 分鐘前報價` : warning;
+  } else if (/^Yahoo/.test(stock?.source)) {
+    label = "Yahoo 備援";
   } else if (realtimeSource && quoteDate === today && !isTaiwanRegularSession(now)) {
     label = "今日收盤";
   } else if (sourceKind === "daily-close" && quoteDate && quoteDate !== today) {
@@ -11962,7 +11985,7 @@ function getQuoteDisplayContext(stock, now = new Date()) {
       "technical-history": "歷史日K",
     }[sourceKind] || "官方資料";
   }
-  return { label, noLive, staleByDate, stale: noLive || staleByDate };
+  return { label, noLive, staleByDate, stale: noLive || staleByDate || Boolean(warning) || sourceKind === "daily-close" };
 }
 
 function getDetailScreenContext(stock) {
@@ -11999,8 +12022,12 @@ function renderDetailSurveillance(stock) {
   if (!info || !info.kind) {
     box.hidden = true;
     box.innerHTML = "";
+    delete box.dataset.key;
     return;
   }
+  const key = JSON.stringify([stock.code, info]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
   box.hidden = false;
   const stats = [];
   let why;
@@ -12031,13 +12058,17 @@ function renderDetailSurveillance(stock) {
     why = escapeHtml(info.note || "");
   }
   box.innerHTML = `
-    <div class="detail-surv-head">
-      <span class="surv-tag is-${escapeHtml(info.kind)}">${escapeHtml(info.label || "")}</span>
-      ${stats.length ? `<small>${escapeHtml(stats.join("・"))}</small>` : ""}
+    <details>
+      <summary class="detail-surv-head">
+        <span class="surv-tag is-${escapeHtml(info.kind)}">${escapeHtml(info.label || "")}</span>
+        ${info.kind === "disposition" || info.kind === "changed" ? `<b>${escapeHtml(info.note || (info.kind === "changed" ? "預收全額款券" : "分盤撮合"))}</b>` : ""}
+        ${stats.length ? `<small>${escapeHtml(stats.join("・"))}</small>` : ""}
+        <span class="surv-more">原因與限制</span>
+      </summary>
+      ${why ? `<p class="detail-surv-why"><strong>為什麼</strong>${why.trim()}</p>` : ""}${whyList}
+      ${what ? `<p class="detail-surv-what"><strong>要注意什麼</strong>${what}</p>` : ""}
       <button type="button" class="detail-surv-link" data-go-screen="surveillance">處置看板 ›</button>
-    </div>
-    ${why ? `<p class="detail-surv-why"><strong>為什麼</strong>${why.trim()}</p>` : ""}${whyList}
-    ${what ? `<p class="detail-surv-what"><strong>要注意什麼</strong>${what}</p>` : ""}`;
+    </details>`;
 }
 
 function renderDetail() {
@@ -12123,7 +12154,7 @@ function renderDetail() {
   heroEl.classList.toggle("is-flat", neutral);
   // 新鮮度第一次有視覺編碼：底色仍守台股紅漲綠跌（方向不可被新鮮度蓋掉），
   // 「這不是即時成交」只用琥珀邊框揭露，配色沿用 .market-pill.is-stale。
-  heroEl.classList.toggle("is-stale", Boolean(noLive));
+  heroEl.classList.toggle("is-stale", quoteContext.stale);
   // 策略基準收盤：若這檔同時在策略雷達榜單上（多半是從卡片點進來的），把卡片用的「官方收盤（當日凍結）」
   // 並排顯示在即時報價下方，讓使用者一眼看懂上方即時 vs 榜單基準的關係，不必回去卡片對照。
   const basisEl = document.getElementById("detailStrategyBasis");
