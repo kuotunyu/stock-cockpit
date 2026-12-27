@@ -44,7 +44,7 @@ jobs:
           # 只發布展示檔案。多餘檔案、子目錄和符號連結都要先擋下來。
           test -d demo && test ! -L demo || exit 1
           cd demo
-          files=(demo.css demo.js icon.svg index.html poster.jpg stock-cockpit.mp4 traces.json)
+          files=(demo.css demo.js icon.svg index.html lab-model.mjs lab-results.json lab.css lab.html lab.mjs poster.jpg stock-cockpit.mp4 traces.json)
           for file in "${files[@]}"; do
             test -f "$file" && test ! -L "$file" && test -s "$file" || exit 1
           done

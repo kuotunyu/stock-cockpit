@@ -31,6 +31,11 @@ export default [
     rules: { "no-undef": "off" },
   },
   {
+    files: ["demo/*.mjs"],
+    languageOptions: { ecmaVersion: 2025, sourceType: "module", globals: { ...globals.browser } },
+    rules: baseRules,
+  },
+  {
     files: ["app.js", "portfolio-risk.js", "demo/*.js"],
     languageOptions: {
       ecmaVersion: 2025,

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>行情更新實驗室｜盤勢雷達</title>
+  <meta name="description" content="用 260 或 1,000 檔合成行情，在自己的瀏覽器比較重建行情列與原地更新的耗時，追蹤價格和名次變化。">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="lab.css">
+  <script type="module" src="lab.mjs"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="icon.svg" width="40" height="40" alt="">盤勢雷達 <span>Stock Cockpit</span></a>
+    <nav aria-label="相關連結">
+      <a href="./">互動示範</a>
+      <a href="https://github.com/kuotunyu/stock-cockpit/blob/main/docs/quote-bulk.md">實驗報告 ↗</a>
+    </nav>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>行情更新實驗室</h1>
+      <p>重建整列和原地更新，相差幾毫秒？</p>
+    </div>
+    <noscript>請啟用 JavaScript 操作實驗，或直接閱讀頁首的實驗報告。</noscript>
+    <fieldset class="controls" id="controls" disabled aria-label="選擇實驗">
+      <div role="group" aria-labelledby="sizeLabel">
+        <span id="sizeLabel">清單大小</span>
+        <div class="options size">
+          <button data-count="260" aria-pressed="false">260 檔</button>
+          <button data-count="1000" aria-pressed="true">1,000 檔</button>
+        </div>
+      </div>
+      <div role="group" aria-labelledby="caseLabel">
+        <span id="caseLabel">變動情境</span>
+        <div class="options cases">
+          <button data-case="none" aria-pressed="false">不變</button>
+          <button data-case="one" aria-pressed="false">改 1 檔</button>
+          <button data-case="ten" aria-pressed="false">改 10%</button>
+          <button data-case="all" aria-pressed="false">全改價</button>
+          <button data-case="rotate" aria-pressed="true">排名輪換</button>
+          <button data-case="reverse" aria-pressed="false">排名反轉</button>
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="workspace">
+      <section id="results" data-source="loading" aria-labelledby="resultTitle">
+        <div class="section-head">
+          <h2 id="resultTitle">更新耗時</h2>
+          <span id="source">讀取報告中</span>
+        </div>
+        <div class="metric">
+          <div>重建變動列 <span><b id="oldTime">—</b> ms</span></div>
+          <div class="track"><div id="oldBar"></div></div>
+        </div>
+        <div class="metric">
+          <div>原地更新 <span><b id="newTime">—</b> ms</span></div>
+          <div class="track"><div id="newBar"></div></div>
+        </div>
+        <p id="difference"></p>
+        <div class="actions">
+          <button id="run" disabled><svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M3 1 15 8 3 15Z"/></svg>在此裝置實測</button>
+          <button id="stop" hidden>停止實測</button>
+          <button id="switch" hidden>看報告</button>
+        </div>
+        <p id="status" role="status">若無法載入實驗，請重新整理或閱讀實驗報告。</p>
+      </section>
+
+      <section class="flow" aria-labelledby="flowTitle">
+        <div class="section-head">
+          <h2 id="flowTitle">排名變化</h2>
+          <div class="legend"><span>保留 <b id="keptCount"></b></span><span>搬動 <b id="movedCount"></b></span></div>
+        </div>
+        <p id="context"></p>
+        <div class="axis"><span>更新前</span><span>點選線條追蹤</span><span>更新後</span></div>
+        <div class="plot">
+          <div class="ticks" aria-hidden="true"><span>1</span><span class="mid"></span><span class="end"></span></div>
+          <svg id="diagram" viewBox="0 0 500 200" preserveAspectRatio="none" role="img" aria-label="更新前後的個股排名連線">
+            <path id="steady" d=""/>
+            <path id="steadyLines" d=""/>
+            <path id="shift" d=""/>
+            <path id="shiftLines" d=""/>
+            <path id="trace" d=""/>
+          </svg>
+          <div class="ticks" aria-hidden="true"><span>1</span><span class="mid"></span><span class="end"></span></div>
+        </div>
+        <div class="tracker">
+          <span id="stockReadout" aria-live="polite"></span>
+          <div class="steps">
+            <button id="prev" aria-label="上一檔" disabled>‹</button>
+            <button id="next" aria-label="下一檔" disabled>›</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="book" aria-labelledby="bookTitle">
+      <div class="section-head">
+        <h2 id="bookTitle">逐檔追蹤</h2>
+        <p id="summary"></p>
+      </div>
+      <p>點選一列或用上下鍵追蹤個股。名次改變時，程式可能只搬動了其他列。</p>
+      <div class="columns" aria-hidden="true">
+        <span>代號</span><span>原排名 → 新排名</span><span>成交價</span><span class="optional">漲跌幅</span>
+        <span class="optional">總量</span><span class="optional">走勢</span><span>新版操作</span>
+      </div>
+      <div id="quotes" role="group" aria-label="合成行情，按漲跌幅排序"></div>
+    </section>
+    <details id="method">
+      <summary>兩組時間怎麼量？</summary>
+      <p><strong>桌機報告</strong>在 Chromium 測試完整的盤中選股頁。每種情境暖機 3 次，再量 50 次。p95 是由快到慢第 48 筆，反映較慢的更新。改 1 檔和改 10% 時，每輪會輪選不同股票。</p>
+      <p><strong>本機實測</strong>用下方的精簡清單，固定重播圖中這一輪。重建變動列會替換報價改變的整列，原地更新則保留按鈕和走勢圖，只改欄位並搬動必要的列。兩種方法都先算好差異和搬動順序，再從相同畫面開始計時。各暖機 1 次，再交替測量 3 次，取中位數。</p>
+      <p>兩者都量到第二次畫面回呼，包含瀏覽器等待時間。測試頁的欄位、工作量和統計方式不同，請在同一組內比較。螢幕更新率與背景程式也會影響結果。</p>
+      <p>圖中每條線代表一檔合成股票，左邊是更新前的名次，右邊是更新後的名次。為方便辨識走向，圖上等距加亮部分線條。原地更新會保留相對順序相同的最長一組股票，只搬動其餘的列。</p>
+    </details>
+  </main>
+  <footer><span>僅使用合成行情。實測資料留在這個分頁。</span><a href="https://github.com/kuotunyu/stock-cockpit">GitHub 原始碼 ↗</a></footer>
+</body>
+</html>

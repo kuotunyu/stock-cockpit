@@ -27,6 +27,9 @@ test('Pages 子路徑可切換發布順序，手機觸控和桌面鍵盤都保�
       });
       await page.goto(site);
       await page.waitForSelector('#trail tr');
+      const lab = page.locator('a[href="lab.html"]');
+      assert.ok(await lab.isVisible());
+      assert.equal(await lab.evaluate(link => link.href), site + 'lab.html');
       const active = page.locator('[aria-pressed="true"]');
       for (const order of ['ABA', 'BAB', 'ABA']) {
         const button = page.locator('[data-order="' + order + '"]');

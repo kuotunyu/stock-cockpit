@@ -4,7 +4,7 @@
 ![Node.js 22/24](https://img.shields.io/badge/Node.js-22%20%7C%2024-339933?logo=nodedotjs&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**[開啟互動示範](https://kuotunyu.github.io/stock-cockpit/)** · [看 30 秒操作影片](https://kuotunyu.github.io/stock-cockpit/#video)　免登入，使用合成資料。
+**[開啟互動示範](https://kuotunyu.github.io/stock-cockpit/)** · [行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html) · [看 30 秒操作影片](https://kuotunyu.github.io/stock-cockpit/#video)　免登入，使用合成資料。
 
 這是我寫給自己和朋友的台股看盤工具，可以追蹤自選股、分析 K 線和記錄交易。收盤後，它會保存隔日沖與波段策略的選股清單，等後續交易日再檢驗結果。
 
@@ -263,6 +263,8 @@ npm run test:browser
 [只改一檔自選股，要等多久？](docs/performance.md) 用 20 個完成日的合成資料實測，背景同時寫入時，無損壓縮已完成的驗證證據讓儲存 p95 從 **2,124.0 ms 降到 107.4 ms**。報告附逐筆樣本和重現指令。
 
 [1,000 檔一起改價，慢在更新數字還是搬動整列？](docs/quote-bulk.md) 桌機 Chromium 合成測試中，排名固定時從更新到第二次畫面回呼的 p95 從 **339.2 ms 降到 193.7 ms**。九組行情輪換時縮短 30.7%，八組排名完全反轉時沒有穩定改善。報告附 1,700 筆樣本與重現指令。
+
+[在自己的瀏覽器試試看](https://kuotunyu.github.io/stock-cockpit/lab.html)。把 1,000 檔從「排名輪換」切到「排名反轉」，需要搬動的列會從 111 增加到 875。點選曲線可以追蹤單一股票，也能實測兩種更新方法。桌機報告顯示完整選股頁各 50 次的 p95，本機實測顯示精簡清單各 3 次的中位數，兩組耗時請分開看。
 
 前三輪實驗記錄了[延後整列繪製的列高問題](docs/quote-render.md)、[保留畫面外走勢圖的取捨](docs/quote-optimization.md)，以及[只改一檔時如何沿用其餘 999 列](docs/quote-updates.md)。
 

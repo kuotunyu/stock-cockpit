@@ -13,6 +13,8 @@
 body { width: min(1190px, 91%); margin: auto; }
 header, footer, .brand, h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 header { padding: 17px 0; border-bottom: 1px solid var(--line); }
+.links { display: flex; gap: 26px; }
+.links span { white-space: pre; }
 .brand { font-size: 1.24rem; font-weight: 750; }
 .brand span, h2 span { color: var(--muted); font-size: .9rem; font-weight: 500; }
 .brand span { font-family: var(--mono); }
@@ -67,9 +69,10 @@ footer { margin: 38px 0 22px; padding: 22px 0; border-top: 1px solid var(--line)
 @media (max-width: 620px) {
   .brand { gap: 7px; font-size: 1.06rem; }
   .brand img { width: 36px; height: 36px; }
-  .brand span { display: none; }
+  .brand span, .links span { display: none; }
+  .links { gap: 12px; }
   header { padding: 8px 0; }
-  header a { font-size: .91rem; }
+  header a { font-size: clamp(.8rem, 3.9vw, .91rem); }
   h1 { font-size: clamp(1.95rem,9vw,2.65rem); }
   em { display: block; }
   .intro { padding: 24px 0; }
