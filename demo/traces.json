@@ -1,0 +1,42 @@
+{
+  "ABA": [
+    {
+      "letter": "A",
+      "received": [["2330", 100]],
+      "retained": [["2330", 100]],
+      "kind": "formal", "revisions": 1, "revision": 1, "reused": false
+    },
+    {
+      "letter": "B",
+      "received": [["2330", 200], ["1101", 100]],
+      "retained": [["2330", 100]],
+      "kind": "correction", "revisions": 2, "revision": 2, "reused": false
+    },
+    {
+      "letter": "A",
+      "received": [["2330", 100]],
+      "retained": [["2330", 100]],
+      "kind": "formal", "revisions": 2, "revision": 1, "reused": true
+    }
+  ],
+  "BAB": [
+    {
+      "letter": "B",
+      "received": [["2330", 200], ["1101", 100]],
+      "retained": [["2330", 200], ["1101", 100]],
+      "kind": "formal", "revisions": 1, "revision": 1, "reused": false
+    },
+    {
+      "letter": "A",
+      "received": [["2330", 100]],
+      "retained": [["2330", 200], ["1101", 100]],
+      "kind": "correction", "revisions": 2, "revision": 2, "reused": false
+    },
+    {
+      "letter": "B",
+      "received": [["2330", 200], ["1101", 100]],
+      "retained": [["2330", 200], ["1101", 100]],
+      "kind": "formal", "revisions": 2, "revision": 1, "reused": true
+    }
+  ]
+}

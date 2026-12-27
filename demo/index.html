@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>盤勢雷達｜哪份選股清單算進成績？</title>
+  <meta name="description" content="交換兩份台股波段選股清單的發布順序，看資料更正與重送如何影響成績單。附 30 秒桌面與手機操作示範。">
+  <meta property="og:title" content="盤勢雷達｜哪份選股清單算進成績？">
+  <meta property="og:description" content="試著交換兩份選股清單的發布順序，看看成績單留下了什麼。">
+  <meta property="og:image" content="https://kuotunyu.github.io/stock-cockpit/poster.jpg">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="icon.svg" width="44" height="44" alt="">盤勢雷達 <span>Stock Cockpit</span></div>
+    <a href="https://github.com/kuotunyu/stock-cockpit">GitHub 原始碼 ↗</a>
+  </header>
+  <main>
+    <div class="intro">
+      <p class="eyebrow">波段策略　/　合成資料實驗</p>
+      <h1>重算多了一檔，<wbr><em>成績該算哪份？</em></h1>
+      <p>同一天、同一選股版本，兩份清單都符合發布條件。交換順序，看看成績單會追蹤誰。</p>
+    </div>
+    <div class="spread">
+      <section id="replay" aria-labelledby="experiment">
+        <h2 id="experiment">哪份清單先發布？</h2>
+        <div class="switch" role="group" aria-labelledby="experiment">
+          <button type="button" data-order="ABA" aria-pressed="true" disabled>A 先發布 <span>1 檔</span></button>
+          <button type="button" data-order="BAB" aria-pressed="false" disabled>B 先發布 <span>2 檔</span></button>
+        </div>
+        <div role="status" id="outcome">正在讀取兩組發布紀錄…</div>
+        <noscript>請啟用 JavaScript 切換順序，或從 GitHub 查看完整測試。</noscript>
+        <table>
+          <caption>股票代號與計畫進場價（元）</caption>
+          <thead><tr><th scope="col">處理結果</th><th scope="col">收到的清單</th><th scope="col">成績單追蹤</th></tr></thead>
+          <tbody id="trail"></tbody>
+        </table>
+        <p class="note">更正另存，重送則沿用原紀錄。送入三次，只有兩個版本。</p>
+      </section>
+      <section id="video" aria-labelledby="tour">
+        <h2 id="tour">30 秒看盤示範 <span>無聲影片</span></h2>
+        <video controls playsinline preload="metadata" poster="poster.jpg" width="1920" height="1080" src="stock-cockpit.mp4" aria-label="桌面、手機操作與發布測試示範"></video>
+        <nav aria-label="影片章節">
+          <button type="button" data-time="0"><span>00:00</span>兩個漲幅</button>
+          <button type="button" data-time="7"><span>00:07</span>手機查價</button>
+          <button type="button" data-time="14"><span>00:14</span>更正案例</button>
+          <button type="button" data-time="24"><span>00:24</span>驗證結果</button>
+        </nav>
+        <p id="playback" role="status" hidden>這個瀏覽器無法直接播放。<a href="stock-cockpit.mp4">開啟 MP4</a> 或閱讀下方文字版。</p>
+        <details>
+          <summary>影片文字版</summary>
+          <p>隔日沖示範中的台積電有兩個漲幅。9 月 4 日收盤的選股訊號是 +3.03%，9 月 7 日的盤中報價是 +1.68%。在手機點開台積電，可切到日 K 圖，查詢單日價量。</p>
+          <p>另一組獨立的波段測試中，首次發布只有 2330，計畫進場價 100 元。更正後多了 1101，2330 的計畫價變成 200 元。系統另存更正，成績單仍只追蹤首次發布的 2330 和 100 元。</p>
+        </details>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <p>兩種順序各用空白資料庫執行後端的發布規則，這裡重播預先算好的結果。<br>畫面與計畫價皆為合成資料，僅示範系統行為。</p>
+    <a href="https://github.com/kuotunyu/stock-cockpit/blob/main/tests/backend/demo-replay.test.mjs">查看兩組測試 ↗</a>
+  </footer>
+</body>
+</html>

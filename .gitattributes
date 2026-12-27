@@ -3,5 +3,7 @@
 *.bat text eol=crlf
 *.woff2 binary
 *.png binary
+*.jpg binary
+*.mp4 binary
 *.gif binary
 *.ico binary

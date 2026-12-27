@@ -16,6 +16,7 @@ tests
 test-results
 log
 docs
+demo
 .agents
 .claude
 .superpowers

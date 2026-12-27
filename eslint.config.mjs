@@ -31,7 +31,7 @@ export default [
     rules: { "no-undef": "off" },
   },
   {
-    files: ["app.js", "portfolio-risk.js"],
+    files: ["app.js", "portfolio-risk.js", "demo/*.js"],
     languageOptions: {
       ecmaVersion: 2025,
       sourceType: "script",
