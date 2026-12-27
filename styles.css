@@ -10541,3 +10541,62 @@ details[data-overnight-warnings-fold] > .overnight-warning {
   .alert-filters button { padding: 4px; white-space: normal; }
   .alert-tests span { margin-left: 0; }
 }
+
+/* 技術分析：控制列持續保留焦點，讀數和十字線共用主圖座標。 */
+.candle-toolbar, #candleReadout { display: flex; align-items: center; gap: 6px; padding: 6px 12px; flex-wrap: wrap; }
+.candle-toolbar select, .candle-toolbar button {
+  min-height: 44px; min-width: 44px; padding: 4px 10px; background: #1e252c; color: var(--text);
+  font-size: 15px; font-weight: 700; border-radius: 6px; border: 1px solid var(--line); cursor: pointer;
+}
+.candle-toolbar select { margin-right: auto; }
+.candle-toolbar button[data-candle-step]:not([data-candle-step="latest"]) { font: bold 24px/1 var(--sans); }
+.candle-toolbar button[aria-disabled=true] { color: var(--muted); cursor: default; }
+#candleReadout, #macdReadout { background: #0d1218; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#candleReadout { gap: 4px 12px; justify-content: space-between; }
+#candleReadout strong { color: var(--orange-2); }
+#macdReadout { padding: 8px 12px; margin: 0; line-height: 1.5; color: var(--muted-2); }
+.candle-plot { position: relative; }
+.candle-plot canvas { cursor: crosshair; touch-action: pan-y pinch-zoom; }
+.candle-plot i { position: absolute; border-left: 1px dashed rgba(255,199,91,.8); pointer-events: none; top: 0; bottom: 0; }
+#priceCursor::before, #priceCursor::after { content: ""; position: absolute; top: var(--close-y); }
+#priceCursor::before { left: var(--line-left); width: var(--line-width); border-top: 1px dashed rgba(255,199,91,.55); }
+#priceCursor::after { left: -1px; transform: translate(-50%,-50%); width: 7px; height: 7px; background: var(--orange); border-radius: 50%; border: 1px solid black; }
+button[data-inline-ma] { cursor: pointer; }
+button[data-inline-ma][aria-pressed=false] { opacity: .65; text-decoration: line-through; }
+.technical-chart-marker.is-legend[data-inline-ma] { min-height: 34px; }
+@media (max-width: 760px) {
+  .technical-search > div { grid-template-columns: minmax(0,1fr) auto; }
+  .technical-search .primary-button { width: auto; padding-inline: 16px; }
+  .technical-toolbar { gap: 6px; }
+  .technical-search label { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
+  .technical-chart-markers { gap: 4px; padding: 5px 7px; }
+  .technical-chart-marker.is-legend { padding: 3px 5px; gap: 4px; }
+  .technical-chart-marker.is-legend strong { font-size: 13px; }
+  .candle-toolbar { gap: 4px; padding: 4px 7px; }
+  .candle-toolbar select, .candle-toolbar button { padding: 2px 7px; }
+  #candleReadout { padding: 5px 8px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; font-size: 13px; overflow-wrap: anywhere; }
+}
+
+.technical-search > div { grid-template-columns: minmax(0, 1fr) auto auto; }
+.technical-search .primary-button { padding-inline: 16px; }
+#technicalWatch, [data-summary-notes] { max-width: 94px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: #1e252c; color: var(--text); font-size: 15px; font-weight: 700; padding: 4px 8px; cursor: pointer; }
+#candleAlert { color: var(--warn-text); }
+@media (min-width: 761px) {
+  .technical-summary:has([data-summary-notes]) { grid-template-columns: repeat(4, minmax(0,1fr)) auto; gap: 6px; }
+  .technical-summary:not(.show-notes):has([data-summary-notes]) p { display: none; }
+  .technical-summary article { padding: 8px 10px; overflow-wrap: anywhere; }
+  .technical-summary strong { font-size: 19px; }
+  .technical-price-canvas { height: clamp(310px, 37dvh, 480px); }
+  .technical-chart-card > header { padding-block: 8px; }
+}
+@media (max-width: 760px) {
+  [data-summary-notes] { display: none; }
+  #technicalWatch { width: 80px; padding: 2px; font-size: 14px; }
+  .technical-search input { padding-inline: 8px; }
+  .technical-search .primary-button { padding-inline: 12px; }
+  .technical-chart-marker.is-legend::before { width: 11px; }
+  .technical-chart-marker.is-legend { padding-inline: 4px; }
+  .candle-toolbar { justify-content: space-between; }
+  .candle-toolbar select { margin: 0; }
+  .technical-price-canvas { height: clamp(285px, 37dvh, 370px); }
+}

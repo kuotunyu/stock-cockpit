@@ -229,6 +229,7 @@
               <div>
                 <input id="technicalCode" autocomplete="off" placeholder="例如 2330 或 台積電" />
                 <button class="primary-button" type="submit">分析</button>
+                <select id="technicalWatch" aria-label="從自選股切換技術分析"><option value="">自選股</option></select>
               </div>
             </form>
             <div class="technical-periods" role="group" aria-label="K 線週期">
@@ -260,14 +261,37 @@
               </div>
             </header>
             <div class="technical-chart-markers" id="technicalChartMarkers" hidden></div>
-            <canvas id="technicalChart" class="technical-price-canvas" width="980" height="560" role="button" tabindex="0" aria-label="放大技術分析 K 線圖" title="點一下放大，可拖曳查看每根 K 棒"></canvas>
+            <div id="candleTools" hidden>
+              <div class="candle-toolbar">
+                <select id="candleRange" aria-label="K 棒顯示範圍">
+                  <option value="30">近 30 根</option>
+                  <option value="60" selected>近 60 根</option>
+                  <option value="0">全部</option>
+                </select>
+                <button type="button" id="candleAlert">設提醒</button>
+                <button type="button" data-candle-step="-1" aria-label="前一根 K 棒">‹</button>
+                <button type="button" data-candle-step="1" aria-label="後一根 K 棒">›</button>
+                <button type="button" data-candle-step="latest">最新</button>
+              </div>
+              <div id="candleReadout" aria-label="所選 K 棒">
+                <strong></strong><span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <div class="candle-plot">
+              <canvas id="technicalChart" class="technical-price-canvas" width="980" height="560" role="button" tabindex="0" aria-label="放大技術分析 K 線圖" aria-describedby="candleReadout" title="移動游標或用左右鍵逐根查看，點一下放大"></canvas>
+              <i id="priceCursor" hidden aria-hidden="true"></i>
+            </div>
             <details id="technicalOhlc" class="chart-ohlc"></details>
             <div class="technical-macd-panel">
               <div class="technical-macd-head">
                 <strong>MACD</strong>
                 <span>DIF / DEA / OSC 8,17,9</span>
               </div>
-              <canvas id="technicalMacdChart" class="technical-macd-canvas" width="980" height="220"></canvas>
+              <div class="candle-plot">
+                <canvas id="technicalMacdChart" class="technical-macd-canvas" width="980" height="220"></canvas>
+                <i id="macdCursor" hidden aria-hidden="true"></i>
+              </div>
+              <p id="macdReadout" hidden></p>
             </div>
           </section>
           <section class="technical-detail-grid" id="technicalDetailGrid"></section>
@@ -586,7 +610,7 @@
           <button class="icon-button" id="zoomChartHelpClose" type="button" aria-label="關閉說明"><i data-lucide="x"></i></button>
         </header>
         <div class="chart-zoom-help-body">
-          <p class="chart-zoom-help-lead"><i data-lucide="maximize-2" aria-hidden="true"></i>以下功能都在「放大」檢視裡 —— 點圖表、或右上角「放大」即可進入。</p>
+          <p class="chart-zoom-help-lead"><i data-lucide="maximize-2" aria-hidden="true"></i>技術分析主圖可用滑鼠、單指橫滑或左右鍵逐根查價。點 MA5、MA20 可切換均線。點圖表或右上角「放大」即可使用下列功能。</p>
           <section>
             <h4><i data-lucide="search" aria-hidden="true"></i>看每一根</h4>
             <ul>
