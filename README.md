@@ -160,6 +160,7 @@
 | 帳本已存好，但瀏覽器斷線 | 先讀回核對。重送同一筆舊版本會收到 `409`，避免重複記帳 | [遺失回應](tests/backend/write-confirmation.test.mjs) |
 | 清空手續費時斷線，另一分頁剛好新增交易 | 除了版本號，還要核對原交易的費用來源已改回估算。手填 0 元仍是有效金額 | [跨分頁編輯](tests/frontend/write-outcome.test.mjs) |
 | 寫檔途中失敗 | 寫入佇列丟棄草稿，讀者只看得到上一個成功版本 | [寫入失敗與復原](tests/backend/api-persistence-rollback.test.mjs) |
+| 預覽備份後，另一分頁改了資料 | 比對個人與共享備註版本，拒絕過期的復原請求。寫入失敗時保留原資料 | [還原衝突與故障測試](tests/backend/personal-restore-engine.test.mjs) |
 | PWA 更新到一半斷線 | 保留可用的舊版介面。行情 API 不從離線快取讀取 | [Chromium 離線重開](tests/browser/pwa-lifecycle.test.mjs) |
 
 [系統架構與交易時序](docs/architecture.md) · [選股與帳本規則](docs/architecture.md#策略驗證與選股引擎) · [驗證模型與證據保存](docs/verification.md)
@@ -173,6 +174,9 @@
 ```sh
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
+
+# 在臨時目錄模擬還原點寫入後失去寫入權，核對記憶體與磁碟內容
+node --test tests/backend/personal-restore-engine.test.mjs
 
 # 重現部分成交、移動停損、成交更正和備份還原
 node --test tests/backend/trade-plan-engine.test.mjs

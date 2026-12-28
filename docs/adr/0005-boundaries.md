@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L2492-L2499)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1981-L1988)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -79,9 +79,20 @@
 
 如果來源成交被刪除或更正，檢討頁保留原始快照並標示失效，現金差額只計入仍有效的分配。缺少股利與公司行動的完整證據時，計畫報酬與淨 R 維持未知。
 
+## 第九階段實作
+
+[個人備份](../../personal-backup.mjs)只匯出本人的可攜資料。SHA-256 校驗碼可檢查檔案內容是否改變，無法證明檔案來自誰。[預覽](../../restore-preview.mjs)仍會重新核對交易、持股、計畫與共享備註。舊版 v1 沒有交易計畫，復原時保留現有計畫。v2 會取代計畫，匯入的歷史標為未驗證。
+
+[復原流程](../../personal-restore.mjs)把預覽綁定帳號、登入工作階段與[資料版本](../../data-revisions.mjs)。同一工作階段只保留最新預覽，每份有效 10 分鐘。全站最多存 8 份，新增第 9 份才淘汰最早一份。提交後不能重播。預覽期間若另一分頁改了自選股或共享備註，重新預覽才能繼續。
+
+提交進入寫入佇列後，伺服器再次確認登入狀態、密碼與資料版本。寫入前先在本機建立完整資料庫還原點，獨立保留最近 14 份。若建立期間資料庫持續變動，最多嘗試 3 次，再失敗就中止。只有主檔寫入成功才發布草稿。
+
+[瀏覽器驗收](../../tests/browser/personal-restore.test.mjs)下載包含 2330 的備份，再把清單改成 0050。預覽後讀回仍是 0050，確認復原後才變回 2330。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/personal-restore-engine.test.mjs tests/backend/personal-data-portability.test.mjs tests/frontend/account-backup.test.mjs
 node --test tests/backend/trade-plan-engine.test.mjs tests/backend/trade-plan-links.test.mjs tests/backend/trade-plans-portability.test.mjs tests/frontend/discipline-tax.test.mjs
 node --test tests/backend/portfolio-accounting.test.mjs tests/backend/trades-v2.test.mjs tests/backend/portfolio-plan-risk.test.mjs tests/frontend/holdings-render.test.mjs
 node --test tests/backend/strategy-engines.test.mjs tests/backend/technical-back-adjust.test.mjs tests/backend/overnight-engine.test.mjs tests/backend/picks-swing.test.mjs

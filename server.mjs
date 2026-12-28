@@ -1,5 +1,8 @@
+import { getDataRev, bumpDataRev, bumpSharedRev, currentPersonalRevisions } from "./data-revisions.mjs";
+import { PERSONAL_BACKUP_REQUEST_MAX_BYTES, portableError, buildPersonalBackup } from "./personal-backup.mjs";
+import { createPersonalRestore } from "./personal-restore.mjs";
 import { emptyTradePlans } from "./trade-plan-policy.mjs";
-import { assertTradePlanLinkAllocations, buildTradePlanLinkEvidence } from "./trade-review.mjs";
+import { buildTradePlanLinkEvidence } from "./trade-review.mjs";
 import { resolveTradePlanSource, canonicalizeTradePlans, validatePortableTradePlans } from "./trade-plans.mjs";
 import {
   computeTradeFee, computeTradeTax, normalizeTradeInstrumentType,
@@ -75,7 +78,7 @@ import {
 const { calculatePortfolioPlanRisk, calculateNewPositionSize } = globalThis.Stock1Risk;
 import { createWriterLease } from "./writer-lease.mjs";
 import { createPersistence } from "./persistence.mjs";
-import { lstat, mkdir, readFile, copyFile, readdir, unlink, realpath } from "node:fs/promises";
+import { lstat, mkdir, readFile, copyFile, realpath } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { format as formatLogArgs } from "node:util";
 import { createRequire } from "node:module";
@@ -879,7 +882,7 @@ const {
 const persistence = createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb, loadDb, canWrite: writerLease.canWrite });
 const {
   saveDb, commitDbMutation, skipDbMutation, writeFileAtomic,
-  SIDECAR_BACKUPS, persistenceFailure, coarsePersistenceErrorCode,
+  SIDECAR_BACKUPS, coarsePersistenceErrorCode,
   resetDailyBackupThrottleForTest, getDbMutationEpochForTest,
 } = persistence;
 
@@ -1128,58 +1131,7 @@ function ensureAuthed(auth, response) {
   return false;
 }
 
-// ===== 個人資料版本號（多分頁蓋寫防護）=====
-// 自選股/到價提醒/交易紀錄都是「整包 PUT」：兩個分頁同時開，後寫的會把先寫的整包蓋掉
-// （交易紀錄被蓋掉＝記的帳直接消失）。每份資料掛一個遞增 rev，PUT 帶舊 rev → 409 請客戶端先同步。
-function getDataRev(db, userId, key) {
-  return db.dataRevs?.[userId]?.[key] || 0;
-}
-
-function bumpDataRev(db, userId, key) {
-  db.dataRevs ||= {};
-  db.dataRevs[userId] ||= {};
-  db.dataRevs[userId][key] = (db.dataRevs[userId][key] || 0) + 1;
-  return db.dataRevs[userId][key];
-}
-
-function getSharedRev(db, key) {
-  return db.sharedRevs?.[key] || 0;
-}
-
-function bumpSharedRev(db, key) {
-  db.sharedRevs ||= {};
-  db.sharedRevs[key] = (db.sharedRevs[key] || 0) + 1;
-  return db.sharedRevs[key];
-}
-
-// ===== 個人資料可攜式備份／兩階段安全還原 =====
-const PERSONAL_BACKUP_FORMAT = "stock1-personal-backup";
-const PERSONAL_BACKUP_VERSION = 2;
-const PERSONAL_BACKUP_MAX_BYTES = 16 * 1024 * 1024;
-// HTTP body 還包含 { bundle, options } 包裝；檔案本身仍嚴格限制為 16 MiB。
-const PERSONAL_BACKUP_REQUEST_MAX_BYTES = PERSONAL_BACKUP_MAX_BYTES + (256 * 1024);
-const PERSONAL_RESTORE_TOKEN_TTL_MS = 10 * 60 * 1000;
-const PERSONAL_RESTORE_TOKEN_MAX = 8;
-const PERSONAL_RESTORE_POINT_KEEP = 14;
-const PERSONAL_RESTORE_OPTIONS = Object.freeze({
-  watchLists: "replace",
-  alerts: "replace",
-  trades: "replace",
-  stockNotes: "merge",
-  companyProfiles: "skip",
-});
-const personalRestorePreviews = new Map();
-let personalRestoreCommitInProgress = false;
-
-function personalBackupChecksum(bundle) {
-  const { integrity: _integrity, ...unsigned } = bundle;
-  return createHash("sha256").update(stableJson(unsigned), "utf8").digest("hex");
-}
-
-function portableError(code, message, status = 422, details = undefined) {
-  return Object.assign(new Error(message), { code, status, details });
-}
-
+// ===== 個人備份與復原身分確認=====
 function portableErrorResponse(response, error) {
   jsonResponse(response, Number(error?.status) || 422, {
     ok: false,
@@ -1189,370 +1141,7 @@ function portableErrorResponse(response, error) {
   });
 }
 
-function countWatchListCodes(lists) {
-  return Object.values(lists || {}).reduce((sum, codes) => sum + (Array.isArray(codes) ? codes.length : 0), 0);
-}
-
-function currentPersonalRevisions(db, userId) {
-  return {
-    watchLists: getDataRev(db, userId, "watchLists"),
-    alerts: getDataRev(db, userId, "alerts"),
-    trades: getDataRev(db, userId, "trades"),
-    tradePlans: getDataRev(db, userId, "tradePlans"),
-  };
-}
-
-function samePersonalRevisions(left, right) {
-  return ["watchLists", "alerts", "trades", "tradePlans"].every((key) => Number(left?.[key]) === Number(right?.[key]));
-}
-
-function normalizePortableNotes(input) {
-  if (!Array.isArray(input)) throw portableError("BACKUP_FORMAT_INVALID", "sharedContributions.stockNotes 必須是陣列");
-  const seen = new Set();
-  return input.map((raw, index) => {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw portableError("BACKUP_FORMAT_INVALID", `第 ${index + 1} 則共享備註格式不正確`);
-    }
-    const rawId = String(raw.id || "").trim();
-    const id = rawId;
-    const code = cleanCode(raw.code);
-    const text = String(raw.text || "").trim();
-    const createdAt = String(raw.createdAt || "");
-    if (!id || id.length > 64 || !/^[0-9A-Za-z_.-]+$/.test(id)
-      || !SECURITY_CODE_PATTERN.test(code) || code !== String(raw.code || "").trim()
-      || !text || text !== String(raw.text || "") || text.length > 500
-      || !Number.isFinite(Date.parse(createdAt))) {
-      throw portableError("BACKUP_FORMAT_INVALID", `第 ${index + 1} 則共享備註內容不正確`);
-    }
-    if (seen.has(id)) throw portableError("BACKUP_FORMAT_INVALID", `共享備註 id 重複：${id}`);
-    seen.add(id);
-    return { id, code, text, createdAt };
-  });
-}
-
-function normalizePortableCompanyProfiles(input) {
-  if (!Array.isArray(input)) throw portableError("BACKUP_FORMAT_INVALID", "sharedContributions.companyProfiles 必須是陣列");
-  return input.map((raw, index) => {
-    const code = cleanCode(raw?.code);
-    const summary = String(raw?.summary || "").trim();
-    const updatedAt = String(raw?.updatedAt || "");
-    if (!code || !summary || summary.length > 800 || !Number.isFinite(Date.parse(updatedAt))) {
-      throw portableError("BACKUP_FORMAT_INVALID", `第 ${index + 1} 則公司簡介封存內容不正確`);
-    }
-    return { code, summary, updatedAt };
-  });
-}
-
-function validateRestoreOptions(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    throw portableError("BACKUP_OPTIONS_INVALID", "缺少還原模式");
-  }
-  for (const [key, expected] of Object.entries(PERSONAL_RESTORE_OPTIONS)) {
-    if (options[key] !== expected) {
-      throw portableError("BACKUP_OPTIONS_INVALID", `不支援的 ${key} 還原模式`);
-    }
-  }
-  return { ...PERSONAL_RESTORE_OPTIONS };
-}
-
-function validatePersonalBackupEnvelope(bundle) {
-  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle) || bundle.format !== PERSONAL_BACKUP_FORMAT) {
-    throw portableError("BACKUP_FORMAT_INVALID", "這不是有效的 Stock1 個人備份檔");
-  }
-  if (![1, PERSONAL_BACKUP_VERSION].includes(bundle.formatVersion)) {
-    throw portableError("BACKUP_VERSION_UNSUPPORTED", "此備份版本尚未支援，請使用相容版本的 Stock1");
-  }
-  if (!bundle.data || typeof bundle.data !== "object" || Array.isArray(bundle.data)
-    || !bundle.sharedContributions || typeof bundle.sharedContributions !== "object") {
-    throw portableError("BACKUP_FORMAT_INVALID", "備份檔缺少必要資料區段");
-  }
-  if (Buffer.byteLength(JSON.stringify(bundle), "utf8") > PERSONAL_BACKUP_MAX_BYTES) {
-    throw portableError("BACKUP_TOO_LARGE", "備份檔超過 16 MB 上限", 413);
-  }
-  const hash = String(bundle.integrity?.contentHash || "").toLowerCase();
-  if (bundle.integrity?.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(hash)) {
-    throw portableError("BACKUP_FORMAT_INVALID", "備份檔缺少有效的完整性資訊");
-  }
-  if (hash !== personalBackupChecksum(bundle)) {
-    throw portableError("BACKUP_CHECKSUM_MISMATCH", "備份檔內容已變更或損壞，無法安全還原");
-  }
-}
-
-function buildPersonalBackup(db, user) {
-  const trades = normalizeTradesPayload(db.trades?.[user.id]);
-  const stockNotes = Object.values(db.stockNotes || {})
-    .flat()
-    .filter((note) => note?.userId === user.id)
-    .map(({ id, code, text, createdAt }) => ({ id, code, text, createdAt }))
-    .sort((a, b) => `${a.code}\u0000${a.createdAt}\u0000${a.id}`.localeCompare(`${b.code}\u0000${b.createdAt}\u0000${b.id}`));
-  const companyProfiles = Object.values(db.companyProfiles || {})
-    .filter((profile) => profile?.updatedBy === user.id)
-    .map(({ code, summary, updatedAt }) => ({ code, summary, updatedAt }))
-    .sort((a, b) => a.code.localeCompare(b.code));
-  const bundle = {
-    format: PERSONAL_BACKUP_FORMAT,
-    formatVersion: PERSONAL_BACKUP_VERSION,
-    appVersion,
-    exportedAt: new Date().toISOString(),
-    sourceAccount: {
-      username: user.username,
-      displayName: user.displayName || user.username,
-    },
-    sourceRevisions: currentPersonalRevisions(db, user.id),
-    data: {
-      watchLists: cloneJson(normalizeWatchListsPayload(db.watchLists?.[user.id])),
-      alerts: cloneJson(normalizeAlertsPayload(db.priceAlerts?.[user.id])),
-      trades: cloneJson(trades),
-      tradePlans: cloneJson(db.tradePlans?.[user.id] || emptyTradePlans()),
-    },
-    sharedContributions: { stockNotes, companyProfiles },
-  };
-  bundle.integrity = { algorithm: "sha256", contentHash: personalBackupChecksum(bundle) };
-  return bundle;
-}
-
-function prunePersonalRestorePreviews(now = Date.now()) {
-  for (const [token, preview] of personalRestorePreviews) {
-    if (!preview || preview.expiresAtMs <= now) personalRestorePreviews.delete(token);
-  }
-  while (personalRestorePreviews.size >= PERSONAL_RESTORE_TOKEN_MAX) {
-    personalRestorePreviews.delete(personalRestorePreviews.keys().next().value);
-  }
-}
-
-async function prunePersonalRestorePoints() {
-  try {
-    const files = (await readdir(dbBackupDir))
-      .filter((name) => /^stock1-pre-restore-.+\.json$/.test(name))
-      .sort();
-    while (files.length > PERSONAL_RESTORE_POINT_KEEP) {
-      await unlink(join(dbBackupDir, files.shift()));
-    }
-  } catch (error) {
-    if (error?.code !== "ENOENT") console.warn("[Stock1] 還原點輪替失敗：", error.message);
-  }
-}
-
-function planPortableNotes(db, user, notes) {
-  const additions = [];
-  let duplicateCount = 0;
-  let conflictCount = 0;
-  const additionsPerCode = new Map();
-  const existingById = new Map(Object.values(db.stockNotes || {}).flat()
-    .map((note) => [String(note?.id || ""), note]));
-  for (const note of notes) {
-    const sameId = existingById.get(note.id);
-    if (sameId) {
-      if (sameId.userId === user.id && sameId.code === note.code
-        && sameId.text === note.text && sameId.createdAt === note.createdAt) duplicateCount += 1;
-      else conflictCount += 1;
-      continue;
-    }
-    additions.push(note);
-    additionsPerCode.set(note.code, (additionsPerCode.get(note.code) || 0) + 1);
-  }
-  for (const [code, count] of additionsPerCode) {
-    const currentCount = (db.stockNotes?.[code] || []).length;
-    if (currentCount + count > 50) conflictCount += currentCount + count - 50;
-  }
-  if (conflictCount) {
-    throw portableError("BACKUP_NOTE_CONFLICT", "共享備註發生 id 或容量衝突；未修改任何資料", 409, {
-      addCount: additions.length,
-      duplicateCount,
-      conflictCount,
-    });
-  }
-  return { additions, addCount: additions.length, duplicateCount, conflictCount: 0 };
-}
-
-function validatePortableQuarantine(value) {
-  if (!Array.isArray(value)) throw portableError("BACKUP_FORMAT_INVALID", "交易隔離區必須是陣列");
-  if (value.length > MAX_TRADE_RECORDS) throw portableError("BACKUP_CAPACITY_EXCEEDED", "交易隔離區超過容量上限");
-  value.forEach((item, index) => {
-    const reasons = item?.reasons;
-    let recordSize;
-    try {
-      recordSize = Buffer.byteLength(JSON.stringify(item?.record ?? item), "utf8");
-    } catch {
-      recordSize = Infinity;
-    }
-    if (!item || typeof item !== "object" || Array.isArray(item)
-      || !Number.isInteger(item.index) || item.index < 0
-      || !Array.isArray(reasons) || reasons.length < 1 || reasons.length > 12
-      || reasons.some((reason) => typeof reason !== "string" || !reason.trim() || reason.length > 120)
-      || recordSize > 8_000) {
-      throw portableError("BACKUP_FORMAT_INVALID", `第 ${index + 1} 筆交易隔離資料不正確`);
-    }
-  });
-}
-
-async function buildPersonalRestorePreview(db, user, session, bundle, options) {
-  const previewEpoch = persistence.epoch;
-  validateRestoreOptions(options);
-  validatePersonalBackupEnvelope(bundle);
-  if (bundle.formatVersion === 1 && Object.hasOwn(bundle.data, 'tradePlans')) throw portableError('BACKUP_PLAN_INVALID', '舊版備份不可包含未定義的計畫區段');
-  const currentPlans = db.tradePlans?.[user.id] || emptyTradePlans();
-  const tradePlans = bundle.formatVersion === 1 ? cloneJson(currentPlans) : validatePortableTradePlans(bundle.data.tradePlans);
-
-  const rawLists = bundle.data.watchLists;
-  if (!rawLists || typeof rawLists !== "object" || Array.isArray(rawLists)
-    || ["1", "2", "3"].some((key) => !Array.isArray(rawLists[key]))) {
-    throw portableError("BACKUP_FORMAT_INVALID", "自選股備份格式不正確");
-  }
-  for (const key of ["1", "2", "3"]) {
-    const rawCodes = rawLists[key];
-    if (rawCodes.length > MAX_WATCHLIST_CODES_PER_LIST
-      || rawCodes.some((code) => typeof code !== "string" || !SECURITY_CODE_PATTERN.test(code) || cleanCode(code) !== code)
-      || new Set(rawCodes).size !== rawCodes.length) {
-      throw portableError("BACKUP_FORMAT_INVALID", `自選股清單 ${key} 含有無效、重複或過量代號`);
-    }
-  }
-  const watchLists = normalizeWatchListsPayload(rawLists);
-  const overLimit = Object.entries(watchLists).find(([, codes]) => codes.length > MAX_WATCHLIST_CODES_PER_LIST);
-  if (overLimit) throw portableError("BACKUP_CAPACITY_EXCEEDED", `自選股清單 ${overLimit[0]} 超過容量上限`);
-
-  if (!Array.isArray(bundle.data.alerts)) throw portableError("BACKUP_FORMAT_INVALID", "到價提醒備份格式不正確");
-  const alerts = normalizeAlertsPayload(bundle.data.alerts);
-  if (alerts.length !== bundle.data.alerts.length) throw portableError("BACKUP_FORMAT_INVALID", "到價提醒含有無效或重複資料");
-  if (alerts.length > MAX_PRICE_ALERTS) throw portableError("BACKUP_CAPACITY_EXCEEDED", "到價提醒超過容量上限");
-
-  const rawTrades = bundle.data.trades;
-  if (!rawTrades || typeof rawTrades !== "object" || Array.isArray(rawTrades)) {
-    throw portableError("BACKUP_FORMAT_INVALID", "交易帳本備份格式不正確");
-  }
-  validatePortableQuarantine(rawTrades.quarantinedRecords || []);
-  const untrustedTrades = {
-    ...rawTrades,
-    records: Array.isArray(rawTrades.records) ? rawTrades.records.map((record) => {
-      if (!record || typeof record !== "object" || Array.isArray(record)) return record;
-      const copy = { ...record };
-      copy.instrumentSource = copy.instrumentType == null || copy.instrumentType === "" ? "legacy" : "user";
-      delete copy.instrumentRuleId;
-      delete copy.instrumentAsOf;
-      return copy;
-    }) : rawTrades.records,
-  };
-  const preliminary = validateTradesMutationInput(untrustedTrades);
-  if (!preliminary.ok) {
-    throw portableError("BACKUP_TRADE_INVALID", preliminary.errors[0]?.message || "交易帳本內容不正確", 422, preliminary.errors);
-  }
-  // 匯入檔一律視為新來源，不能因 id 撞到目標帳號紀錄而繼承目標端的官方 stamp／凍結費稅。
-  const emptyExistingTrades = normalizeTradesPayload();
-  const instrumentCanonical = await canonicalizeTradeInstrumentProvenance(rawTrades, emptyExistingTrades);
-  const moneyCanonical = canonicalizeTradeMoneyProvenance(instrumentCanonical.payload, emptyExistingTrades);
-  const validation = validateTradesMutationInput(moneyCanonical);
-  if (!validation.ok) {
-    throw portableError("BACKUP_TRADE_INVALID", validation.errors[0]?.message || "交易帳本內容不正確", 422, validation.errors);
-  }
-  const trades = normalizeTradesPayload({
-    ...moneyCanonical,
-    quarantinedRecords: rawTrades.quarantinedRecords,
-  });
-  assertTradePlanLinkAllocations(tradePlans,trades.records);
-  const restoredLinkEvidence=buildTradePlanLinkEvidence(tradePlans,trades.records);
-  const invalidatedLinkCount=Object.values(restoredLinkEvidence).reduce((n,e)=>n+e.links.filter(link=>link.status!=='valid').length,0);
-  const portfolio = buildPortfolio(trades);
-  if (!portfolio.ok) throw portableError("BACKUP_TRADE_INVALID", portfolio.error);
-  const importedInstrumentTypes = new Set(trades.records.map((record) => record.instrumentType));
-  const relevantInstrumentWarnings = instrumentCanonical.warnings.filter((warning) => {
-    // 官方目錄會一次查股票與 ETF；未匯入 ETF 時，不把無關的 ETF 來源降級誤報給使用者。
-    if (/ETF/i.test(warning) && !importedInstrumentTypes.has("etf")) return false;
-    return true;
-  });
-
-  if (personalRestoreCommitInProgress || persistence.epoch !== previewEpoch) {
-    throw portableError("RESTORE_PREVIEW_STALE", "預覽期間資料剛好更新，請再試一次", 409, {
-      currentRevisions: currentPersonalRevisions(db, user.id),
-    });
-  }
-
-  const portableNotes = normalizePortableNotes(bundle.sharedContributions.stockNotes || []);
-  const archivedProfiles = normalizePortableCompanyProfiles(bundle.sharedContributions.companyProfiles || []);
-  const notesPlan = planPortableNotes(db, user, portableNotes);
-  const revisions = currentPersonalRevisions(db, user.id);
-  const currentLists = normalizeWatchListsPayload(db.watchLists?.[user.id]);
-  const currentAlerts = normalizeAlertsPayload(db.priceAlerts?.[user.id]);
-  const currentTrades = normalizeTradesPayload(db.trades?.[user.id]);
-  const publicPlan = {
-    sections: {
-      tradePlans: { invalidatedLinkCount, mode: bundle.formatVersion === 1 ? 'preserve' : 'replace',
-        changed: stableJson(currentPlans) !== stableJson(tradePlans), beforeCount: currentPlans.plans.length, afterCount: tradePlans.plans.length,
-        policy: bundle.formatVersion === 1 ? '舊版備份未含交易計畫，保留目前計畫' : '取代計畫；匯入歷史與來源未驗證，不視為事前證據' },
-      watchLists: {
-        mode: "replace",
-        changed: stableJson(currentLists) !== stableJson(watchLists),
-        beforeCount: countWatchListCodes(currentLists),
-        afterCount: countWatchListCodes(watchLists),
-      },
-      alerts: {
-        mode: "replace",
-        changed: stableJson(currentAlerts) !== stableJson(alerts),
-        beforeCount: currentAlerts.length,
-        afterCount: alerts.length,
-      },
-      trades: {
-        mode: "replace",
-        changed: stableJson(currentTrades) !== stableJson(trades),
-        beforeCount: currentTrades.records.length,
-        afterCount: trades.records.length,
-        quarantinedCount: trades.quarantinedRecords.length,
-        portfolio: { ok: true, holdingsCount: portfolio.holdings.length, realizedCount: portfolio.realized.length },
-      },
-      stockNotes: {
-        mode: "merge",
-        addCount: notesPlan.addCount,
-        duplicateCount: notesPlan.duplicateCount,
-        conflictCount: notesPlan.conflictCount,
-      },
-      companyProfiles: { mode: "skip", archivedCount: archivedProfiles.length },
-    },
-    warnings: relevantInstrumentWarnings,
-  };
-  for (const [existingToken, existing] of personalRestorePreviews) {
-    if (existing.userId === user.id && existing.sessionId === session.id) personalRestorePreviews.delete(existingToken);
-  }
-  prunePersonalRestorePreviews();
-  const previewToken = randomBytes(32).toString("base64url");
-  const expiresAtMs = Date.now() + PERSONAL_RESTORE_TOKEN_TTL_MS;
-  personalRestorePreviews.set(previewToken, {
-    userId: user.id,
-    sessionId: session.id,
-    expiresAtMs,
-    expectedRevisions: revisions,
-    expectedStockNotesRev: getSharedRev(db, "stockNotes"),
-    publicPlan,
-    canonical: { watchLists, alerts, trades, tradePlans, portableNotes },
-  });
-  return { ok: true, previewToken, expiresAt: new Date(expiresAtMs).toISOString(), plan: publicPlan };
-}
-
-function rejectPersonalRestoreBusy(response) {
-  if (!personalRestoreCommitInProgress) return false;
-  jsonResponse(response, 409, {
-    ok: false,
-    code: "PERSONAL_RESTORE_IN_PROGRESS",
-    error: "個人資料正在還原，請稍後再試。",
-  });
-  return true;
-}
-
-function currentRestoreBinding(db, userId) {
-  return {
-    revisions: currentPersonalRevisions(db, userId),
-    stockNotesRev: getSharedRev(db, "stockNotes"),
-  };
-}
-
-function isRestorePreviewStale(db, entry) {
-  const current = currentRestoreBinding(db, entry.userId);
-  return !samePersonalRevisions(current.revisions, entry.expectedRevisions)
-    || current.stockNotesRev !== entry.expectedStockNotesRev;
-}
-
-async function commitPersonalRestore(db, auth, input, clientAddress = "") {
-  if (input?.confirmation !== "RESTORE") {
-    throw portableError("RESTORE_CONFIRMATION_REQUIRED", "請輸入 RESTORE 確認還原", 400);
-  }
+function reauthenticateRestore(auth, input, clientAddress) {
   const usernameLower = auth.user.username.toLowerCase();
   if (isLoginBlocked(usernameLower) || isAddressBlocked(clientAddress)) {
     throw portableError("REAUTH_RATE_LIMITED", "密碼嘗試次數過多，請稍後再試", 429);
@@ -1563,130 +1152,30 @@ async function commitPersonalRestore(db, auth, input, clientAddress = "") {
     throw portableError("REAUTH_FAILED", "目前密碼不正確", 403);
   }
   loginFailures.delete(usernameLower);
-  prunePersonalRestorePreviews();
-  const token = String(input?.previewToken || "");
-  const entry = personalRestorePreviews.get(token);
-  if (!entry || entry.userId !== auth.user.id || entry.sessionId !== auth.session?.id) {
-    throw portableError("RESTORE_PREVIEW_INVALID", "還原預覽已失效，請重新選擇備份檔", 409);
-  }
-  if (personalRestoreCommitInProgress) {
-    throw portableError("PERSONAL_RESTORE_IN_PROGRESS", "另一個還原作業正在進行，請稍後再試", 409);
-  }
-  if (!db.sessions.some((session) => session.id === entry.sessionId && session.userId === entry.userId)) {
-    personalRestorePreviews.delete(token);
-    throw portableError("RESTORE_PREVIEW_INVALID", "登入狀態已變更，請重新登入並預覽", 409);
-  }
-  // 驗證成功就先消耗，避免同一 token 的平行請求同時越過第一道檢查。
-  personalRestorePreviews.delete(token);
-  if (isRestorePreviewStale(db, entry)) {
-    throw portableError("RESTORE_PREVIEW_STALE", "資料已在預覽後更新，請重新預覽再還原", 409, {
-      currentRevisions: currentPersonalRevisions(db, auth.user.id),
-    });
-  }
-  personalRestoreCommitInProgress = true;
-  let restorePointPath = "";
-  let createdAt = "";
-  let fileName = "";
-  try {
-    const result = await commitDbMutation(async (currentDb) => {
-      // 可能在 transaction queue 等待過；正式進入臨界區後必須再驗 session 與 preview binding。
-      const { user: currentUser, session: currentSession } = requireCurrentMutationAuth(currentDb, auth);
-      const sessionStillValid = currentSession.id === entry.sessionId && currentUser.id === entry.userId;
-      if (!sessionStillValid || isRestorePreviewStale(currentDb, entry)) {
-        throw portableError("RESTORE_PREVIEW_STALE", "資料已在預覽後更新，請重新預覽再還原", 409, {
-          currentRevisions: currentPersonalRevisions(currentDb, entry.userId),
-        });
-      }
-      // 自行改密碼會保留目前 session；因此仍需在 queue 內對最新 passwordHash 再驗一次。
-      if (!verifyPassword(String(input?.currentPassword || ""), currentUser.passwordHash)) {
-        recordLoginFailure(currentUser.username.toLowerCase());
-        throw portableError("REAUTH_FAILED", "目前密碼已變更，請重新輸入並再次預覽", 403);
-      }
+}
 
-      // 檔案系統錯誤（EACCES／ENOSPC…）以前會原樣帶著絕對路徑回給客戶端；
-      // 統一包成 PERSISTENCE_FAILED（503，訊息不含路徑），比照 health 的 coarse errno 原則。
-      try {
-        await mkdir(dbBackupDir, { recursive: true });
-      } catch (error) {
-        throw persistenceFailure(error);
-      }
-      let stableRestorePoint = false;
-      for (let attempt = 0; attempt < 3 && !stableRestorePoint; attempt += 1) {
-        createdAt = new Date().toISOString();
-        fileName = `stock1-pre-restore-${createdAt.replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`;
-        restorePointPath = join(dbBackupDir, fileName);
-        const snapshotEpoch = persistence.epoch;
-        const preCommitSnapshot = `${JSON.stringify(currentDb, null, 2)}\n`;
-        try {
-          await writeFileAtomic(restorePointPath, preCommitSnapshot);
-        } catch (error) {
-          throw persistenceFailure(error);
-        }
-        const stillValid = currentDb.sessions.some(
-          (session) => session.id === entry.sessionId
-            && session.userId === entry.userId
-            && new Date(session.expiresAt).getTime() > Date.now(),
-        );
-        const personalStateStale = isRestorePreviewStale(currentDb, entry) || !stillValid;
-        stableRestorePoint = !personalStateStale && persistence.epoch === snapshotEpoch;
-        if (stableRestorePoint) break;
-        await unlink(restorePointPath).catch(() => {});
-        restorePointPath = "";
-        if (personalStateStale) {
-          throw portableError("RESTORE_PREVIEW_STALE", "資料已在預覽後更新，請重新預覽再還原", 409, {
-            currentRevisions: currentPersonalRevisions(currentDb, entry.userId),
-          });
-        }
-      }
-      if (!stableRestorePoint) {
-        throw portableError("RESTORE_SNAPSHOT_BUSY", "資料庫正在更新，暫時無法建立精確還原點；請稍後重新預覽", 409);
-      }
-
-      // 不只依賴 rev：再算一次共享容量，防止外部工具直接改 DB 卻漏 bump 的情況。
-      const notesPlan = planPortableNotes(currentDb, currentUser, entry.canonical.portableNotes);
-      const sections = entry.publicPlan.sections;
-      currentDb.watchLists ||= {};
-      currentDb.priceAlerts ||= {};
-      currentDb.trades ||= {};
-      currentDb.stockNotes ||= {};
-      if (sections.watchLists.changed) currentDb.watchLists[currentUser.id] = cloneJson(entry.canonical.watchLists);
-      if (sections.alerts.changed) currentDb.priceAlerts[currentUser.id] = cloneJson(entry.canonical.alerts);
-      if (sections.trades.changed) currentDb.trades[currentUser.id] = cloneJson(entry.canonical.trades);
-      if (sections.tradePlans.changed) { currentDb.tradePlans ||= {}; currentDb.tradePlans[currentUser.id] = cloneJson(entry.canonical.tradePlans); }
-      if (sections.watchLists.changed) bumpDataRev(currentDb, currentUser.id, "watchLists");
-      if (sections.alerts.changed) bumpDataRev(currentDb, currentUser.id, "alerts");
-      if (sections.trades.changed) bumpDataRev(currentDb, currentUser.id, "trades");
-      if (sections.tradePlans.changed) bumpDataRev(currentDb, currentUser.id, "tradePlans");
-      for (const note of notesPlan.additions) {
-        currentDb.stockNotes[note.code] ||= [];
-        currentDb.stockNotes[note.code].push({
-          ...cloneJson(note),
-          userId: currentUser.id,
-          userName: currentUser.displayName || currentUser.username,
-        });
-      }
-      if (notesPlan.additions.length) bumpSharedRev(currentDb, "stockNotes");
-
-      return {
-        ok: true,
-        revisions: currentPersonalRevisions(currentDb, currentUser.id),
-        applied: {
-          watchLists: "replaced",
-          alerts: "replaced",
-          trades: "replaced",
-          tradePlans: sections.tradePlans.mode === 'preserve' ? 'preserved' : 'replaced',
-          stockNotes: { added: notesPlan.addCount, duplicates: notesPlan.duplicateCount },
-          companyProfiles: "skipped",
-        },
-        warnings: entry.publicPlan.warnings,
-        restorePoint: { fileName, createdAt },
-      };
-    });
-    await prunePersonalRestorePoints();
-    return result;
-  } finally {
-    personalRestoreCommitInProgress = false;
+function recheckRestorePassword(currentUser, input) {
+  if (!verifyPassword(String(input?.currentPassword || ""), currentUser.passwordHash)) {
+    recordLoginFailure(currentUser.username.toLowerCase());
+    throw portableError("REAUTH_FAILED", "目前密碼已變更，請重新輸入並再次預覽", 403);
   }
+}
+
+const backupPolicy = { appVersion, normalizeWatchListsPayload, normalizeAlertsPayload };
+const { buildPersonalRestorePreview, commitPersonalRestore, isBusy: isPersonalRestoreBusy } = createPersonalRestore({
+  persistence, dbBackupDir, requireCurrentMutationAuth,
+  reauthenticate: reauthenticateRestore, recheckPassword: recheckRestorePassword,
+  previewPolicy: { ...backupPolicy, MAX_WATCHLIST_CODES_PER_LIST, MAX_PRICE_ALERTS, canonicalizeTradeInstrumentProvenance },
+});
+
+function rejectPersonalRestoreBusy(response) {
+  if (!isPersonalRestoreBusy()) return false;
+  jsonResponse(response, 409, {
+    ok: false,
+    code: "PERSONAL_RESTORE_IN_PROGRESS",
+    error: "個人資料正在還原，請稍後再試。",
+  });
+  return true;
 }
 
 // PUT 前置檢查：rev 不符 → 回 409（帶目前 rev，客戶端重新 GET 後重試）並回 true 結束路由。
@@ -2494,7 +1983,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -9091,7 +8580,7 @@ async function apiAuthPassword({ request, requestUrl, response, auth }) {
 
 async function apiPersonalDataExport({ request, requestUrl, response, auth }) {
   const db = await loadDb();
-  jsonResponse(response, 200, { ok: true, bundle: buildPersonalBackup(db, auth.user) });
+  jsonResponse(response, 200, { ok: true, bundle: buildPersonalBackup(db, auth.user, backupPolicy) });
   return;
 }
 
