@@ -10630,3 +10630,30 @@ button[data-inline-ma][aria-pressed=false] { opacity: .65; text-decoration: line
   .candle-toolbar select { margin: 0; }
   .technical-price-canvas { height: clamp(285px, 37dvh, 370px); }
 }
+
+#brokerTape {
+  margin: 0 14px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #172126;
+  font-size: 13px;
+}
+#brokerTape > div:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#streamToggle {
+  padding: 8px 12px;
+  min-height: 40px;
+  border-radius: 8px;
+  border: 1px solid #52797d;
+  color: #a7f3ed;
+  background: #1a3339;
+}
+#streamState, #brokerTape small { display: block; margin-top: 4px; color: #bbcad3; }
+#streamPrice { font: 700 26px/1.4 system-ui; color: #e8fffb; }
+#streamTime { font-variant-numeric: tabular-nums; }

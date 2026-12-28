@@ -27,7 +27,7 @@
 
 - 前景官方輪詢依序安排技術圖上的個股、選取的個股、上一輪有效成交距門檻 1% 內的待觸發提醒、其他有效提醒、目前自選、持股與其餘自選，最後補齊其他追蹤項目。分批前去重，判斷穿越仍使用完整回應。
 - 首批最多 25 檔採用優先快取，從 MIS 發問起算 9.5 秒，預留 0.5 秒排程誤差。一般檔從收到回應起算 10 秒。伺服器仍先處理缺資料與較舊的項目，全站共用查詢額度。優先檔也可能因排隊、限流或斷線而延後。
-- 背景提醒最快每 30 秒查詢一次。券商模式維持手動更新。
+- 背景提醒最快每 30 秒查詢一次。券商快照仍須手動更新，另可開啟單檔串流。
 
 ## 驗證方式
 
@@ -38,6 +38,25 @@ node --test tests/backend/mis-budget.test.mjs tests/frontend/render-lifecycle.te
 node --test tests/browser/quote-integrity.test.mjs
 ```
 
-## 若需要逐筆成交
+## 富邦逐筆成交
 
-富邦提供 [Trades 成交訂閱](https://www.fbs.com.tw/TradeAPI/docs/market-data/websocket-api/market-data-channels/trades/)，需要考慮[連線與訂閱限制](https://www.fbs.com.tw/TradeAPI/docs/market-data/rate-limit/)。可先用單一授權帳號做唯讀驗證，分別記錄成交、伺服器收到、瀏覽器顯示的時間，並測試斷線重訂與缺口期間暫停穿越判定。多人使用前需確認各帳號的行情權限與資料使用條款。本版未接入串流。
+1. 在完整版登入自己的帳號，到「更多 → 富邦 API」完成設定並測試連線。GitHub Pages 展示不提供券商連線。
+2. 切到「券商資料」，等快照更新完成。若伺服器剛重啟，先按重新整理。
+3. 在個股明細按「開啟串流」。看到「已訂閱」表示富邦已確認訂閱，第一筆有效成交到達後才顯示成交價、台北時間和單量。超過 30 秒沒有新成交會提示。
+4. 更換個股、收合明細、切換行情來源、分頁進入背景或離線都會停止。要繼續監看需再次開啟。
+
+### 成交與提醒
+
+- 每個帳號一次一檔。伺服器用該帳號的富邦 SDK 經 WebSocket 訂閱 [Trades](https://www.fbs.com.tw/TradeAPI/docs/market-data/websocket-api/market-data-channels/trades/)，透過同源的 EventSource 傳送篩選後的資料。分享站台時請各自設定有行情權限的帳號，並遵守券商的使用條款及[連線限制](https://www.fbs.com.tw/TradeAPI/docs/market-data/rate-limit/)。
+- 過濾試撮、零股旗標、非當日、超過 30 秒、重複或倒序成交。請保持裝置時鐘準確。列表、區間、庫存與漲跌幅沿用手動快照，避免拼接不同時點的數字。
+- 開啟期間，本檔只依串流成交判斷提醒。中斷後分別等 6、12、24 秒重試，每次訂閱重新建立穿越基準。普通到價可由第一筆觸發，穿越需兩個不同毫秒的有效樣本。斷線期間沒有補播，可能漏掉短暫穿越。
+- 若連線失敗，確認其他分頁已停止訂閱、伺服器代理允許長連線並關閉回應緩衝，然後手動重新整理券商快照。重試耗盡後仍可手動更新。
+
+### 驗證範圍
+
+以下測試使用模擬券商，覆蓋本機 HTTP、登入限制、原生 EventSource、提醒紀錄和斷線。端到端測試使用 Node.js 24。真實券商授權、盤中延遲與外部代理行為需另行驗收。
+
+```sh
+node --test tests/backend/broker-stream.test.mjs
+node --test --test-concurrency=1 tests/browser/broker-stream.test.mjs tests/browser/broker-wire.test.mjs
+```

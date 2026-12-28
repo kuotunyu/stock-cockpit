@@ -37,6 +37,8 @@
 
 選「官方資料」時，盤中前景分頁約每 10 秒查一次已追蹤的股票。上方時間代表這批資料何時產生。**想知道某一檔的報價時間，請看個股明細。** [盤中實測與更新限制](docs/quote-latency.md)說明為什麼查詢成功仍可能沒有新成交。
 
+選「券商資料」時，登入並在「更多 → 富邦 API」完成個人設定，取得券商快照後，在個股明細按 **開啟串流**。前景可監看一檔富邦逐筆成交和到價提醒，切到背景或更換個股會停止。下方快照與行情列表仍需手動更新。[訂閱方式、重連與限制](docs/quote-latency.md#富邦逐筆成交)
+
 盤中選股和自選股用短暫紅框或綠框標出相較上一輪上漲或下跌的價格。「更多 → 提醒中心」可以查看等待中、接近目標與已觸發的提醒，並試聽音效和測試已授權的桌面通知。
 
 點頂欄的行情時間，打開「行情連線與延遲」。面板分開顯示查詢耗時、上次收到回應的時間，以及盤中個股報價距今多久。
@@ -83,7 +85,7 @@
 
 ### 一千檔同時改價
 
-[開啟行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)，選「排名輪換」。每一檔的名次都變了，但只要把領先的一組移到最後，另外 889 列就不必搬動。程式用[最長遞增子序列](app.js#L8864)找出能保留相對順序的列，再原地更新價量與走勢圖。
+[開啟行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)，選「排名輪換」。每一檔的名次都變了，但只要把領先的一組移到最後，另外 889 列就不必搬動。程式用[最長遞增子序列](app.js#L9019)找出能保留相對順序的列，再原地更新價量與走勢圖。
 
 <a href="https://kuotunyu.github.io/stock-cockpit/lab.html">
   <picture>
@@ -200,7 +202,7 @@ npm run test:browser
 | **選股引擎** | `/api/overnight*`、`/api/swing*` | 隔日沖、波段選股訊號與每日歷史前向驗證成績單 |
 | **注意處置** | `/api/surveillance-board` | 官方注意股票、處置股票與全額交割看板 |
 | **個人資料** | `/api/watchlists`、`/api/alerts`、`/api/trades`、`/api/trade-plans`、`/api/personal-data/*` | 自選股、到價提醒、交易帳本、個人交易計畫、個人備份匯出與預覽／確認復原 |
-| **券商與備註** | `/api/broker/settings`、`/api/broker/test`、`/api/notes`、`/api/notes/recent` | 登入後管理券商行情設定或新增共享備註；近期共享備註可公開讀取 |
+| **券商與備註** | `/api/broker/settings`、`/api/broker/test`、`/api/broker/stream`、`/api/notes`、`/api/notes/recent` | 登入後管理券商行情設定或新增共享備註；近期共享備註可公開讀取 |
 
 完整端點清單由 `node scripts/api-routes.mjs --write` 從 `server.mjs` 的路由表產生（`tests/backend/api-routes.test.mjs` 釘住不漂移）；方法欄以外的請求一律 405，「需登入」未登入回 401，「需管理者」非管理者回 403：
 
@@ -217,6 +219,7 @@ npm run test:browser
 | `POST` | `/api/auth/password` | 需登入 |
 | `GET` | `/api/backtest/overnight` | 免登入 |
 | `GET`、`POST`、`DELETE` | `/api/broker/settings` | 需登入 |
+| `GET` | `/api/broker/stream` | 需登入 |
 | `POST` | `/api/broker/test` | 需登入 |
 | `GET`、`PUT`、`POST` | `/api/company` | 讀取免登入；修改需登入 |
 | `GET` | `/api/fundamentals` | 免登入 |

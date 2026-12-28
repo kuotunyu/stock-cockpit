@@ -2262,6 +2262,7 @@ async function restorePersonalBackup() {
 }
 
 function clearUserScopedState({ renderNow = true } = {}) {
+  stopBrokerTape();
   // 備註的「能不能刪」（canManage）是伺服器依當時登入者算的；換人或登出就重抓，不沿用上一個人的答案。
   notesState.code = "";
   notesState.notes = [];
@@ -2838,28 +2839,29 @@ function rearmAlert(id) {
 
 // 每次報價更新後跑：現價越過目標 → toast＋音效，標記已觸發（一次性，不重複吵）。
 // priceStale（無即時成交、顯示昨收）的檔位跳過，避免用昨收誤觸發。
-function checkPriceAlerts(eligibleCodes = null, { renderNow = true } = {}) {
+function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null } = {}) {
   if (!priceAlertsState.alerts.length || networkOffline) { crossSamples.clear(); return 0; }
   const now = Date.now();
   const eligible = eligibleCodes
     ? new Set([...eligibleCodes].map((code) => normalizeStockCodeInput(code)).filter(Boolean))
     : null;
-  const byCode = new Map(stocks.map((stock) => [stock.code, stock]));
+  const byCode = trade ? null : new Map(stocks.map((stock) => [stock.code, stock]));
   let fired = 0;
   for (const alert of priceAlertsState.alerts) {
     if (!alert.active || alert.triggeredAt) continue;
+    if (trade ? alert.code !== trade.code : brokerTape?.code === alert.code) continue;
     // 行情 loader 會傳入「本輪確實取得即時價」的代號；API 漏回某檔時不可沿用全域舊價誤觸。
     if (eligible && !eligible.has(normalizeStockCodeInput(alert.code))) {
       crossSamples.delete(alert.id);
       continue;
     }
-    const stock = byCode.get(alert.code);
+    const stock = trade || byCode.get(alert.code);
     // 成交價要走 positivePriceOrNull：Number(null)===0 會讓「無報價」的檔位通過門檻，
     // 於是任何跌破提醒都會用「現價 0」立刻誤觸發並自我標記已觸發，真正到價時反而不再提醒。
     const price = positivePriceOrNull(stock?.price);
     const stamp = Stock1Risk.quoteStamp(stock?.asOf);
     const created = Date.parse(alert.createdAt);
-    if (!stock || price === null || stock.priceStale || nonTradePrice(stock)
+    if (!stock || price === null || stock.priceStale || (!trade && nonTradePrice(stock))
       || quoteTimeWarning(stamp, now) || !Number.isFinite(created) || stamp.ms < created) {
       crossSamples.delete(alert.id);
       continue;
@@ -4845,6 +4847,7 @@ function openDetailPanel(trigger = document.activeElement) {
 }
 
 function closeDetailPanel({ viaHistory = false } = {}) {
+  stopBrokerTape();
   if (!el.detailPanel.classList.contains("is-open")) return;
   if (!viaHistory && history.state?.view === "detail") {
     history.back();
@@ -6338,7 +6341,7 @@ function renderAlertHistory(alert) {
   const rows = events.map(e => {
     const time = escapeHtml(formatLocalTime(e.triggeredAt));
     if (!e.quotedAt || !Number.isFinite(e.price)) return `<li>${time} 觸發 · 舊紀錄無報價明細</li>`;
-    const source = { "mis-z": "TWSE MIS", "broker-last": "富邦", "broker-realtime": "券商", realtime: "即時行情" }[e.source] || "來源未記錄";
+    const source = { "mis-z": "TWSE MIS", "broker-last": "富邦", "broker-stream": "富邦逐筆", "broker-realtime": "券商", realtime: "即時行情" }[e.source] || "來源未記錄";
     const delay = (Date.parse(e.triggeredAt) - Date.parse(e.quotedAt)) / 1000;
     const prior = e.fromQuotedAt ? `<span>前筆 ${formatQuotePrice(e.fromPrice)} · ${escapeHtml(formatLocalTime(e.fromQuotedAt))}</span>` : "";
     return `<li><strong>觸發價 ${formatQuotePrice(e.price)} · ${escapeHtml(source)}</strong>
@@ -6572,7 +6575,7 @@ function renderMorePanel() {
         <span class="more-kicker">訊號提醒 · 隔日沖 ${signalCount ? `${signalCount} 檔` : "尚無訊號"}</span>
         <h2 id="alertCenterTitle" tabindex="-1">提醒中心</h2>
       </header>
-      <p>${currentSource === "broker" ? "券商模式須手動更新，背景不監看。" : "盤中前景約每 10 秒查詢，背景最快每 30 秒一次。關閉瀏覽器後不會收到提醒。"} 每次啟用只提醒一次。</p>
+      <p>${currentSource === "broker" ? "券商快照手動更新，明細可開啟單檔逐筆監看。背景不監看。" : "盤中前景約每 10 秒查詢，背景最快每 30 秒一次。關閉瀏覽器後不會收到提醒。"} 每次啟用只提醒一次。</p>
       <p class="alert-explain">穿越需連續兩筆同來源報價，間隔最多 60 秒。斷線後重新取樣，可能錯過查詢間的變動。每條保留最近 10 筆，刪除提醒也會刪除紀錄。時間差包含輪詢等待及裝置時差。</p>
       <div class="alert-tests">
         <button type="button" data-test-sound>試聽音效</button>
@@ -12412,11 +12415,11 @@ function renderPriceAlertBox(stock) {
     ? phase === "open"
       ? `頁面顯示於前景時每 10 秒用最新即時價判斷${backgroundNote}`
       : `頁面顯示於前景時每 10 秒用最新行情判斷（目前非盤中，只有${quotePriceNoun(phase)}，不會有新成交）${backgroundNote}`
-    : "券商模式不自動輪詢；按「重新整理」取得新報價後才判斷";
+    : "券商模式不自動輪詢，快照須手動更新。開啟富邦逐筆後，前景依本檔新成交判斷，斷線後穿越重新取樣";
   box.innerHTML = `
     <div class="alert-head">
       <strong>到價提醒</strong>
-      <span class="alert-mode">${!authState.user ? "需登入" : broker ? "手動更新" : phase === "open" ? "前景約 10 秒查詢" : "等候開盤"}</span>
+      <span class="alert-mode">${!authState.user ? "需登入" : broker ? "快照／逐筆" : phase === "open" ? "前景約 10 秒查詢" : "等候開盤"}</span>
       <button type="button" class="alert-help-toggle" data-alert-help aria-expanded="${detailSheetState.alertHelpOpen ? "true" : "false"}" aria-label="到價提醒怎麼運作">ⓘ</button>
       <small>${authState.user ? `${runtimeHint}。只採用提醒建立後、時間在兩分鐘內的成交報價。參考價、Yahoo 備援與收盤價不觸發。觸發一次即停。` : "登入後可建立到價提醒；提醒依帳號保存"}</small>
     </div>
@@ -12579,8 +12582,127 @@ function renderDetailSurveillance(stock) {
     </details>`;
 }
 
+// 逐筆成交獨立於整批快照，不能以部分欄位覆蓋高低價、持股估值或其他提醒的樣本。
+let brokerTape = null;
+function clearTapeSamples(code) {
+  for (const alert of priceAlertsState.alerts) {
+    if (alert.code === code) crossSamples.delete(alert.id);
+  }
+}
+
+function stopBrokerTape(reason = "") {
+  if (!brokerTape) return;
+  const tape = brokerTape;
+  brokerTape = null;
+  clearTimeout(tape.timer);
+  tape.feed?.close();
+  clearTapeSamples(tape.code);
+  document.getElementById("streamTrade").hidden = true;
+  document.getElementById("streamToggle").textContent = "開啟串流";
+  document.getElementById("streamState").textContent = reason || "已停止，提醒改由手動更新判斷";
+}
+
+function syncBrokerTape(stock) {
+  const host = document.getElementById("brokerTape");
+  const show = Boolean(stock && authState.user && getSelectedSource() === "broker");
+  if (brokerTape && (!show || stock.code !== brokerTape.code || !isCurrentAuthScope(brokerTape.scope))) stopBrokerTape();
+  host.hidden = !show;
+  if (!show || host.dataset.code !== stock.code) {
+    host.dataset.code = show ? stock.code : "";
+    document.getElementById("streamState").textContent = show ? "僅限前景，切換個股會停止" : "";
+  }
+}
+
+function startBrokerTape() {
+  const stock = getSelectedStock();
+  const status = document.getElementById("streamState");
+  if (!authState.user || getSelectedSource() !== "broker" || !stock || document.hidden || brokerTape) return;
+  if (networkOffline || !window.EventSource) { status.textContent = "目前無法連線，請檢查網路或瀏覽器"; return; }
+  if (marketDataController || quoteMonitor.source !== "broker" || !quoteMonitor.received) {
+    status.textContent = "請先完成券商行情重新整理";
+    return;
+  }
+  const code = stock.code;
+  const tape = { code, scope: captureAuthScope(), retries: 0, last: 0 };
+  brokerTape = tape;
+  document.getElementById("streamToggle").textContent = "停止串流";
+  const current = () => brokerTape === tape && isCurrentAuthScope(tape.scope) && !document.hidden
+    && !networkOffline && getSelectedSource() === "broker" && getSelectedStock()?.code === code;
+  function connect() {
+    if (brokerTape !== tape) return;
+    if (!current()) return stopBrokerTape();
+    clearTapeSamples(code);
+    status.textContent = "正在訂閱 " + code + "…";
+    let feed;
+    try { feed = new window.EventSource("/api/broker/stream?code=" + encodeURIComponent(code)); }
+    catch { return stopBrokerTape("無法開啟，請重新整理券商行情"); }
+    tape.feed = feed;
+    let ready = false;
+    const fail = () => {
+      if (brokerTape !== tape || feed !== tape.feed) return;
+      clearTimeout(tape.timer);
+      tape.feed = null;
+      feed.close();
+      clearTapeSamples(code);
+      document.getElementById("streamTrade").hidden = true;
+      if (!current() || tape.retries >= 3) return stopBrokerTape("串流中斷，請關閉其他訂閱並重新整理券商行情");
+      const seconds = 6 * 2 ** tape.retries++;
+      status.textContent = "串流中斷，" + seconds + " 秒後重試 · 穿越重新取樣";
+      tape.timer = setTimeout(connect, seconds * 1000);
+    };
+    const arm = () => {
+      clearTimeout(tape.timer);
+      tape.timer = setTimeout(fail, 25000);
+    };
+    arm();
+    feed.onerror = fail;
+    feed.onmessage = event => {
+      if (brokerTape !== tape || feed !== tape.feed) return;
+      if (!current()) return stopBrokerTape();
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return fail(); }
+      if (msg?.kind === "heartbeat" && ready) {
+        arm();
+        if (tape.last && Date.now() - tape.last > 30000) status.textContent = "已訂閱 · 超過 30 秒無新成交";
+        return;
+      }
+      if (!msg || msg.code !== code) return fail();
+      if (msg.kind === "ready") {
+        ready = true;
+        arm();
+        status.textContent = "已訂閱 " + code + " · 等待新成交";
+        return;
+      }
+      if (!ready || msg.kind !== "trade" || !Number.isSafeInteger(msg.time) || !Number.isFinite(msg.price) || msg.price <= 0) return;
+      const ms = Math.floor(msg.time / 1000);
+      const now = Date.now();
+      if (ms < tape.last || ms > now || now - ms > 30000 || getTaiwanClockParts(new Date(ms)).isoDate !== getTaiwanClockParts().isoDate) return;
+      arm();
+      tape.last = ms;
+      status.textContent = code + " · 串流中，依成交判斷提醒";
+      document.getElementById("streamTrade").hidden = false;
+      document.getElementById("streamPrice").textContent = formatQuotePrice(msg.price);
+      document.getElementById("streamTime").textContent = new Date(ms + 28800000).toISOString().slice(11, 23) + " · 單量 " + formatNumber(msg.size);
+      const trade = { code, name: stock.name, price: msg.price, asOf: new Date(ms).toISOString(),
+        sourceKind: "broker-realtime", priceOrigin: "broker-stream", source: "富邦逐筆", dividend: stock.dividend };
+      if (checkPriceAlerts(null, { renderNow: false, trade })) renderLiveDataUpdate();
+    };
+  }
+  connect();
+}
+
+document.getElementById("streamToggle").addEventListener("click", () => {
+  if (brokerTape) stopBrokerTape();
+  else startBrokerTape();
+});
+window.addEventListener("pagehide", () => stopBrokerTape());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopBrokerTape("切至背景已停止，回到前景可重新開啟");
+});
+
 function renderDetail({ preserveDrafts = false } = {}) {
   const stock = getSelectedStock();
+  syncBrokerTape(stock);
   const keepForms = preserveDrafts && stock && el.detailPanel.dataset.stockCode === stock.code;
   el.detailPanel.dataset.stockCode = stock?.code || "";
   if (!keepForms) renderPriceAlertBox(stock);
@@ -16170,7 +16292,7 @@ function renderQuoteHealth() {
   if (view.coverage) view.coverage.forEach((n, i) => { counts.children[i].querySelector("b").textContent = n; });
   put("qhHint", networkOffline ? "請檢查裝置網路。離線期間無法取得新行情。" :
     monitor.failures ? "請檢查網路和本機服務。畫面可能保留上次價格。" :
-    source === "broker" ? "券商模式需要手動查詢。" :
+    source === "broker" ? "券商快照手動查詢，逐筆成交另見個股明細。" :
     open ? "盤中前景約每 10 秒查詢。滿 30 秒沒有新回應會提示。" : "非盤中暫停自動查詢個股。");
   document.getElementById("qhRetry").disabled = networkOffline || monitor.pending !== null || loginGateLocked();
 }
@@ -16205,6 +16327,7 @@ function refreshWatchWarnings() {
 }
 window.addEventListener("offline", () => {
   networkOffline = true;
+  stopBrokerTape("網路離線，已停止串流");
   crossSamples.clear();
   watchRound.clear();
   refreshWatchWarnings();

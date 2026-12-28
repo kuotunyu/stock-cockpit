@@ -1,3 +1,4 @@
+import { streamTrades } from "./broker-stream.mjs";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import './portfolio-risk.js';
@@ -615,7 +616,7 @@ function normalizeAlertHistory(input, op, target, cross) {
     const lag = Date.parse(triggeredAt) - Date.parse(quotedAt);
     if (!quotedAt || lag < 0 || lag > 120000 || !Number.isFinite(e.price) || e.price <= 0
       || !(op === "<=" ? e.price <= target : e.price >= target)
-      || !["mis-z", "broker-last", "realtime", "broker-realtime", "unknown"].includes(e.source)) continue;
+      || !["mis-z", "broker-last", "broker-stream", "realtime", "broker-realtime", "unknown"].includes(e.source)) continue;
     const record = { triggeredAt, price: e.price, quotedAt, source: e.source };
     if (cross) {
       const fromQuotedAt = iso(e.fromQuotedAt);
@@ -4616,7 +4617,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -8112,6 +8113,7 @@ async function closeFubonClient(userId) {
   }
   const cached = fubonClientCache.get(userId);
   if (!cached) return;
+  cached.stopStream?.();
   fubonClientCache.delete(userId);
   if (typeof cached.sdk?.logout !== "function") return;
   try {
@@ -14650,6 +14652,7 @@ const apiRoutes = [
   { path: "/api/trade-plans", methods: ["GET", "PUT"], auth: "user", handler: apiTradePlans },
   { path: "/api/trades", methods: ["GET", "PUT"], auth: "user", handler: apiTrades },
   { path: "/api/broker/settings", methods: ["GET", "POST", "DELETE"], auth: "user", handler: apiBrokerSettings },
+  { path: "/api/broker/stream", methods: ["GET"], auth: "user", handler: apiBrokerStream },
   { path: "/api/broker/test", methods: ["POST"], auth: "user", handler: apiBrokerTest },
   { path: "/api/symbols", methods: ["GET"], auth: "none", handler: apiSymbols },
   { path: "/api/sources", methods: ["GET"], auth: "optional", handler: apiSources },
@@ -14846,6 +14849,8 @@ async function apiAuthLogout({ request, requestUrl, response }) {
       db.sessions = sessions;
       return undefined;
     });
+    const cached = fubonClientCache.get(auth.session.userId);
+    if (cached?.streamSession === auth.session.id) cached.stopStream?.();
   }
   clearSessionCookie(response, request);
   jsonResponse(response, 200, { ok: true });
@@ -15398,6 +15403,45 @@ async function apiBrokerSettings({ request, requestUrl, response, auth }) {
     }
     return;
   }
+}
+
+// 僅接受本站 EventSource，且必須先用本人帳號成功取得券商快照。
+function apiBrokerStream({ request, requestUrl, response, auth }) {
+  const origin = request.headers.origin;
+  const site = request.headers["sec-fetch-site"];
+  const code = requestUrl.searchParams.get("code") || "";
+  const reject = (status, error) => jsonResponse(response, status, { ok: false, error });
+  if (request.headers.accept !== "text/event-stream" || (site && site !== "same-origin")
+      || (origin && origin !== requestPublicOrigin(request))) return reject(403, "僅限本站行情串流");
+  if (!SECURITY_CODE_PATTERN.test(code)) return reject(400, "股票代號格式錯誤");
+  const id = auth.user.id;
+  const cached = fubonClientCache.get(id);
+  const valid = () => lifecycleStatus === "ready" && cached && cached === fubonClientCache.get(id)
+    && dbCache?.brokerCredentials?.[id]?.updatedAt === cached.updatedAt
+    && dbCache.sessions.some(s => s.id === auth.session.id && s.userId === id && Date.parse(s.expiresAt) > Date.now());
+  if (!valid()) return reject(409, "請先重新整理券商行情");
+  if (cached.stopStream || Date.now() < cached.nextStreamAt) return reject(429, "已有串流或連線過於頻繁");
+  cached.nextStreamAt = Date.now() + 5000;
+  let socket;
+  try {
+    // SDK 會保留舊 socket 的事件與驗證狀態，重訂時取得獨立 client。
+    if (cached.streamUsed) {
+      cached.sdk.initRealtime();
+      cached.stockClient = cached.sdk.marketdata.restClient.stock;
+    }
+    socket = cached.sdk.marketdata.webSocketClient.stock;
+    cached.streamUsed = true;
+  } catch { return reject(503, "券商暫時無法連線"); }
+  response.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "private, no-store, no-transform",
+    "X-Accel-Buffering": "no",
+  });
+  response.flushHeaders();
+  cached.streamSession = auth.session.id;
+  cached.stopStream = streamTrades({ socket, code, response, valid,
+    release: () => { cached.stopStream = null; cached.streamSession = null; },
+  });
 }
 
 async function apiBrokerTest({ request, requestUrl, response, auth }) {
@@ -16528,6 +16572,7 @@ function closeHttpServer() {
 
 async function performShutdown() {
   lifecycleStatus = "stopping";
+  for (const cached of fubonClientCache.values()) cached.stopStream?.();
   const failures = [];
   const starting = startPromise;
   if (starting) {
