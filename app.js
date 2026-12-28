@@ -9937,12 +9937,18 @@ document.getElementById("candleAlert").addEventListener("click", event => {
   state.selectedCode = code;
   renderDetail();
   if (!isDesktopDetailLayout()) openDetailPanel(event.currentTarget);
+  focusDetailAlert();
+});
+
+document.getElementById("detailAlert").addEventListener("click", focusDetailAlert);
+function focusDetailAlert() {
+  if (!isDesktopDetailLayout()) setDetailSheetFull(true);
   requestAnimationFrame(() => {
     const field = el.priceAlertBox.querySelector('input[name="price"], [data-login-alerts]');
     field?.focus();
     field?.scrollIntoView?.({ block: "nearest" });
   });
-});
+}
 el.technicalSummary.addEventListener("click", event => {
   const button = event.target.closest("[data-summary-notes]");
   if (!button) return;
@@ -12229,7 +12235,9 @@ function renderPriceAlertBox(stock) {
     box.innerHTML = "";
     return;
   }
-  if (box.contains(document.activeElement)) return;
+  const draft = box.querySelector("[data-alert-form]");
+  const sameStock = draft && authState.user && draft.dataset.alertCode === stock.code;
+  if (box.contains(document.activeElement) && (sameStock || (!draft && !authState.user))) return;
   box.hidden = false;
   box.classList.toggle("is-help-open", detailSheetState.alertHelpOpen);
   const alerts = alertsForCode(stock.code);
@@ -12270,6 +12278,8 @@ function renderPriceAlertBox(stock) {
         <button type="submit">新增</button>
       </form>` : `<button class="more-primary" data-login-alerts type="button">登入後建立提醒</button>`}
   `;
+  // 行情刷新或切換分類時保留同一檔未送出的目標價。換股與登出不帶入草稿。
+  if (sameStock) box.querySelector("[data-alert-form]").replaceWith(draft);
 }
 
 // 沿用庫存風險的時間容許值。報價時間較早也可能只是這段時間沒有新成交。
@@ -12402,10 +12412,19 @@ function renderDetailSurveillance(stock) {
     </details>`;
 }
 
-function renderDetail() {
+function renderDetail({ preserveDrafts = false } = {}) {
   const stock = getSelectedStock();
-  renderPriceAlertBox(stock);
+  const keepForms = preserveDrafts && stock && el.detailPanel.dataset.stockCode === stock.code;
+  el.detailPanel.dataset.stockCode = stock?.code || "";
+  if (!keepForms) renderPriceAlertBox(stock);
   renderDetailSurveillance(stock);
+  el.detailPanel.classList.toggle("is-empty", !stock);
+  const range = document.getElementById("detailRange");
+  range.hidden = true;
+  const pendingCount = stock ? alertsForCode(stock.code).filter(a => a.active && !a.triggeredAt).length : 0;
+  const alertButton = document.getElementById("detailAlert");
+  const alertLabel = pendingCount ? "提醒 " + pendingCount + " 筆" : "設提醒";
+  if (alertButton.textContent !== alertLabel) alertButton.textContent = alertLabel;
   if (!stock) {
     // 無股票時依實際請求狀態顯示；失敗或終止的空資料不可持續宣稱載入中。
     const loading = !dataState.loadedOnce && !dataState.error;
@@ -12439,7 +12458,8 @@ function renderDetail() {
   const quoteContext = getQuoteDisplayContext(stock);
   const noLive = quoteContext.noLive; // 即時無成交價，顯示的 price 是退回的官方收盤價（不是真現價）
   const changeNum = Number(stock.change) || 0;
-  const isFlat = Math.abs(changeNum) < 0.005; // 漲跌幅四捨五入後為 0.00% ＝平盤
+  const hasChange = finiteNumberOrNull(stock.change) !== null && positivePriceOrNull(stock.price) !== null;
+  const isFlat = !hasChange || Math.abs(changeNum) < 0.005; // 漲跌幅四捨五入後為 0.00% ＝平盤
   // 凌晨／盤後看到上一交易日「最後成交」仍有明確漲跌方向，應維持台股紅漲綠跌；
   // 收盤價仍有相對昨收的有效漲跌；是否即時由上方「收盤」標記揭露。
   // 只有平盤才使用中性色，避免把實際收漲／收跌誤畫成灰色。
@@ -12469,7 +12489,7 @@ function renderDetail() {
     ? `資料來源：${stock.source || "官方"}${asOfText ? ` / ${asOfText}` : ""}`
     : "";
   document.getElementById("detailPrice").textContent = formatQuotePrice(stock.price);
-  document.getElementById("detailChange").textContent = noLive
+  document.getElementById("detailChange").textContent = !hasChange ? "漲跌 --" : noLive
     ? `收盤 ${stock.priceChange !== undefined && stock.priceChange !== null ? `${formatSignedPrice(stock.priceChange)} ` : ""}(${formatSignedPercent(stock.change)})`
     : isFlat
       ? "平盤 0.00%"
@@ -12528,15 +12548,24 @@ function renderDetail() {
   // 紅綠色盲下 MA 那兩格的顏色是**唯一**的編碼（法人有 +/-、營收 YoY 有 ▲▼，均線什麼都沒有），
   // 所以再給一個文字編碼。用詞與同一面板往下 200px 的「技術均線」指標一致。
   const maFlag = (tone) => (tone === "up" ? "價在上" : tone === "down" ? "價在下" : "");
-  // 收盤位置：收在當日最低＝最弱的形態，收在最高＝最強。三個數字本來都在畫面上，
-  // 只是被當成不相關的並列數字，從來沒有人把它們關聯起來。
-  // 這裡只比對已有的值、不新增任何計算或門檻，所以徽章永遠不會和畫面上的數字矛盾。
-  const dayHighNum = finiteNumberOrNull(stock.high ?? Math.max(...spark));
-  const dayLowNum = finiteNumberOrNull(stock.low ?? Math.min(...spark));
+  // 區間只採用這筆報價的高低，不以走勢樣本代替交易日極值。
+  const dayHighNum = positivePriceOrNull(stock.high);
+  const dayLowNum = positivePriceOrNull(stock.low);
   // 高＝低（一價到底／漲停鎖死／spark 只有一點）時收盤位置無定義；
   // noLive 時 price 是退回的官方收盤價、不是這一天的成交，兩種情形都不標。
   const canFlagPosition = dayHighNum !== null && dayLowNum !== null
-    && dayHighNum > dayLowNum && priceNum !== null && !noLive;
+    && dayHighNum > dayLowNum && priceNum !== null && !noLive
+    && priceNum >= dayLowNum && priceNum <= dayHighNum;
+  const intraday = ["realtime", "broker-realtime"].includes(stock.sourceKind);
+  const liveRange = intraday && !quoteContext.stale && isTaiwanRegularSession(new Date());
+  if (canFlagPosition && (liveRange || stock.sourceKind === "daily-close")) {
+    const position = (priceNum - dayLowNum) / (dayHighNum - dayLowNum) * 100;
+    range.style.setProperty("--position", position + "%");
+    document.getElementById("rangePrevious").textContent = "昨收 " + formatQuotePrice(stock.previousClose);
+    document.getElementById("rangePosition").textContent = (liveRange ? "區間位置 " : "收盤位置 ") + formatNumber(position, 1) + "%";
+    range.title = "最低價為 0%，最高價為 100%";
+    range.hidden = false;
+  }
   const atDayHigh = canFlagPosition && Math.abs(priceNum - dayHighNum) < 1e-9;
   const atDayLow = canFlagPosition && Math.abs(priceNum - dayLowNum) < 1e-9;
   // 「張」在五個格子裡各印一次，還把最長的字串塞進最窄的格子（實測 +1,200 張 溢出 3px）。
@@ -12546,16 +12575,16 @@ function renderDetail() {
     即時: [
       // 開高低都是「水準值」，沒有正負可言 → 不上色，語意由 label 承擔。
       // 舊寫法把「高」寫死紅、「低」寫死綠，在下跌 3.23% 的日子裡紅色的最高價會被讀成利多。
-      { label: "開", value: formatNumber(stock.open ?? spark[0]), tone: "neutral" },
-      { label: "高", value: formatNumber(stock.high ?? Math.max(...spark)), tone: "neutral", flag: atDayHigh ? "收最高" : "" },
-      { label: "低", value: formatNumber(stock.low ?? Math.min(...spark)), tone: "neutral", flag: atDayLow ? "收最低" : "" },
+      { label: "開", value: formatQuotePrice(stock.open), tone: "neutral" },
+      { label: "高", value: formatQuotePrice(dayHighNum), tone: "neutral", flag: atDayHigh && (!intraday || liveRange) ? (liveRange ? "在最高" : "收最高") : "" },
+      { label: "低", value: formatQuotePrice(dayLowNum), tone: "neutral", flag: atDayLow && (!intraday || liveRange) ? (liveRange ? "在最低" : "收最低") : "" },
       // 成交量是水準值；而且 --yellow 是注意股專用色、--violet 是處置股專用色，
       // 明細面板不該佔用風險標示的色彩語彙。
       { label: "單量", value: formatOptionalNumber(stock.unit), tone: "neutral" },
       { label: "總量", value: formatOptionalNumber(stock.total), tone: "neutral" },
     ],
     均線: [
-      { label: "昨收", value: formatNumber(stock.previousClose ?? spark[0]), tone: "neutral" },
+      { label: "昨收", value: formatQuotePrice(stock.previousClose), tone: "neutral" },
       { label: maTabIsDaily ? "MA5" : "盤中均", value: formatNumber(ma5), tone: maDiffTone(ma5), flag: maFlag(maDiffTone(ma5)) },
       { label: maTabIsDaily && maLongLength >= 20 ? "MA20" : `${maLongLength}筆均`, value: formatNumber(maLong), tone: maDiffTone(maLong), flag: maFlag(maDiffTone(maLong)) },
       // 量比與週轉率的「高低算好算壞」沒有既定門檻，強度判斷留在下方「量價摘要」（那裡已有門檻與說明）。
@@ -12658,7 +12687,7 @@ function renderDetail() {
     <p>${escapeHtml(indicatorDetail.note)}</p>
   `;
   document.getElementById("watchToggle").innerHTML = (watchLists[state.watchList] || watchLists[1]).has(stock.code) ? '<i data-lucide="bell-check"></i>' : '<i data-lucide="bell-plus"></i>';
-  renderStockNotes(stock);
+  if (!keepForms) renderStockNotes(stock);
   ensureDetailHistory(stock.code);
   refreshLucideIcons();
   requestAnimationFrame(() => drawChart(stock));
@@ -13605,7 +13634,8 @@ function render({ preserveLiveDrafts = false, restoreFocus = false } = {}) {
   renderListFilterStatus();
   renderMarketPill();
   renderDataStatus();
-  if (!preserveDetail) renderDetail();
+  // 只保留同檔表單，行情、時間、區間與走勢仍隨本輪更新。
+  renderDetail({ preserveDrafts: preserveDetail });
   syncTabAccessibility();
   refreshLucideIcons();
   if (restoreFocus) restoreLiveFocus(focusSnapshot);
@@ -13691,7 +13721,7 @@ document.addEventListener("submit", (event) => {
     const price = alertForm.elements.price?.value || "";
     if (addPriceAlert(alertForm.dataset.alertCode, op, price)) {
       alertForm.reset();
-      alertForm.elements.price?.blur();
+      if (alertForm.contains(document.activeElement)) document.activeElement.blur();
       render();
     }
   }

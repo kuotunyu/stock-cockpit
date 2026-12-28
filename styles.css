@@ -5513,39 +5513,57 @@ body.is-locked .app-shell {
   border: 1px solid #30343a;
 }
 
-/* 明細小圖可點放大：游標提示 + 右上角浮動「放大」鈕（和技術頁的放大鈕同款語彙） */
-#priceChart {
-  cursor: zoom-in;
-}
-
-.detail-zoom-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  display: inline-flex;
+#priceChart { cursor: zoom-in; }
+.detail-panel.is-empty > :is(.chart-box,.detail-tabs,.indicator-blocks,.indicator-detail,.stock-notes,.detail-strategy-basis) { display: none; }
+#detailRange:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(28px, 1fr) auto;
+  gap: 12px;
   align-items: center;
-  gap: 5px;
+  margin: 6px 14px 10px;
+  font-size: 14px;
+  color: #c6d6e5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.range-track { height: 5px; border-radius: 5px; background: #46515e; position: relative; }
+.range-track i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--position);
+  background: #77b5ee;
+  border-radius: inherit;
+}
+.range-track i::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translate(50%, -50%);
+  border: 2px solid #13171b;
+  border-radius: 50%;
+  width: 11px;
+  height: 11px;
+  background: #d5edff;
+}
+.detail-actions { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; }
+.detail-actions button {
   min-height: 44px;
-  padding: 5px 10px;
-  border: 1px solid #3a4450;
+  padding: 4px;
+  background: #232b34;
+  border: 1px solid #3a4959;
   border-radius: 8px;
-  background: rgba(20, 25, 31, 0.82);
-  color: #cfe0ef;
-  font-size: 15px;
-  font-weight: 800;
+  color: #dce9f6;
+  font-size: 16px;
+  font-weight: 700;
   cursor: pointer;
-  backdrop-filter: blur(2px);
 }
-
-.detail-zoom-btn:hover {
-  border-color: rgba(245, 154, 8, 0.7);
-  color: #ffce82;
-}
-
-.detail-zoom-btn svg {
-  width: 15px;
-  height: 15px;
+.detail-actions button:hover, .detail-actions button:focus-visible { border-color: var(--orange); color: #ffce82; }
+.detail-actions #detailZoomOpen { color: var(--warn-text); }
+.chart-box .price-alert-box { border-radius: 8px; margin: 8px 0 10px; padding: 8px; }
+@media (max-width: 760px) {
+  #detailRange:not([hidden]) { margin-block: 0 6px; }
+  .detail-actions button { font-size: 15px; }
 }
 
 .indicator-blocks {
@@ -10305,7 +10323,6 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 .stock-row .quote-kind { font-size: var(--fs-note); }
 .detail-top > div { min-width: 0; overflow-wrap: anywhere; }
 .detail-top:has(+ .price-hero.is-stale) #detailTags { color: var(--warn-text); }
-.detail-panel > .watch-secondary-action { margin: 8px 10px; width: calc(100% - 20px); min-height: 44px; }
 .detail-surv summary { cursor: pointer; font-size: var(--fs-note); color: var(--warn-text); line-height: 1.45; min-height: 44px; font-weight: 700; }
 .surv-more { margin-left: auto; }
 .surv-more::after { content: " ▾"; }

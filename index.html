@@ -448,7 +448,11 @@
             <span id="detailChange"></span>
           </div>
         </section>
-        <section class="price-alert-box" id="priceAlertBox" hidden></section>
+        <div id="detailRange" hidden>
+          <span id="rangePrevious"></span>
+          <span class="range-track" aria-hidden="true"><i></i></span>
+          <span id="rangePosition"></span>
+        </div>
         <p class="detail-strategy-basis" id="detailStrategyBasis" hidden></p>
         <!-- 注意／處置／全額交割：為什麼被列、要注意什麼（renderDetailSurveillance） -->
         <section class="detail-surv" id="detailSurveillance" hidden aria-label="注意與處置說明"></section>
@@ -463,15 +467,16 @@
           <!-- 狀態／來源／單位是句子不是數字，塞進 111px 的數字格必然截字（實測「基本面載入中」溢出 21px），
                而且第 6 格會讓 6 欄格線長出只填 1/3 的孤行。移到格線下方講一次。 -->
           <p class="chart-metrics-note" id="chartMetricsNote" hidden></p>
+          <div class="detail-actions">
+            <button type="button" id="detailZoomOpen" aria-label="放大個股 K 線圖" aria-haspopup="dialog" aria-controls="technicalZoomModal">看 K 線</button>
+            <button type="button" id="detailAlert" aria-controls="priceAlertBox">到價提醒</button>
+            <button type="button" data-trade-plan-open="create" aria-haspopup="dialog">建立計畫</button>
+          </div>
+          <section class="price-alert-box" id="priceAlertBox" hidden></section>
           <div class="detail-chart-wrap">
-            <button class="detail-zoom-btn" id="detailZoomOpen" type="button" aria-haspopup="dialog" aria-controls="technicalZoomModal" title="放大：看每根 K 棒、縮放平移、畫趨勢線（內附操作說明）">
-              <i data-lucide="maximize-2"></i>
-              <span>放大</span>
-            </button>
             <canvas id="priceChart" width="680" height="480" role="button" tabindex="0" aria-label="放大個股 K 線圖" title="點一下放大，可拖曳查看每根 K 棒"></canvas>
           </div>
         </section>
-        <button type="button" class="watch-secondary-action" data-trade-plan-open="create" aria-haspopup="dialog">建立我的計畫</button>
         <section class="indicator-blocks" id="indicatorBlocks" aria-label="輔助指標"></section>
         <!-- 不掛 aria-live：這一區每 10 秒隨行情重繪，掛了讀屏每 10 秒被唸一遍；它是使用者主動點 tab 才換的內容。 -->
         <section class="indicator-detail" id="indicatorDetail"></section>
