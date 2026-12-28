@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4286-L4293)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4045-L4052)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -49,9 +49,18 @@
 
 [交易日證據](../../verification-calendar.mjs)和[成本與統計](../../verification-metrics.mjs)可以單獨測試。比較候選池時，跨月期間的每個月都要有足夠證據。即使進場與出場報價都有，缺少前月月底的覆蓋紀錄仍需等待補證。
 
+## 第五階段實作
+
+[價格判定](../../quote-quality.mjs)只處理傳入的資料。以昨天的收盤快照搭配今天的 Yahoo 成交為例，昨天的量和漲跌基準都不能沿用。缺少今日基準就保留未知，避免把兩天的變動算成一天。
+
+[供應商模組](../../quote-providers.mjs)決定何時查備援。伺服器只建立一個 [MIS 佇列](../../mis-feed.mjs)，讓看盤、提醒和處置看板共用額度。每位使用者各建一個佇列會讓上游請求量隨人數增加。額度用完時，這輪跳過的股票也不轉查 Yahoo。
+
+伺服器保留憑證讀取、SDK 連線管理與官方收盤資料載入。測試可以另建獨立實例，注入固定時鐘及合成回應，重現亂序和跨日情境。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/quote-providers.test.mjs tests/backend/mis-budget.test.mjs
 node --test tests/backend/forward-verification.test.mjs tests/backend/verification-publication.test.mjs tests/backend/verification-benchmark-calendar.test.mjs
 node --test tests/backend/persistence-engine.test.mjs tests/backend/atomic-write.test.mjs tests/backend/instance-lock.test.mjs tests/backend/write-confirmation.test.mjs
 node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-alert-core.test.mjs tests/frontend/quote-renderer.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs

@@ -174,6 +174,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 離線重現行情亂序、跨日缺價和多人共用查詢額度
+node --test tests/backend/quote-providers.test.mjs tests/backend/mis-budget.test.mjs
+
 # 模擬寫入失敗，確認下一筆成功寫入不會帶入失敗的草稿
 node --test tests/backend/api-persistence-rollback.test.mjs
 
