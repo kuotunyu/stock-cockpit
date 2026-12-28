@@ -27,13 +27,13 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4059-L4066)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L2771-L2778)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
 ## 第二階段實作
 
-[renderRows](../../app.js#L8968) 在同一個時間點產生整批顯示資料。只有盤中選股頁的背景更新嘗試增量寫入。渲染引擎以股票代號對應舊列，各實例的 WeakMap 只記住自己建立的節點。代號重複或缺少對應快取時，呼叫端使用相同模板整表重畫。
+[renderRows](../../app.js#L8919) 在同一個時間點產生整批顯示資料。只有盤中選股頁的背景更新嘗試增量寫入。渲染引擎以股票代號對應舊列，各實例的 WeakMap 只記住自己建立的節點。代號重複或缺少對應快取時，呼叫端使用相同模板整表重畫。
 
 [行情實驗室](../../demo/lab-model.mjs) 與正式頁面共用最長遞增子序列演算法。實驗室使用精簡列，時間數字不能直接套用到完整頁面。[獨立測試](../../tests/frontend/quote-renderer.test.mjs) 用另一種演算法核對最多七列的排列，並檢查新增列、快取隔離與重複代號。
 
@@ -63,9 +63,18 @@
 
 兩套策略共用指標與還原規則，分開決定誰能入選。[隔日沖](../../overnight-strategy.mjs)按分群排名，同分看漲跌幅。[波段雷達](../../swing-strategy.mjs)先篩淨盈虧比，再按場景排名，同分看計畫的毛盈虧比。兩者都不負責網路查詢或寫入正式清單，資料不完整時仍由伺服器檢查發布條件。
 
+## 第七階段實作
+
+[交易帳本](../../trade-ledger.mjs)保留每筆成交當時的費稅與來源，缺少金額才按適用規則[估算費稅](../../trade-costs.mjs)。例如手續費明確填 0，不能改填最低費。伺服器負責查證官方商品分類和提交，單獨重放帳本不需連線或開啟資料庫。
+
+[持股會計](../../portfolio-accounting.mjs)以交易紀錄重算加權成本和已實現損益。[持股估值](../../portfolio-risk.js)才需要畫面上的行情。如果兩檔持股各花 10 萬元，只有一檔有報價且市值 11 萬元，有報價部位的報酬率為 10%。另一檔保留成本，市值與未實現損益維持未知。
+
+[可手算的案例](../../tests/backend/portfolio-accounting.test.mjs)以 220,060 元買進 2,000 股，賣出 500 股的淨收入為 64,775 元。結轉成本 55,015 元，已實現損益 9,760 元，剩餘成本 165,045 元。配股及應收股利另行核對。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/portfolio-accounting.test.mjs tests/backend/trades-v2.test.mjs tests/backend/portfolio-plan-risk.test.mjs tests/frontend/holdings-render.test.mjs
 node --test tests/backend/strategy-engines.test.mjs tests/backend/technical-back-adjust.test.mjs tests/backend/overnight-engine.test.mjs tests/backend/picks-swing.test.mjs
 node --test tests/backend/quote-providers.test.mjs tests/backend/mis-budget.test.mjs
 node --test tests/backend/forward-verification.test.mjs tests/backend/verification-publication.test.mjs tests/backend/verification-benchmark-calendar.test.mjs

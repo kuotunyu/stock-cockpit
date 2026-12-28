@@ -174,6 +174,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 用兩筆買進、一次部分賣出，核對庫存成本、已實現損益與交割款
+node --test tests/backend/portfolio-accounting.test.mjs
+
 # 檢查除權息還原、指標暖機、候選池和同分排序
 node --test tests/backend/strategy-engines.test.mjs
 

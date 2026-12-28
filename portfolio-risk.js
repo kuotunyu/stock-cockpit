@@ -118,11 +118,70 @@
     result.concentration.byIndustry = [...industryGroups.values()].map(group => ({ ...group, pct: allPriced && c.totalValue > 0 ? group.value / c.totalValue * 100 : null }));
     return result;
   }
+
+  // 缺價部位不納入估值，也不進入報酬率的成本分母。
+  function valueHoldings(holdings, priceFor) {
+    let totalValue = 0, totalUnrealized = 0, pricedCost = 0, unpriced = 0;
+    const holdingValues = [];
+    const rows = holdings.map(holding => {
+      const raw = priceFor(holding.code);
+      const price = positive(raw) ? raw : null;
+      const hasPrice = price !== null;
+      const value = hasPrice ? price * holding.shares : null;
+      const unrealized = hasPrice ? value - holding.cost : null;
+      if (hasPrice) {
+        totalValue += value;
+        totalUnrealized += unrealized;
+        pricedCost += holding.cost;
+        holdingValues.push(value);
+      } else {
+        unpriced++;
+      }
+      const pct = hasPrice && holding.cost > 0 ? (unrealized / holding.cost) * 100 : null;
+      return { holding, price, hasPrice, value, unrealized, pct };
+    });
+    // 分母必須與分子同口徑：totalUnrealized 只累加有報價的持股，若拿含未報價部位的 totalCost 當分母，
+    // 報酬率會被灌水稀釋（例：+10,000 / 有報價成本 100,000 = +10%，用全部成本 200,000 算變 +5%）。
+    const totalPct = pricedCost > 0 ? (totalUnrealized / pricedCost) * 100 : null;
+    // 集中度：前三大持股占已報價市值的比例——散戶最常忽略的風險是「三檔就佔了八成」。
+    const top3Share = totalValue > 0 && holdingValues.length > 1
+      ? Math.round(([...holdingValues].sort((a, b) => b - a).slice(0, 3).reduce((sum, v) => sum + v, 0) / totalValue) * 100)
+      : null;
+    return { rows, totalValue, totalUnrealized, pricedCost, unpriced, totalPct, top3Share };
+  }
+
+  // 與 verification-metrics.mjs 的 VERIFY_ROUND_TRIP_COST_PCT 同一個數：手續費 0.0855% × 2 ＋ 證交稅 0.3%。
+  const ROUND_TRIP_COST_PCT = 0.471;
+  function positionSizeLots(capital, riskPct, entry, stop) {
+    // Number(null)===0 的陷阱：缺停損或缺進場一律「算不出來」，不是 0 元停損。
+    if ([capital, riskPct, entry, stop].some((value) => value === null || value === undefined || value === "")) return null;
+    const cap = Number(capital);
+    const risk = Number(riskPct);
+    const e = Number(entry);
+    const s = Number(stop);
+    if (![cap, risk, e, s].every(Number.isFinite) || cap <= 0 || risk <= 0 || e <= s || e <= 0) return null;
+    // 打到停損的真實損失＝價差＋一買一賣的費稅；不算費稅時 4 張＝風險預算的 1.10%，停損越近超得越多（1% 停損超 47%）。
+    const perShareLoss = (e - s) + e * (ROUND_TRIP_COST_PCT / 100);
+    const perLotLoss = perShareLoss * 1000;
+    const budget = cap * (risk / 100);
+    const lots = Math.floor(budget / perLotLoss);
+    // 不到 1 張時給零股股數：盤中零股每分鐘撮合，千元股對 50 萬資金不該只寫「不到 1 張」。
+    const shares = Math.floor(budget / perShareLoss);
+    return {
+      lots,
+      shares,
+      budget: Math.round(budget),
+      perLotLoss: Math.round(perLotLoss),
+      perShareLoss: Math.round(perShareLoss * 1000) / 1000,
+      lotCost: Math.round(e * 1000),
+    };
+  }
+
   function calculateNewPositionSize({ capital, riskPct, entry, stop, availableCash = null, costPolicy, unitShares = 1 } = {}) {
     if (![capital, riskPct, entry, stop].every(positive) || entry <= stop || ![1, 1000].includes(unitShares)) return null;
     if (number(costPolicy?.feeDiscount) === null || costPolicy.feeDiscount < 0 || number(costPolicy?.minFee) === null || costPolicy.minFee < 0) return null;
     if (availableCash !== null && (number(availableCash) === null || availableCash < 0)) return null;
-    const budget = capital * riskPct / 100, perShareLoss = entry - stop + entry * 0.00471;
+    const budget = capital * riskPct / 100, perShareLoss = entry - stop + entry * (ROUND_TRIP_COST_PCT / 100);
     const buyFee = shares => shares ? Math.max(costPolicy.minFee, Math.round(shares * entry * 0.001425 * costPolicy.feeDiscount)) : 0;
     const initialRisk = shares => shares * perShareLoss + Math.max(0, buyFee(shares) - shares * entry * 0.000855);
     // Use integer cents for quoted prices so an exactly funded lot fits (32.2 * 1000 > 32200).
@@ -141,5 +200,5 @@
     const shares = low * unitShares;
     return { shares, lots: Math.floor(shares / 1000), unitShares, budget, requiredCash: cash(shares), buyFee: buyFee(shares), initialRiskCash: initialRisk(shares), cashChecked: availableCash !== null, availableCash, costBasis: 'round-trip-0.471pct-plus-buy-fee-excess' };
   }
-  root.Stock1Risk = Object.freeze({ calculatePortfolioPlanRisk, calculateNewPositionSize, portfolioQuoteEvidence, quoteStamp, QUOTE_TOLERANCE_MS });
+  root.Stock1Risk = Object.freeze({ valueHoldings, positionSizeLots, ROUND_TRIP_COST_PCT, calculatePortfolioPlanRisk, calculateNewPositionSize, portfolioQuoteEvidence, quoteStamp, QUOTE_TOLERANCE_MS });
 })(globalThis);

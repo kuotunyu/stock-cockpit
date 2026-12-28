@@ -4409,31 +4409,14 @@ function renderHoldingsPanel() {
       data-exchange="${item.event.exchange}" title="依除息日前交易紀錄計算：${item.entitledShares.toLocaleString("zh-TW")} 股"
       ${tradesState.mutating ? "disabled aria-busy=\"true\"" : ""}>記應收股利 · ${item.entitledShares.toLocaleString("zh-TW")} 股</button>`;
 
-  let totalValue = 0;
-  let totalUnrealized = 0;
-  let pricedCost = 0; // 報酬率的分母只能算「有報價、已計入市值與未實現」的那部分成本
-  let unpriced = 0;
-  const holdingValues = []; // 有報價的各檔市值，算集中度用
+  const { rows: valuedHoldings, totalValue, totalUnrealized, unpriced, totalPct, top3Share } =
+    Stock1Risk.valueHoldings(holdings, code => positivePriceOrNull(byCode.get(code)?.price));
   const quoteBasis = summarizeHoldingQuoteBasis(holdings.map(h => ({...h, price:byCode.get(h.code)?.price,
     previousClose:byCode.get(h.code)?.previousClose, quoteDate:byCode.get(h.code)?.asOf})));
   const quoteHelpOpen = panel.querySelector('[data-holding-quote-help]')?.open || false;
-  const holdRows = holdings
-    .map((h) => {
+  const holdRows = valuedHoldings
+    .map(({ holding: h, price, hasPrice, value, unrealized, pct }) => {
       const stock = byCode.get(h.code);
-      // 同上：Number(null)===0 會讓未報價的持股算出市值 0、未實現＝全額虧損，還會混進總計。
-      const price = positivePriceOrNull(stock?.price);
-      const hasPrice = price !== null;
-      const value = hasPrice ? price * h.shares : null;
-      const unrealized = hasPrice ? value - h.cost : null;
-      if (hasPrice) {
-        totalValue += value;
-        totalUnrealized += unrealized;
-        pricedCost += h.cost;
-        holdingValues.push(value);
-      } else {
-        unpriced += 1;
-      }
-      const pct = hasPrice && h.cost > 0 ? (unrealized / h.cost) * 100 : null;
       const tone = unrealized == null ? "" : unrealized >= 0 ? "is-up" : "is-down";
       // 除息提示：5 天內即將除息顯示 chip；除息日當天先認列應收，實際匯入後再確認入帳。
       const div = stock?.dividend;
@@ -4461,9 +4444,6 @@ function renderHoldingsPanel() {
     .join("");
 
   const totalCost = pf?.totals?.cost || 0;
-  // 分母必須與分子同口徑：totalUnrealized 只累加有報價的持股，若拿含未報價部位的 totalCost 當分母，
-  // 報酬率會被灌水稀釋（例：+10,000 / 有報價成本 100,000 = +10%，用全部成本 200,000 算變 +5%）。
-  const totalPct = pricedCost > 0 ? (totalUnrealized / pricedCost) * 100 : null;
   const upTone = totalUnrealized >= 0 ? "is-up" : "is-down";
   const realizedPnl = pf?.totals?.realizedPnl || 0;
   const dividendRecognizedGross = Number(pf?.totals?.dividendRecognizedGross ?? pf?.totals?.dividendIncome) || 0;
@@ -4588,10 +4568,6 @@ function renderHoldingsPanel() {
         ${closedPositionDividendActions.map(quickDividendButton).join("")}
       </div>`
     : "";
-  // 集中度：前三大持股占已報價市值的比例——散戶最常忽略的風險是「三檔就佔了八成」。
-  const top3Share = totalValue > 0 && holdingValues.length > 1
-    ? Math.round(([...holdingValues].sort((a, b) => b - a).slice(0, 3).reduce((sum, v) => sum + v, 0) / totalValue) * 100)
-    : null;
   // 零持股時風險區收成一句＋原生 details 放在表單之後（2026-09-09 CUA-07）：以前空庫存也先渲染整個風險區
   // （自身表單、兩個 details）才到「記第一筆」。展開狀態跨行情重繪保留，做法同 verificationFoldAttributes。
   const previousRiskFoldOpen = Boolean(panel.querySelector("[data-holdings-risk-fold]")?.open);
@@ -7690,32 +7666,7 @@ function renderDisciplineBanner(variant = "panel") {
   return `<p class="hold-discipline${variant === "inline" ? " is-inline" : ""}" role="status"><strong>${glossLink("紀律提醒")}</strong> ${breaches.map((item) => escapeHtml(item.text)).join("；")}</p>`;
 }
 
-// 與 server.mjs 的 VERIFY_ROUND_TRIP_COST_PCT 同一個數：手續費 0.0855% × 2 ＋ 證交稅 0.3%。
-const ROUND_TRIP_COST_PCT = 0.471;
-function positionSizeLots(capital, riskPct, entry, stop) {
-  // Number(null)===0 的陷阱：缺停損或缺進場一律「算不出來」，不是 0 元停損。
-  if ([capital, riskPct, entry, stop].some((value) => value === null || value === undefined || value === "")) return null;
-  const cap = Number(capital);
-  const risk = Number(riskPct);
-  const e = Number(entry);
-  const s = Number(stop);
-  if (![cap, risk, e, s].every(Number.isFinite) || cap <= 0 || risk <= 0 || e <= s || e <= 0) return null;
-  // 打到停損的真實損失＝價差＋一買一賣的費稅；不算費稅時 4 張＝風險預算的 1.10%，停損越近超得越多（1% 停損超 47%）。
-  const perShareLoss = (e - s) + e * (ROUND_TRIP_COST_PCT / 100);
-  const perLotLoss = perShareLoss * 1000;
-  const budget = cap * (risk / 100);
-  const lots = Math.floor(budget / perLotLoss);
-  // 不到 1 張時給零股股數：盤中零股每分鐘撮合，千元股對 50 萬資金不該只寫「不到 1 張」。
-  const shares = Math.floor(budget / perShareLoss);
-  return {
-    lots,
-    shares,
-    budget: Math.round(budget),
-    perLotLoss: Math.round(perLotLoss),
-    perShareLoss: Math.round(perShareLoss * 1000) / 1000,
-    lotCost: Math.round(e * 1000),
-  };
-}
+const { positionSizeLots } = Stock1Risk;
 function savePositionSizing({ capital, riskPct, availableCash }) {
   if (capital !== undefined) positionSizingState.capital = Math.max(0, Number(capital) || 0);
   if (riskPct !== undefined) positionSizingState.riskPct = Math.min(5, Math.max(0.1, Number(riskPct) || 1));

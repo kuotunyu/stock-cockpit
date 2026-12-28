@@ -17,7 +17,7 @@ test("positionSizeLots：每張損失含來回費稅（0.471%）；不到 1 張�
   // 舊算法 4 張 = 風險預算的 1.10%，停損越近超得越多（1% 停損時超 47%）。
   assert.deepEqual(json(`positionSizeLots(500000, 1, 100, 95)`), { lots: 0, shares: 913, budget: 5000, perLotLoss: 5471, perShareLoss: 5.471, lotCost: 100000 });
   assert.deepEqual(json(`positionSizeLots(1000000, 2, 50, 47)`), { lots: 6, shares: 6181, budget: 20000, perLotLoss: 3236, perShareLoss: 3.236, lotCost: 50000 });
-  assert.equal(json(`ROUND_TRIP_COST_PCT`), 0.471, "與 server.mjs 的 VERIFY_ROUND_TRIP_COST_PCT 同一個數");
+  assert.equal(json(`Stock1Risk.ROUND_TRIP_COST_PCT`), 0.471, "與 server.mjs 的 VERIFY_ROUND_TRIP_COST_PCT 同一個數");
   assert.equal(json(`positionSizeLots(0, 1, 100, 95)`), null);
   assert.equal(json(`positionSizeLots(500000, 1, 95, 100)`), null);
   assert.equal(json(`positionSizeLots(500000, 1, 100, null)`), null);

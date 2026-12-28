@@ -34,7 +34,7 @@ test('Node 支援保留 22.13 起的 22.x 及 24+，拒絕 20／22.12／23 與�
 async function serverFixture(settings = '') {
   const dir = await fixture();
   for (const file of ['server.mjs', 'portfolio-risk.js', 'verification-evidence.mjs', 'verification-policy.mjs',
-    'stable-json.mjs', 'date-utils.mjs', 'cache-utils.mjs', 'broker-stream.mjs', 'persistence.mjs', 'writer-lease.mjs', 'verification-calendar.mjs', 'verification-metrics.mjs', 'forward-verification.mjs', 'quote-quality.mjs', 'mis-feed.mjs', 'quote-providers.mjs', 'technical-analysis.mjs', 'price-adjustments.mjs', 'overnight-strategy.mjs', 'swing-strategy.mjs', 'app.js']) await cp(resolve(file), join(dir, file));
+    'stable-json.mjs', 'date-utils.mjs', 'cache-utils.mjs', 'broker-stream.mjs', 'persistence.mjs', 'writer-lease.mjs', 'verification-calendar.mjs', 'verification-metrics.mjs', 'forward-verification.mjs', 'quote-quality.mjs', 'mis-feed.mjs', 'quote-providers.mjs', 'technical-analysis.mjs', 'price-adjustments.mjs', 'overnight-strategy.mjs', 'swing-strategy.mjs', 'trade-costs.mjs', 'trade-ledger.mjs', 'portfolio-accounting.mjs', 'app.js']) await cp(resolve(file), join(dir, file));
   await writeFile(join(dir, '.env'), `PORT=0\nHOST=127.0.0.1\nDATA_DIR=${join(dir, 'data').replaceAll('\\', '/')}\nUPDATE_CHECK=off\nADMIN_PASSWORD=test-admin-password\nAPP_SECRET=test-app-secret-with-at-least-32-characters\n${settings}`);
   await writeFile(join(dir, 'offline.mjs'), `globalThis.fetch = () => { throw new Error('offline fixture'); };`);
   return dir;

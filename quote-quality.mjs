@@ -2,6 +2,8 @@ import { roundTo } from "./verification-metrics.mjs";
 import { isValidCompactCalendarDate } from "./verification-calendar.mjs";
 import { formatDate, toTaipeiTime, toCompactDate, compactToIsoDate } from "./date-utils.mjs";
 
+export const SECURITY_CODE_PATTERN = /^[0-9A-Z]{4,6}$/;
+
 export function cleanCode(value) {
   return String(value || "")
     .trim()
