@@ -35,6 +35,7 @@ for (const engine of engines) for (const width of [390,1440]) {
     const frame = page.frames()[1];
     const first = frame.locator('#watchRows .stock-row[data-code="2330"]');
     await first.waitFor();
+    assert.equal(await frame.locator("#watchRows .stock-row").count(),8);
     assert.match(await first.innerText(),/1210/);
     for (const context of [page,frame]) assert.equal(await context.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const press = selector=>mobile ? page.tap(selector) : page.click(selector);
@@ -64,6 +65,12 @@ for (const engine of engines) for (const width of [390,1440]) {
     await frame.fill("#searchInput","2382");
     await frame.click('.search-result[data-code="2382"]');
     await frame.locator('#watchRows .stock-row[data-code="2382"]').waitFor();
+    if (mobile) await frame.selectOption("[data-mobile-sort]:visible","price");
+    else await frame.click("[data-sort=price]:visible");
+    await frame.click("#watchEdit");
+    await frame.click('[data-watch-select="2382"]');
+    await frame.click("#watchRemoveSelected");
+    await frame.locator('#watchRows .stock-row[data-code="2382"]').waitFor({state:"detached"});
     await frame.click('[data-watch-list=hold]');
     const form=frame.locator("#holdingsPanel form").filter({has:frame.locator("[name=code]")}).first();
     for (const [name,value] of Object.entries({code:"2330",price:"1210",shares:"100"})) {

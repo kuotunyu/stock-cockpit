@@ -101,6 +101,9 @@ await new Promise((resolve,reject)=>{
 // The player owns polling. Navigation, quote merging and alert evaluation stay in app.js.
 window.refreshLiveData = window.refreshBackgroundPriceAlerts = async () => {};
 await window.replayBoot;
+// Overnight picks can expand the tracked set and invalidate the concurrent boot request.
+// Prime all rows before computing the initial sparklines and enabling playback.
+if (!await window.loadMarketData({renderNow:false})) await window.loadMarketData({renderNow:false});
 const demo = () => priceAlertsState.alerts.find(a=>a.id==="replay-cross");
 window.advance = async (next,seek,paint) => {
   const offline = disconnected(next);
