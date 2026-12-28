@@ -6,7 +6,7 @@ import { instrumentServer, splitPut, summarizePuts } from '../../scripts/profile
 import { describeSamples } from '../../scripts/verification-measurement.mjs';
 
 test('兩組共用相同計時點，只有輸出縮排不同，原始碼變動時拒絕缺漏或多義的插入點', async () => {
-  const source = await readFile(new URL('../../server.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../persistence.mjs', import.meta.url), 'utf8');
   const pretty = instrumentServer(source, 'pretty');
   const compact = instrumentServer(source, 'compact');
   assert.ok(pretty.includes('JSON.stringify(db, null, 2)'));

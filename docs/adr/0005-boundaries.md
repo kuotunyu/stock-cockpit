@@ -13,6 +13,8 @@
 | [portfolio-risk.js](../../portfolio-risk.js) | 讓前後端共用報價證據與風險計算 | 取得部位、計畫與行情，決定介面呈現 |
 | [quote-alert-core.js](../../quote-alert-core.js) | 判斷報價時效、時鐘偏差與價格穿越 | 保存樣本、處理斷線、更新畫面與通知 |
 | [quote-renderer.js](../../quote-renderer.js) | 比對格式化後的欄位、重用節點並按新排名搬列 | 產生顯示資料和模板、處理空清單與焦點 |
+| [persistence.mjs](../../persistence.mjs) | 管理草稿佇列、原子寫入、每日備份與 JSON 壞檔復原 | 提供已遷移的資料、業務規則和租約狀態 |
+| [writer-lease.mjs](../../writer-lease.mjs) | 驗證實際路徑、取得及釋放寫入租約 | 決定失鎖時如何停止服務 |
 | [broker-stream.mjs](../../broker-stream.mjs) | 過濾成交、管理單一訂閱與心跳 | 提供連線、授權檢查和資源釋放回呼 |
 
 不同模組需要不同測法。發布分類可直接傳入一組資料；串流具有生命週期，應用可控的連線與時間驗證。[故障實驗室](../../replay/fault-engine.mjs)把記憶體連線接到同一個 `streamTrades`，可以重播重複序號與斷線。這項驗證不涵蓋真實券商連線。
@@ -25,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4617-L4624)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4304-L4311)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -35,9 +37,16 @@
 
 [行情實驗室](../../demo/lab-model.mjs) 與正式頁面共用最長遞增子序列演算法。實驗室使用精簡列，時間數字不能直接套用到完整頁面。[獨立測試](../../tests/frontend/quote-renderer.test.mjs) 用另一種演算法核對最多七列的排列，並檢查新增列、快取隔離與重複代號。
 
+## 第三階段實作
+
+每個伺服器實例只建立一組寫入租約和一個持久化引擎。引擎在讀取最新版本前和草稿送交儲存前各檢查一次租約。租約失效時，正式服務立即終止。關機流程仍由伺服器協調，等待載入、交易、檔案寫入和其他背景任務排空後才釋放租約。
+
+[寫入確認](0003-write-outcomes.md) 跨越兩個邊界。引擎只在儲存成功後發布草稿，HTTP 層仍負責身分與版本衝突。若回應遺失，瀏覽器依原請求和讀回的內容核對結果。[隔離測試](../../tests/backend/persistence-engine.test.mjs) 不啟動 HTTP 服務也能驗證排隊及失鎖行為。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/persistence-engine.test.mjs tests/backend/atomic-write.test.mjs tests/backend/instance-lock.test.mjs tests/backend/write-confirmation.test.mjs
 node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-alert-core.test.mjs tests/frontend/quote-renderer.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
 ```
 
