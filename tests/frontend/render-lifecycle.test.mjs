@@ -146,7 +146,7 @@ test("auto refresh rechecks visibility and selected source after the trading-cal
   );
 });
 
-test("stock-session auto refresh suppresses loader renders and commits exactly once after both finish", async () => {
+test("stock-session refresh commits once when summary finishes before quotes", async () => {
   app.evalIn(`
     autoRefreshInFlight = false;
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
@@ -181,11 +181,11 @@ test("stock-session auto refresh suppresses loader renders and commits exactly o
     [false],
     "個股行情 loader 應只更新 state，不自行 render"
   );
-  assert.equal(app.evalIn("window.__liveCommitCount"), 0, "任一 loader 尚未完成前不可提早提交畫面");
+  assert.equal(app.evalIn("window.__liveCommitCount"), 0, "兩者都未完成時尚未提交畫面");
 
   app.evalIn("window.__resolveSummary()");
   await app.settle(1);
-  assert.equal(app.evalIn("window.__liveCommitCount"), 0, "第一個 loader 完成後仍需等待另一個 loader");
+  assert.equal(app.evalIn("window.__liveCommitCount"), 0, "摘要先完成仍等待個股");
 
   app.evalIn("window.__resolveQuotes()");
   await app.evalIn("window.__coalescedRefresh");
@@ -413,4 +413,56 @@ test("auto-refresh supplemental loaders suppress their own renders and share one
     "法人與融資券背景 loader 不得各自重畫"
   );
   assert.equal(app.evalIn("window.__supplementalCommits"), 1, "兩份補充資料完成後只做一次受保護提交");
+});
+
+test("慢摘要不阻塞個股與下一輪，晚到時只補畫摘要和狀態", async () => {
+  app.evalIn(`
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    getSelectedSource = () => "official";
+    ensureMarketSessionStatus = async () => null;
+    isTaiwanMarketSession = () => true;
+    window.__counts = [0, 0, 0, 0];
+    loadMarketSummary = () => {
+      __counts[0]++;
+      return new Promise(resolve => { window.__finish = resolve; });
+    };
+    loadMarketData = async options => { if (options.live) __counts[1]++; return true; };
+    refreshSupplementalMarketData = () => {};
+    renderLiveDataUpdate = () => __counts[2]++;
+    renderMarketPill = () => __counts[3]++;
+    renderDataStatus = () => {};
+    void refreshLiveData();
+  `);
+  await app.settle(1);
+  const counts = () => JSON.parse(app.evalIn("JSON.stringify(__counts)"));
+  assert.deepEqual(counts(), [1, 1, 1, 0]);
+  await app.evalIn("refreshLiveData()");
+  assert.deepEqual(counts(), [1, 2, 2, 0]);
+  await app.evalIn("__finish(true); liveSummaryPending");
+  assert.deepEqual(counts(), [1, 2, 2, 1]);
+});
+
+test("盤中首批優先目前個股、接近門檻、其餘提醒、自選，保留全部代號且限制優先數", () => {
+  const plan = JSON.parse(app.evalIn(`
+    stocks.length = 0;
+    const asOf = "2026/09/07 10:00:00";
+    Date.now = () => Stock1Risk.quoteStamp(asOf).ms;
+    isTaiwanMarketSession = () => true;
+    stocks.push({ code: "2330", price: 99, sourceKind: "realtime", asOf }, { code: "2317", price: 99 });
+    quoteMonitor = newQuoteMonitor("official");
+    recordWatchRound(stocks);
+    state.screen = "technical";
+    state.technicalCode = "6488";
+    state.selectedCode = "5347";
+    state.watchList = 2;
+    watchLists[2] = new Set(["2317", "2454", ...Array.from({ length: 35 }, (_, i) => String(1000 + i))]);
+    priceAlertsState.alerts = ["2317", "2330"].map(code => ({ code, op: ">=", price: 100, active: true }));
+    const tracked = ["9999", "2317", "2330", "5347", "6488", ...Array.from(watchLists[2]).slice(1)];
+    JSON.stringify(planLiveQuotes(tracked));
+  `));
+  assert.deepEqual(plan.codes.slice(0, 5), ["6488", "5347", "2330", "2317", "2454"]);
+  assert.equal(plan.priority, 25);
+  assert.equal(plan.codes.length, 41);
+  assert.equal(new Set(plan.codes).size, 41);
+  assert.ok(plan.codes.includes("9999"));
 });

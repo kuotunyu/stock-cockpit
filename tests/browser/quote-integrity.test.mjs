@@ -47,7 +47,18 @@ test("前景報價缺列、缺值、參考價、成交恢復時，列表與明�
       assert.match(await page.textContent("#detailTags"), /參考價|備援|券商收盤/);
       assert.ok(await page.locator("#detailRange").isHidden());
     }
-    await send({price:1230,previousClose:1200,high:1240,low:1190,asOf:"2026/09/07 10:00:00"});
+    // 刻意卡住摘要，確認手機個股價與到價狀態不需要等它。
+    quotes = [{...base,price:1230,previousClose:1200,high:1240,low:1190,asOf:"2026/09/07 10:00:00"}];
+    await page.evaluate(() => {
+      loadMarketSummary = () => new Promise(resolve => { window.finishMarket = resolve; });
+    });
+    const request = page.waitForRequest(req => req.url().includes("/api/quotes?"));
+    await page.evaluate(() => { void refreshLiveData(); });
+    const params = new URL((await request).url()).searchParams;
+    assert.equal(params.get("codes").split(",")[0], "2330");
+    assert.ok(Number(params.get("priority")) > 0);
+    await page.waitForFunction(() => document.querySelector("#detailPrice").textContent === "1230");
+    await page.evaluate(() => window.finishMarket(true));
     assert.equal(await page.evaluate(() => priceAlertsState.alerts[0].active), false);
     assert.match(await page.textContent("#detailChange"), /2.50%/);
     assert.match(await page.textContent("#detailTags"), /MIS 成交/);

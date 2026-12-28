@@ -8,6 +8,7 @@ import { rm } from "node:fs/promises";
 import { importServer } from "../helpers/test-server.mjs";
 import { stockDayAllRow, twseCompanyProfileRow, misQuoteRow } from "../helpers/fixtures.mjs";
 
+let simulateTransit = () => {};
 const MIS = /mis\.twse\.com\.tw\/stock\/api\/getStockInfo/;
 const YAHOO = /query1\.finance\.yahoo\.com/;
 const prices = { 2330: 2420, 2317: 210, 2454: 1500, 1101: 40 };
@@ -18,12 +19,14 @@ const { mod, mock, dataDir } = await importServer({
     { match: /openapi\.twse\.com\.tw\/v1\/exchangeReport\/STOCK_DAY_ALL/, reply: codes.map((code) => stockDayAllRow({ code, name: `測${code}`, close: 100 })) },
     { match: /tpex\.org\.tw\/openapi\/v1\/tpex_mainboard_daily_close_quotes/, reply: [] },
     // 只回被問到的代號：測試才能從 URL 看出「這次到底問了哪些」
-    { match: MIS, reply: (url) => ({
-      msgArray: String(url.searchParams.get("ex_ch") || "").split("|")
+    { match: MIS, reply: (url) => {
+      simulateTransit();
+      return { msgArray: String(url.searchParams.get("ex_ch") || "").split("|")
         .map((channel) => /^tse_(\w+)\.tw$/.exec(channel)?.[1])
         .filter((code) => code && prices[code])
         .map((code) => misQuoteRow({ code, z: prices[code], y: 100 })),
-    }) },
+      };
+    } },
     { match: YAHOO, reply: { chart: { result: [{ meta: {} }] } } },
     { match: /openapi\.twse\.com\.tw\/v1\/opendata\/t187ap03_L/, reply: codes.map((code) => twseCompanyProfileRow({ code, name: `測${code}` })) },
     { match: /tpex\.org\.tw\/openapi\/v1\/mopsfin_t187ap03_O/, reply: [] },
@@ -115,4 +118,27 @@ test("同時進來的兩個請求排隊：後者看得到前者剛抓的列，�
   assert.ok(urls[1].includes("tse_2317.tw") && !urls[1].includes("tse_2330.tw") && !urls[1].includes("tse_2454.tw"), urls[1]);
   assert.equal(quoteOf(a, "2454").price, 1500);
   assert.equal(quoteOf(b, "2330").price, 2420);
+});
+
+test("優先檔以發問時間對齊十秒輪詢，普通檔沿用回應快取，不提前連發", async (t) => {
+  mod.configureMisBudgetForTest({ capacity: 3, ttlMs: 10_000, staleMaxMs: 300_000 });
+  let now = Date.now();
+  const start = now;
+  simulateTransit = () => { now += 1250; };
+  t.after(() => { simulateTransit = () => {}; });
+  t.mock.method(Date, "now", () => now);
+  const before = misUrls().length;
+  const list = ["2454", "1101", "2330", "2317"];
+  await mod.getQuotes(list, 2);
+  now = start + 5000;
+  await mod.getQuotes(["1101", "2454"], 2);
+  await mod.getQuotes(list, 2);
+  assert.equal(misUrls().length - before, 1);
+  now = start + 10_000;
+  await mod.getQuotes(list, 2);
+  const urls = misUrls().slice(before);
+  assert.equal(urls.length, 2);
+  assert.match(urls[1], /tse_2454.tw/);
+  assert.match(urls[1], /tse_1101.tw/);
+  assert.doesNotMatch(urls[1], /tse_2330.tw|tse_2317.tw/);
 });

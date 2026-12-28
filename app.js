@@ -6668,14 +6668,39 @@ function eligibleAlertQuoteCodes(quotes) {
     .filter(Boolean));
 }
 
-async function loadMarketData({ notify = false, renderNow = true } = {}) {
+// 只改送出順序，追蹤集合與整輪提交仍用原始清單。25 檔即使各查兩個市場也放得進一批。
+function planLiveQuotes(trackedCodes) {
+  const tracked = new Set(trackedCodes);
+  const ordered = new Set();
+  const add = (code) => {
+    const clean = normalizeStockCodeInput(code);
+    if (tracked.has(clean)) ordered.add(clean);
+  };
+  if (state.screen === "technical") add(state.technicalCode);
+  add(state.selectedCode);
+  const byCode = new Map(stocks.map(stock => [stock.code, stock]));
+  const active = priceAlertsState.alerts.filter(alert => alert.active && !alert.triggeredAt);
+  const now = Date.now();
+  for (const alert of active) {
+    const stock = byCode.get(alert.code);
+    if (stock && !quoteRoundStatus(stock, now, true).warning && pendingDistance(alert, stock.price)?.near) add(alert.code);
+  }
+  active.forEach(alert => add(alert.code));
+  watchLists[state.watchList]?.forEach(add);
+  (tradesState.portfolio?.holdings || []).forEach(holding => add(holding.code));
+  Object.values(watchLists).forEach(list => list.forEach(add));
+  const priority = Math.min(ordered.size, 25);
+  trackedCodes.forEach(code => ordered.add(code));
+  return { codes: [...ordered], priority };
+}
+
+async function loadMarketData({ notify = false, renderNow = true, live = false } = {}) {
   const requestId = ++marketDataRequestSeq;
   marketDataController?.abort();
   const controller = new AbortController();
   marketDataController = controller;
   const trackedCodes = getTrackedQuoteCodes();
-  const codes = trackedCodes.join(",");
-  const codesKey = codes;
+  const codesKey = trackedCodes.join(",");
   const source = getSelectedSource();
   if (quoteMonitor.source !== source) {
     quoteMonitor = newQuoteMonitor(source);
@@ -6689,10 +6714,12 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
   try {
     // 後端每次最多接受 100 檔，避免單一公開請求被放大成數百個上游連線；
     // 三份自選股各可 100 檔，因此前端要分批並保留完整追蹤集合，不能靜默截掉第 101 檔以後。
+    const { codes, priority } = live && source === "official"
+      ? planLiveQuotes(trackedCodes) : { codes: trackedCodes, priority: 0 };
     const batches = [];
-    for (let index = 0; index < trackedCodes.length; index += 100) batches.push(trackedCodes.slice(index, index + 100));
-    const payloads = await Promise.all(batches.map((batch) =>
-      fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${getSourceQuery()}`, { signal: controller.signal })
+    for (let index = 0; index < codes.length; index += 100) batches.push(codes.slice(index, index + 100));
+    const payloads = await Promise.all(batches.map((batch, index) =>
+      fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${getSourceQuery()}${index === 0 && priority ? "&priority=" + priority : ""}`, { signal: controller.signal })
     ));
     if (requestId !== marketDataRequestSeq || source !== getSelectedSource() || codesKey !== getTrackedQuoteCodes().join(",")) return;
     const failed = payloads.find((payload) => !payload.ok || !Array.isArray(payload.quotes));
@@ -15135,6 +15162,19 @@ document.getElementById("refreshData").addEventListener("click", async (event) =
 });
 
 let autoRefreshInFlight = false;
+let liveSummaryPending = null;
+
+// 摘要比個股晚到時只補畫指數與狀態，不阻塞下一輪個股，也不再重建表單。
+function refreshLiveSummary() {
+  if (liveSummaryPending) return liveSummaryPending;
+  liveSummaryPending = loadMarketSummary({ renderNow: false }).then(applied => {
+    if (applied && !autoRefreshInFlight && !document.hidden && getSelectedSource() === "official") {
+      renderMarketPill();
+      renderDataStatus();
+    }
+  }).finally(() => { liveSummaryPending = null; });
+  return liveSummaryPending;
+}
 
 async function refreshLiveData() {
   if (document.hidden || autoRefreshInFlight || getSelectedSource() !== "official") return;
@@ -15151,16 +15191,14 @@ async function refreshLiveData() {
 
     let quoteApplied = false;
     if (stockSession) {
-      const [, quoteResult] = await Promise.all([
-        loadMarketSummary({ renderNow: false }),
-        loadMarketData({ renderNow: false }),
-      ]);
-      quoteApplied = quoteResult === true;
+      void refreshLiveSummary();
+      quoteApplied = await loadMarketData({ renderNow: false, live: true }) === true;
     } else {
       // 夜盤時段只有台指期在動，個股報價不再變動，只更新市場指數。
-      await loadMarketSummary({ renderNow: false });
+      await refreshLiveSummary();
     }
-    // 同一輪的市場摘要、個股與到價狀態只提交一次，避免畫面抖動與重複排程圖表。
+    if (document.hidden || getSelectedSource() !== "official" || loginGateLocked()) return;
+    // 個股與到價狀態一起提交，摘要若已回來也一起畫。
     renderLiveDataUpdate();
     if (quoteApplied) refreshSupplementalMarketData({ liveUpdate: true });
   } finally {

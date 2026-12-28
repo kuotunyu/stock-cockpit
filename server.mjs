@@ -7794,7 +7794,7 @@ const misBudget = misTestDefaults
   ? { capacity: Infinity, refillMs: 2500, tokens: Infinity, updatedAt: 0 }
   : { capacity: 3, refillMs: 2500, tokens: 3, updatedAt: 0 };
 const misRowPolicy = misTestDefaults ? { ttlMs: 0, staleMaxMs: 0 } : { ttlMs: 10 * 1000, staleMaxMs: 5 * 60 * 1000 };
-const misRowCache = new Map(); // code → { row | null, fetchedAt }
+const misRowCache = new Map(); // code → { row | null, requestedAt, fetchedAt }
 let misQueue = Promise.resolve();
 
 // 純函式（budget 可注入）：拿得到 token 才准打 MIS。
@@ -7832,9 +7832,9 @@ async function requestMisBatch(channels) {
   return Array.isArray(payload.msgArray) ? payload.msgArray : [];
 }
 
-function setMisRow(code, row, fetchedAt) {
+function setMisRow(code, row, requestedAt, fetchedAt) {
   misRowCache.delete(code);
-  misRowCache.set(code, { row, fetchedAt });
+  misRowCache.set(code, { row, requestedAt, fetchedAt });
   if (misRowCache.size > MIS_ROW_CACHE_MAX) {
     for (const key of misRowCache.keys()) {
       misRowCache.delete(key);
@@ -7843,12 +7843,18 @@ function setMisRow(code, row, fetchedAt) {
   }
 }
 
-async function fetchMisQuotesNow(codes, reference) {
+// 前景約每 10 秒一輪。優先檔從送出時計算，留 500ms 給計時器與網路抖動。
+// 備援期限仍從收到資料起算，所有批次仍共用排隊、額度與最舊優先規則。
+const MIS_POLL_JITTER_MS = 500;
+async function fetchMisQuotesNow(codes, reference, priorityCount) {
   const requested = [...new Set(codes)];
   const startedAt = Date.now();
-  const wanted = requested.filter((code) => {
+  const wanted = requested.filter((code, index) => {
     const hit = misRowCache.get(code);
-    return !(hit && startedAt - hit.fetchedAt < misRowPolicy.ttlMs);
+    if (!hit) return true;
+    return index < priorityCount
+      ? startedAt - hit.requestedAt >= misRowPolicy.ttlMs - MIS_POLL_JITTER_MS
+      : startedAt - hit.fetchedAt >= misRowPolicy.ttlMs;
   });
   // 沒抓過的排最前面，其餘越舊越先：預算不夠時，先讓完全沒有即時價的股票拿到資料。
   wanted.sort((a, b) => (misRowCache.get(a)?.fetchedAt ?? -1) - (misRowCache.get(b)?.fetchedAt ?? -1));
@@ -7875,6 +7881,7 @@ async function fetchMisQuotesNow(codes, reference) {
       continue;
     }
     try {
+      const requestedAt = Date.now();
       const rows = await requestMisBatch(batch.channels);
       const fetchedAt = Date.now();
       const byCode = new Map();
@@ -7883,7 +7890,7 @@ async function fetchMisQuotesNow(codes, reference) {
         if (code) byCode.set(code, row);
       }
       for (const code of batch.codes) {
-        setMisRow(code, byCode.get(code) || null, fetchedAt);
+        setMisRow(code, byCode.get(code) || null, requestedAt, fetchedAt);
         fetchedNow.add(code);
       }
     } catch (batchError) {
@@ -7899,7 +7906,7 @@ async function fetchMisQuotesNow(codes, reference) {
     const hit = misRowCache.get(code);
     if (!hit?.row) continue;
     const age = finishedAt - hit.fetchedAt;
-    if (fetchedNow.has(code) || age < misRowPolicy.ttlMs) rows.push(hit.row);
+    if (fetchedNow.has(code) || (age < misRowPolicy.ttlMs && !throttledCodes.has(code) && !failedCodes.has(code))) rows.push(hit.row);
     else if ((throttledCodes.has(code) || failedCodes.has(code)) && age < misRowPolicy.staleMaxMs) {
       rows.push(hit.row);
       staleServed += 1;
@@ -7909,8 +7916,8 @@ async function fetchMisQuotesNow(codes, reference) {
 }
 
 // 回 { rows, throttledCodes, staleServed, error }；排隊執行，永不因上一個請求失敗而卡住隊伍。
-function fetchMisQuotesBudgeted(codes, reference) {
-  const run = misQueue.then(() => fetchMisQuotesNow(codes, reference));
+function fetchMisQuotesBudgeted(codes, reference, priorityCount = 0) {
+  const run = misQueue.then(() => fetchMisQuotesNow(codes, reference, priorityCount));
   misQueue = run.catch(() => {});
   return run;
 }
@@ -7922,9 +7929,10 @@ async function fetchMisQuotes(codes, reference) {
   return result.rows;
 }
 
-async function getQuotes(codes) {
+async function getQuotes(codes, priority = 0) {
   const normalizedCodes = [...new Set(codes.map(cleanCode).filter(Boolean))];
-  const cacheKey = normalizedCodes.join(",");
+  const priorityCount = Number.isInteger(priority) && priority > 0 ? Math.min(priority, 25, normalizedCodes.length) : 0;
+  const cacheKey = priorityCount + ":" + normalizedCodes.join(",");
   const now = Date.now();
   if (quoteCache.value && quoteCache.key === cacheKey && quoteCache.expiresAt > now) {
     return quoteCache.value;
@@ -7942,7 +7950,7 @@ async function getQuotes(codes) {
   let misThrottledCodes = new Set();
   let misStaleServed = 0;
   try {
-    const mis = await fetchMisQuotesBudgeted(normalizedCodes, reference);
+    const mis = await fetchMisQuotesBudgeted(normalizedCodes, reference, priorityCount);
     realtimeRows = mis.rows;
     realtimeError = mis.error;
     misThrottledCodes = mis.throttledCodes;
@@ -8077,9 +8085,17 @@ async function getQuotes(codes) {
     quotes,
   };
 
+  // 不同使用者的清單交疊時，整包快取不可把優先檔的下一輪查詢再推遲十秒。
+  let expiresAt = now + 10_000;
+  for (const code of normalizedCodes.slice(0, priorityCount)) {
+    const requestedAt = misRowCache.get(code)?.requestedAt ?? now;
+    const due = requestedAt + 10_000 - MIS_POLL_JITTER_MS;
+    // 已到期但上游失敗或額度用完時，保留退避，避免同一清單立即重試。
+    if (due > now) expiresAt = Math.min(expiresAt, due);
+  }
   quoteCache = {
     key: cacheKey,
-    expiresAt: now + 10 * 1000,
+    expiresAt,
     value: body,
   };
   return body;
@@ -8434,7 +8450,7 @@ const dataProviders = {
     configured: true,
     available: true,
     status: "ready",
-    getQuotes,
+    getQuotes: (codes, _auth, priority) => getQuotes(codes, priority),
     getMarkets: getMarketSummary,
   },
   broker: {
@@ -15485,7 +15501,7 @@ async function apiQuotes({ request, requestUrl, response, auth }) {
   try {
     const codes = parseRequestedCodes(requestUrl.searchParams.get("codes"));
     const provider = getDataProvider(requestUrl.searchParams.get("source"));
-    const body = await provider.getQuotes(codes, auth);
+    const body = await provider.getQuotes(codes, auth, Number(requestUrl.searchParams.get("priority")));
     jsonResponse(response, body.ok ? 200 : 503, body);
   } catch (error) {
     const validationError = /股票代號|至少需要/.test(error.message || "");
