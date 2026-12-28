@@ -1,7 +1,8 @@
 // Run from the repository root. All network requests are intercepted, including the simulated broker feed.
 /* global window, document, state, sourceState, quoteMonitor, render, openDetailPanel, technicalState, marketDataController */
 import { chromium } from "playwright";
-import { mkdtemp, rm } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importServer } from "../tests/helpers/test-server.mjs";
@@ -16,6 +17,31 @@ const directory = await mkdtemp(join(tmpdir(), "stock1-gallery-"));
 const site = join(directory, "pages");
 const browser = await chromium.launch();
 const errors = [];
+const gallery = new Map();
+
+// Validate the data the README describes before replacing any published images.
+async function verifyScreen(page, name) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), name);
+  if (name.startsWith("quote-lab")) {
+    assert.equal(await page.locator("#quotes > .quote[data-code]").count(), 1000);
+    assert.equal(await page.locator("#movedCount").innerText(), "111");
+    return;
+  }
+  const text = await page.locator("body").innerText();
+  assert.ok(text.includes(today.slice(5).replace("-", "/")), name + " has a stale clock");
+  if (["overview", "mobile-chart", "screen-technical"].includes(name)) {
+    assert.ok(await page.locator("#technicalChart").isVisible());
+    const last = await page.evaluate(() => technicalState.data.candles.at(-1));
+    assert.equal(last.date, previous.replaceAll("-", "/"));
+    assert.equal(last.close, 1190);
+  }
+  if (name === "mobile-stream") {
+    assert.match(await page.locator("#detailPanel").innerText(), /09:59:55/);
+    assert.equal(await page.locator("#detailPrice").innerText(), "1210");
+    assert.equal(await page.locator("#streamPrice").innerText(), "1215");
+    assert.match(await page.locator("#streamTime").innerText(), /10:00:00/);
+  }
+}
 const { mod, mock } = await importServer({ dataDir: directory });
 
 function response(url, method, broker) {
@@ -62,6 +88,7 @@ function response(url, method, broker) {
     body: JSON.stringify(body).replaceAll("2026-09-07", today).replaceAll("2026-09-04", previous)
       .replaceAll("2026-09-03", comparison).replaceAll("20260904", previous.replaceAll("-", ""))
       .replaceAll("2026/09/01", "2026/12/21").replaceAll("2026/09/10", "2026/12/31")
+      .replaceAll("台灣高效能運算系統整合股份有限公司", "羅麗芬-KY")
       .replaceAll("環球晶圓先進材料科技股份有限公司", "環球晶").replaceAll("固定 fixture", "合成行情") };
 }
 
@@ -89,11 +116,9 @@ async function capture(mobile) {
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(500);
     await page.waitForSelector("#toastStack .toast", {state:"detached", timeout:12000});
-    const text = await page.locator("body").innerText();
-    if (!name.startsWith("quote-lab") && !text.includes("12/28")) throw Error("Check capture date: " + name);
-    if (name === "mobile-stream" && !(await page.locator("#detailPanel").innerText()).includes("09:59:55")) throw Error("Check broker snapshot");
+    await verifyScreen(page, name);
+    gallery.set(name, await page.screenshot({ animations: "disabled" }));
     console.log(name);
-    await page.screenshot({ path: "docs/assets/" + name + ".png", animations: "disabled" });
   };
   const nav = screen => page.locator('.nav-action[data-screen="' + screen + '"]:visible').first().click();
   await page.goto(base + "?screen=overnight");
@@ -152,6 +177,8 @@ try {
   await capture(false);
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
+  assert.equal(gallery.size, 14);
+  for (const [name, png] of gallery) await writeFile(join("docs/assets", name + ".png"), png);
 } finally {
   mock.restore();
   await browser.close();
