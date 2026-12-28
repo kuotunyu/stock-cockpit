@@ -39,6 +39,17 @@ test("normalizeMisQuote：z='-' 依序退 pz → oz（試撮/參考價仍算即�
   assert.equal(viaOz.priceStale, false);
 });
 
+test("盤中 MIS 省略 oz：有成交取 z，無成交也沒有 pz 時標記舊收盤", () => {
+  const row = misQuoteRow({ code: "2330", z: "123.5", pz: "-", y: "120" });
+  delete row.oz;
+  const traded = mod.normalizeMisQuote(row, fallback);
+  assert.equal(traded.price, 123.5);
+  assert.equal(traded.priceStale, false);
+  const stale = mod.normalizeMisQuote({ ...row, z: "-" }, fallback);
+  assert.equal(stale.price, fallback.price);
+  assert.equal(stale.priceStale, true);
+});
+
 test("normalizeMisQuote：完全無即時價 → 退 fallback 收盤價＋priceStale=true（防假 0% 平盤）", () => {
   const q = mod.normalizeMisQuote(misQuoteRow({ code: "2330" }), fallback); // z/pz/oz 全 "-"
   assert.equal(q.price, 99, "顯示值退回官方收盤");

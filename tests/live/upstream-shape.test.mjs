@@ -298,12 +298,16 @@ test("MIS 即時報價：msgArray 與三層價格備援依賴的欄位", async (
     assert.ok(byCode.has(code), `msgArray 少了 ${code}`);
   }
 
-  // 個股：三層價格備援（z → pz → oz）與昨收 y 是 normalizeMisRow 的全部依賴。
-  // 值可以是 "-"（無成交哨兵，這正是三層備援存在的理由），但**欄位必須在**。
+  // 2026-12-28 盤中 2330、5347 都沒有 oz，包含 z、pz 同為 "-" 的列。
+  // normalizeMisQuote 只在有 oz 時才可能採用第三層備援，仍檢查各價格欄的格式。
   for (const code of ["2330", "5347"]) {
     const row = byCode.get(code);
-    for (const field of ["c", "n", "z", "pz", "oz", "y", "tv", "v", "d", "t"]) {
+    for (const field of ["c", "n", "z", "pz", "y", "tv", "v", "d", "t"]) {
       assert.ok(field in row, `${code} 缺欄位 ${field}；實際欄位：${Object.keys(row).join(",")}`);
+    }
+    for (const field of ["z", "pz", "oz"]) {
+      if (field === "oz" && !(field in row)) continue;
+      assert.match(String(row[field]), /^(?:-|\d+(?:\.\d+)?)$/, `${code} 的 ${field} 格式異常：${row[field]}`);
     }
     assert.match(String(row.d), /^\d{8}$/, `${code} 的資料日期 d 應為 YYYYMMDD，實際 ${row.d}`);
     // 昨收是 priceStale 顯示與漲跌計算的基準，不可能是哨兵。
