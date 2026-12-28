@@ -28,9 +28,12 @@ function fixtures() {
 // Start with an empty destination. Never publish the checkout or a server data directory.
 export async function buildPages(out) {
   await mkdir(out);
-  for (const file of "demo.css demo.js icon.svg index.html lab-model.mjs lab-results.json lab.css lab.html lab.mjs poster.jpg stock-cockpit.mp4 traces.json".split(" ")) {
+  for (const file of "demo.css demo.js icon.svg index.html lab-results.json lab.css lab.html lab.mjs poster.jpg stock-cockpit.mp4 traces.json".split(" ")) {
     await writeFile(join(out, file), await asset("demo/" + file));
   }
+  // Pages 根目錄對應 demo/，共用重播頁已發布的渲染引擎。
+  const lab = (await asset("demo/lab-model.mjs")).toString();
+  await writeFile(join(out, "lab-model.mjs"), lab.replace("../quote-renderer.js", "./replay/quote-renderer.js"));
   const target = join(out, "replay");
   await mkdir(target);
   await mkdir(join(target, "fonts"));
@@ -38,7 +41,7 @@ export async function buildPages(out) {
     "faults.html", "faults.css", "faults.mjs", "fault-engine.mjs"]) {
     await writeFile(join(target, file), await asset("replay/" + file));
   }
-  for (const file of ["broker-stream.mjs", "date-utils.mjs", "styles.css", "portfolio-risk.js", "quote-alert-core.js", "lucide.min.js", "icon.svg", "fonts/LICENSE-IBM-PLEX.txt",
+  for (const file of ["broker-stream.mjs", "date-utils.mjs", "styles.css", "portfolio-risk.js", "quote-alert-core.js", "quote-renderer.js", "lucide.min.js", "icon.svg", "fonts/LICENSE-IBM-PLEX.txt",
     ...["Medium","SemiBold","Bold"].map(weight => "fonts/IBMPlexMono-" + weight + "-Latin1.woff2")]) {
     await writeFile(join(target, file), await asset(file));
   }

@@ -14,8 +14,9 @@ test('A 安裝後 B 資產失敗仍可重開 A，重試 B 不清舊分頁計畫�
       const cache = await caches.open('stock1-shell-test-a');
       return (await cache.keys()).map(request => new URL(request.url).pathname);
     });
-    assert.equal(assets.length, 12);
+    assert.equal(assets.length, 13);
     assert.ok(assets.includes('/quote-alert-core.js'));
+    assert.ok(assets.includes('/quote-renderer.js'));
     await page.evaluate(() => { window.__originalController = navigator.serviceWorker.controller; window.__documentToken = 'keep-plan'; });
     await visibleNav(page, 'strategy').click();
     await page.locator('.swing-open').first().click();

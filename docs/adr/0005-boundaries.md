@@ -12,6 +12,7 @@
 | [verification-evidence.mjs](../../verification-evidence.mjs) | 驗證證據的壓縮、解碼與檢查 | 選擇保存時點、備份與復原 |
 | [portfolio-risk.js](../../portfolio-risk.js) | 讓前後端共用報價證據與風險計算 | 取得部位、計畫與行情，決定介面呈現 |
 | [quote-alert-core.js](../../quote-alert-core.js) | 判斷報價時效、時鐘偏差與價格穿越 | 保存樣本、處理斷線、更新畫面與通知 |
+| [quote-renderer.js](../../quote-renderer.js) | 比對格式化後的欄位、重用節點並按新排名搬列 | 產生顯示資料和模板、處理空清單與焦點 |
 | [broker-stream.mjs](../../broker-stream.mjs) | 過濾成交、管理單一訂閱與心跳 | 提供連線、授權檢查和資源釋放回呼 |
 
 不同模組需要不同測法。發布分類可直接傳入一組資料；串流具有生命週期，應用可控的連線與時間驗證。[故障實驗室](../../replay/fault-engine.mjs)把記憶體連線接到同一個 `streamTrades`，可以重播重複序號與斷線。這項驗證不涵蓋真實券商連線。
@@ -24,14 +25,20 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4616-L4623)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4617-L4624)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
+
+## 第二階段實作
+
+[renderRows](../../app.js#L8968) 在同一個時間點產生整批顯示資料。只有盤中選股頁的背景更新嘗試增量寫入。渲染引擎以股票代號對應舊列，各實例的 WeakMap 只記住自己建立的節點。代號重複或缺少對應快取時，呼叫端使用相同模板整表重畫。
+
+[行情實驗室](../../demo/lab-model.mjs) 與正式頁面共用最長遞增子序列演算法。實驗室使用精簡列，時間數字不能直接套用到完整頁面。[獨立測試](../../tests/frontend/quote-renderer.test.mjs) 用另一種演算法核對最多七列的排列，並檢查新增列、快取隔離與重複代號。
 
 ## 驗證
 
 ```sh
-node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-alert-core.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
+node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-alert-core.test.mjs tests/frontend/quote-renderer.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
 ```
 
 [全部決策](README.md) · [系統架構](../architecture.md)

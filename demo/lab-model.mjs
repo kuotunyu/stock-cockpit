@@ -1,3 +1,7 @@
+import "../quote-renderer.js";
+
+const { stableQuotePositions } = globalThis.Stock1QuoteRenderer;
+
 // 只用代號和漲跌幅生成固定折線。小幅起伏逐步衰減，尾點反映本輪漲跌。
 function sparkPath(index, change) {
   let seed = (index + 1) * 7919;
@@ -10,25 +14,6 @@ function sparkPath(index, change) {
     points.push((3 + i * 6) + ',' + Math.max(2, Math.min(26, Math.round(y))));
   }
   return 'M' + points.join(' L');
-}
-
-// 與 app.js 的 stableQuotePositions 相同，在新順序中找可原地保留的最長遞增子序列。
-function stableQuotePositions(indices) {
-  const tails = [];
-  const previous = [];
-  for (let i = 0; i < indices.length; i++) {
-    let left = 0, right = tails.length;
-    while (left < right) {
-      const mid = (left + right) >>> 1;
-      if (indices[tails[mid]] < indices[i]) left = mid + 1;
-      else right = mid;
-    }
-    previous[i] = left ? tails[left - 1] : -1;
-    tails[left] = i;
-  }
-  const stable = new Set();
-  for (let i = tails.at(-1); i >= 0; i = previous[i]) stable.add(i);
-  return stable;
 }
 
 // 固定重播 scripts/profile-quote-updates.mjs 的一對相鄰畫面，兩次都按漲跌幅降冪、同幅代號升冪。

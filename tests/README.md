@@ -1,6 +1,6 @@
 # Stock1 測試套件
 
-[行情更新實驗室](../demo/lab.html) 使用靜態 ES 模組，請透過 HTTP 預覽 `demo/`。執行 `node --test tests/backend/lab-*.test.mjs tests/browser/pages-lab.test.mjs tests/browser/pages-demo.test.mjs` 可直接在隔離的 Pages 子路徑測試，不需啟動看盤伺服器。測試核對 260、1,000 檔各六種情境的排名、搬列和報告數字，從一般模式的 1,200 筆樣本重算 24 個 p95。Chromium 驗證鍵盤、觸控、排名追蹤、實測與報告切換、取消還原及報告載入失敗。實測檢查每次更新後的內容和節點身分，速度不作為通過條件。
+[行情更新實驗室](../demo/lab.html) 使用靜態 ES 模組，與原版看盤共用 `quote-renderer.js`。請在乾淨的工作目錄執行 `node scripts/build-pages.mjs`，再透過 HTTP 預覽產出的 `test-results/pages/`。執行 `node --test tests/backend/lab-*.test.mjs tests/browser/pages-lab.test.mjs tests/browser/pages-demo.test.mjs` 可直接在隔離的 Pages 子路徑測試，不需啟動看盤伺服器。測試核對 260、1,000 檔各六種情境的排名、搬列和報告數字，從一般模式的 1,200 筆樣本重算 24 個 p95。Chromium 驗證鍵盤、觸控、排名追蹤、實測與報告切換、取消還原及報告載入失敗。實測檢查每次更新後的內容和節點身分，速度不作為通過條件。
 
 [整批行情更新](../docs/quote-bulk.md) 用 `node scripts/profile-quote-updates.mjs 260` 或 `1000` 量測六種情境。`--base` 讀取本機 Git 歷史中 `18d30aa` 的 app.js 和 styles.css，`--reduce` 在減少動態效果模式測三種整批更新，`--reverse-only` 單獨測排名反轉。`node --test tests/backend/quote-bulk-profile.test.mjs` 重算主表和複測表。另用 `tests/frontend/quote-bulk.test.mjs` 核對正常更新、混合重建及單檔換位的搬動範圍。
 

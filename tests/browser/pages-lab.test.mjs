@@ -1,15 +1,18 @@
 // Pages 行情實驗只載入子路徑內的靜態檔，在真實 Chromium 驗證報告、實測與取消。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildPages } from '../../scripts/build-pages.mjs';
 import { chromium } from 'playwright';
 import { scenario } from '../../demo/lab-model.mjs';
 
 const site = 'https://example.test/stock-cockpit/';
-const assets = new Set(['lab.html', 'lab.css', 'lab.mjs', 'lab-model.mjs', 'lab-results.json', 'icon.svg']);
+const assets = new Set(['replay/quote-renderer.js', 'lab.html', 'lab.css', 'lab.mjs', 'lab-model.mjs', 'lab-results.json', 'icon.svg']);
 const cases = ['none', 'one', 'ten', 'all', 'rotate', 'reverse'];
 
-async function exercise(browser, width, missingReport = false) {
+async function exercise(browser, out, width, missingReport = false) {
   const touch = width < 600;
   const page = await browser.newPage({
     viewport: { width, height: 840 }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block',
@@ -24,7 +27,7 @@ async function exercise(browser, width, missingReport = false) {
       return route.abort();
     }
     if (missingReport && file === 'lab-results.json') return route.fulfill({ status: 503 });
-    return route.fulfill({ path: fileURLToPath(new URL('../../demo/' + file, import.meta.url)) });
+    return route.fulfill({ path: join(out, file) });
   });
 
   const act = async selector => {
@@ -145,11 +148,15 @@ async function exercise(browser, width, missingReport = false) {
   }
 }
 
-test('Pages 行情實驗可用鍵盤或觸控切換、取消，報告失敗仍能本機實測', { timeout: 60000 }, async () => {
+test('Pages 行情實驗可用鍵盤或觸控切換、取消，報告失敗仍能本機實測', { timeout: 60000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'stock1-lab-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, 'pages');
+  await buildPages(out);
   const browser = await chromium.launch();
   try {
-    for (const width of [320, 390, 1280]) await exercise(browser, width);
-    await exercise(browser, 390, true);
+    for (const width of [320, 390, 1280]) await exercise(browser, out, width);
+    await exercise(browser, out, 390, true);
   } finally {
     await browser.close();
   }

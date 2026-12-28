@@ -294,6 +294,7 @@ const publicStaticFiles = new Map([
   ["/app.js", "app.js"],
   ["/portfolio-risk.js", "portfolio-risk.js"],
   ["/quote-alert-core.js", "quote-alert-core.js"],
+  ["/quote-renderer.js", "quote-renderer.js"],
   ["/styles.css", "styles.css"],
   ["/lucide.min.js", "lucide.min.js"],
   ["/sw.js", "sw.js"],
