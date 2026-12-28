@@ -598,6 +598,37 @@ function normalizeWatchListsPayload(input) {
 
 // 到價提醒：每人一份、整包同步（比照 watchLists）。伺服器只負責存放與清洗，
 // 觸價判斷在前端 10 秒報價輪詢裡做（頁面開著才提醒，本 App 沒有背景推播）。
+// 紀錄由瀏覽器觀測。只保留有界的數字與時間，不接受任意來源文字。
+function normalizeAlertHistory(input, op, target, cross) {
+  if (!Array.isArray(input)) return [];
+  const history = [];
+  const iso = value => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value))
+    ? new Date(value).toISOString() : "";
+  for (const e of input.slice(0, 10)) {
+    const triggeredAt = iso(e?.triggeredAt);
+    if (!triggeredAt) continue;
+    if (e.price === undefined) {
+      history.push({ triggeredAt }); // 舊提醒沒有報價證據
+      continue;
+    }
+    const quotedAt = iso(e.quotedAt);
+    const lag = Date.parse(triggeredAt) - Date.parse(quotedAt);
+    if (!quotedAt || lag < 0 || lag > 120000 || !Number.isFinite(e.price) || e.price <= 0
+      || !(op === "<=" ? e.price <= target : e.price >= target)
+      || !["mis-z", "broker-last", "realtime", "broker-realtime", "unknown"].includes(e.source)) continue;
+    const record = { triggeredAt, price: e.price, quotedAt, source: e.source };
+    if (cross) {
+      const fromQuotedAt = iso(e.fromQuotedAt);
+      const gap = Date.parse(quotedAt) - Date.parse(fromQuotedAt);
+      if (!fromQuotedAt || gap <= 0 || gap > 60000 || !Number.isFinite(e.fromPrice) || e.fromPrice <= 0
+        || !(op === "<=" ? e.fromPrice > target : e.fromPrice < target)) continue;
+      Object.assign(record, { fromPrice: e.fromPrice, fromQuotedAt });
+    }
+    history.push(record);
+  }
+  return history;
+}
+
 function normalizeAlertsPayload(input) {
   const list = Array.isArray(input) ? input : [];
   const seen = new Set();
@@ -608,6 +639,9 @@ function normalizeAlertsPayload(input) {
     const op = raw.op === "<=" ? "<=" : ">=";
     const price = Number(raw.price);
     if (!SECURITY_CODE_PATTERN.test(code) || !Number.isFinite(price) || price <= 0) continue;
+    const target = Math.round(price * 100) / 100;
+    if (!Number.isFinite(target) || target <= 0) continue;
+    const history = normalizeAlertHistory(raw.history, op, target, raw.cross === true);
     const id = String(raw.id || `${code}${op}${price}`).slice(0, 48);
     if (seen.has(id)) continue;
     seen.add(id);
@@ -615,11 +649,13 @@ function normalizeAlertsPayload(input) {
       id,
       code,
       op,
-      price: Math.round(price * 100) / 100,
+      price: target,
       note: String(raw.note || "").trim().slice(0, 60),
       active: raw.active !== false,
       createdAt: String(raw.createdAt || "").slice(0, 40),
       triggeredAt: String(raw.triggeredAt || "").slice(0, 40),
+      ...(raw.cross === true ? { cross: true } : {}),
+      ...(history.length ? { history } : {}),
     });
   }
   return out;

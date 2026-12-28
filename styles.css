@@ -9303,7 +9303,9 @@ details[data-overnight-warnings-fold] > .overnight-warning {
   font-weight: 700;
   padding: 0 10px;
 }
-.alert-form select { flex: none; width: 92px; }
+.alert-form select { flex: none; width: 114px; }
+.cross-hint { color: var(--muted-2); line-height: 1.5; }
+@media (max-width: 380px) { .alert-form button[type="submit"] { padding-inline: 9px; } }
 .alert-form input { flex: 1; min-width: 0; }
 .alert-form button {
   flex: none;
@@ -10545,14 +10547,25 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 .alert-tests { padding: 8px 0; font-size: var(--fs-note); color: var(--muted-2); }
 .alert-tests span { margin-left: auto; }
 .more-detail .alert-explain { color: var(--muted-2); font-size: var(--fs-note); }
-.center-alert { display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: #101315; }
+.center-alert { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 10px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: #101315; }
 .center-alert.is-near { border-left: 3px solid var(--orange); }
 .center-alert.is-near .center-stock span { color: var(--warn-text); }
 .center-stock { flex: 1; min-width: 0; text-align: left; display: grid; gap: 4px; overflow-wrap: anywhere; padding: 12px 0; color: var(--text); background: transparent; border: 0; cursor: pointer; }
 .center-stock strong { font-size: 18px; }
 .center-stock span { font-weight: 700; font-size: var(--fs-body); }
 .center-stock small { font-size: var(--fs-note); color: var(--muted-2); }
+.center-actions { display: grid; gap: 4px; padding-block: 6px; }
 .center-alert .alert-del { min-height: 44px; }
+.center-actions [data-alert-rearm], .alert-history button {
+  background: transparent; color: var(--warn-text); cursor: pointer; min-height: 44px; font: inherit;
+  font-size: 15px; border: 1px solid var(--line); border-radius: 7px; padding-inline: 8px;
+}
+.alert-history { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+.alert-history button { border: 0; padding: 0; width: 100%; text-align: left; }
+.alert-history ol { list-style: none; margin: 0 0 10px; padding: 0; }
+.alert-history li { display: grid; gap: 4px; padding: 9px; font-size: 14px; color: var(--muted-2); font-variant-numeric: tabular-nums; background: #19212a; overflow-wrap: anywhere; }
+.alert-history li + li { border-top: 1px solid var(--line); }
+.alert-history strong { color: var(--text); }
 @media (max-width: 600px) {
   .alert-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .alert-filters button { padding: 4px; white-space: normal; }

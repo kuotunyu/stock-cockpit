@@ -203,6 +203,8 @@ before(async () => {
     op: ">=",
     price: 120,
     note: "突破提醒",
+    cross: true,
+    history: [{triggeredAt:"2025-01-06T02:00:12.000Z",price:121,quotedAt:"2025-01-06T02:00:10.000Z",source:"mis-z",fromPrice:119,fromQuotedAt:"2025-01-06T02:00:00.000Z"}],
     active: true,
     createdAt: new Date().toISOString(),
     triggeredAt: "",
@@ -335,6 +337,8 @@ test("export：只匯出登入者 canonical 資料，含 checksum／quarantine�
   assert.deepEqual(exportedBundle.sourceRevisions, { watchLists: 5, alerts: 6, trades: 7, tradePlans: 0 });
   assert.deepEqual(exportedBundle.data.watchLists, { 1: ["2330", "0050"], 2: [], 3: [] });
   assert.equal(exportedBundle.data.alerts.length, 1);
+  assert.equal(exportedBundle.data.alerts[0].cross, true);
+  assert.equal(exportedBundle.data.alerts[0].history[0].price, 121);
   assert.equal(exportedBundle.data.trades.schemaVersion, 2);
   assert.equal(exportedBundle.data.trades.records[0].id, "portable-export-trade");
   assert.equal(exportedBundle.data.trades.quarantinedRecords[0].record.id, QUARANTINE_SENTINEL);

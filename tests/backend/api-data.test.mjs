@@ -264,6 +264,22 @@ test("alerts：GET 預設空 → PUT（含髒資料清洗）→ GET 往返", asy
   assert.equal((await again.json()).alerts.length, 3, "重新 GET 應拿到持久化後的清單");
 });
 
+test("alerts API 保存穿越前後報價和觸發時間，拒收無效的觸發明細", async () => {
+  const record = {
+    triggeredAt: "2026-09-07T02:00:22.000Z", price: 102, quotedAt: "2026-09-07T02:00:20.000Z", source: "mis-z",
+    fromPrice: 99, fromQuotedAt: "2026-09-07T02:00:10.000Z",
+  };
+  const history = [record, {...record, price: 98}, {...record, source: "mis-pz"}, {...record, fromPrice: 101},
+    {...record, fromQuotedAt: record.quotedAt}, {...record, triggeredAt:"2026-09-07T02:10:00Z"}];
+  const a = {id:"cross", code:"2330", op:">=", price:100, active:false, triggeredAt:record.triggeredAt, cross:true, history};
+  const {rev} = await (await srv.api("/api/alerts")).json();
+  const saved = await srv.api("/api/alerts",{method:"PUT",body:JSON.stringify({rev,alerts:[a]})});
+  assert.equal(saved.status,200);
+  const result = await (await srv.api("/api/alerts")).json();
+  assert.equal(result.alerts[0].cross,true);
+  assert.deepEqual(result.alerts[0].history,[record]);
+});
+
 test("alerts 容量契約：清洗去重後 50 筆可存，51 筆整包 422 且 rev／資料不變", async () => {
   const makeAlert = (index) => ({
     id: `limit-alert-${index}`,

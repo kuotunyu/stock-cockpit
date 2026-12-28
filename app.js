@@ -2305,6 +2305,8 @@ function clearUserScopedState({ renderNow = true } = {}) {
   alertSyncTimer = 0;
   priceAlertsState.alerts = [];
   alertFilter = "all";
+  crossSamples.clear();
+  expandedAlertHistory.clear();
   priceAlertsState.loaded = false;
   priceAlertsState.rev = 0;
   alertMutationVersion = 0;
@@ -2617,6 +2619,8 @@ const priceAlertsState = {
   rev: 0, // 蓋寫防護版本號
 };
 const alertWrite = { pending: null };
+const crossSamples = new Map();
+const expandedAlertHistory = new Set();
 let alertSyncTimer = 0;
 let alertMutationVersion = 0;
 let alertSyncInFlight = false;
@@ -2637,6 +2641,8 @@ async function loadAlertsFromServer() {
       || mutationVersion !== alertMutationVersion
       || Number(payload.rev || 0) < priceAlertsState.rev
     ) return;
+    crossSamples.clear();
+    expandedAlertHistory.clear();
     priceAlertsState.alerts = Array.isArray(payload.alerts) ? payload.alerts : [];
     priceAlertsState.rev = Number(payload.rev) || 0;
     priceAlertsState.loaded = true;
@@ -2718,9 +2724,9 @@ function alertsForCode(code) {
   return priceAlertsState.alerts.filter((alert) => alert.code === clean);
 }
 
-function addPriceAlert(code, op, price, { silent = false, note = "" } = {}) {
+function addPriceAlert(code, op, price, { silent = false, note = "", cross = false } = {}) {
   const clean = String(code || "").trim();
-  const value = Number(price);
+  const value = Math.round(Number(price) * 100) / 100;
   if (!clean || !Number.isFinite(value) || value <= 0) {
     showToast("請輸入有效的目標價");
     return false;
@@ -2737,11 +2743,12 @@ function addPriceAlert(code, op, price, { silent = false, note = "" } = {}) {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
     code: clean,
     op: op === "<=" ? "<=" : ">=",
-    price: Math.round(value * 100) / 100,
+    price: value,
     note: String(note || "").slice(0, 60),
     active: true,
     createdAt: new Date().toISOString(),
     triggeredAt: "",
+    ...(cross ? { cross: true } : {}),
   });
   scheduleAlertSync();
   if (!silent) showToast(`已設定 ${clean} 到價提醒`);
@@ -2752,6 +2759,8 @@ function addPriceAlert(code, op, price, { silent = false, note = "" } = {}) {
 }
 
 function removePriceAlert(id) {
+  crossSamples.delete(id);
+  expandedAlertHistory.delete(id);
   const before = priceAlertsState.alerts.length;
   priceAlertsState.alerts = priceAlertsState.alerts.filter((alert) => alert.id !== id);
   if (priceAlertsState.alerts.length !== before) scheduleAlertSync();
@@ -2784,10 +2793,54 @@ function playAlertBeep() {
   }
 }
 
+function alertDirection(alert) {
+  if (alert.cross) return alert.op === "<=" ? "向下穿越" : "向上穿越";
+  return alert.op === "<=" ? "跌到" : "漲到";
+}
+
+// 只在本頁記住上一筆，啟動、換帳號、掉線或資料斷層後重新取樣。
+function alertObservation(alert, stock, stamp, price, now) {
+  const down = alert.op === "<=";
+  const hit = down ? price <= alert.price : price >= alert.price;
+  const source = stock.priceOrigin || stock.sourceKind || "unknown";
+  const detail = { triggeredAt: new Date(now).toISOString(), price, quotedAt: new Date(stamp.ms).toISOString(), source };
+  if (!alert.cross) return hit ? detail : null;
+  const key = JSON.stringify([alert.createdAt, alert.code, alert.op, alert.price, stamp.day, source, stock.source, getSelectedSource()]);
+  const prior = crossSamples.get(alert.id);
+  if (prior?.key === key && stamp.ms <= prior.ms) return null;
+  crossSamples.set(alert.id, { key, ms: stamp.ms, price, observed: now });
+  if (!hit || prior?.key !== key || now - prior.observed > 60000 || stamp.ms - prior.ms > 60000
+    || now - prior.ms > Stock1Risk.QUOTE_TOLERANCE_MS || (down ? prior.price <= alert.price : prior.price >= alert.price)) return null;
+  return { ...detail, fromPrice: prior.price, fromQuotedAt: new Date(prior.ms).toISOString() };
+}
+
+function alertHistory(alert) {
+  const history = alert.history || [];
+  if (!alert.triggeredAt || history[0]?.triggeredAt === alert.triggeredAt) return history;
+  return [{ triggeredAt: alert.triggeredAt }, ...history].slice(0, 10);
+}
+
+function rearmAlert(id) {
+  const alert = priceAlertsState.alerts.find(a => a.id === id);
+  if (!authState.user || !alert || alert.active) return;
+  const history = alertHistory(alert);
+  if (history.length) alert.history = history;
+  alert.active = true;
+  alert.createdAt = new Date(Date.now()).toISOString();
+  alert.triggeredAt = "";
+  crossSamples.delete(id);
+  scheduleAlertSync();
+  alertFilter = "waiting";
+  render();
+  document.querySelector('[data-alert-filter="waiting"]')?.focus({ preventScroll: true });
+  showToast(alert.cross ? "已重新啟用，等待兩筆連續報價" : "已重新啟用，下一筆有效報價起判斷");
+}
+
 // 每次報價更新後跑：現價越過目標 → toast＋音效，標記已觸發（一次性，不重複吵）。
 // priceStale（無即時成交、顯示昨收）的檔位跳過，避免用昨收誤觸發。
 function checkPriceAlerts(eligibleCodes = null, { renderNow = true } = {}) {
-  if (!priceAlertsState.alerts.length) return 0;
+  if (!priceAlertsState.alerts.length || networkOffline) { crossSamples.clear(); return 0; }
+  const now = Date.now();
   const eligible = eligibleCodes
     ? new Set([...eligibleCodes].map((code) => normalizeStockCodeInput(code)).filter(Boolean))
     : null;
@@ -2796,24 +2849,32 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true } = {}) {
   for (const alert of priceAlertsState.alerts) {
     if (!alert.active || alert.triggeredAt) continue;
     // 行情 loader 會傳入「本輪確實取得即時價」的代號；API 漏回某檔時不可沿用全域舊價誤觸。
-    if (eligible && !eligible.has(normalizeStockCodeInput(alert.code))) continue;
+    if (eligible && !eligible.has(normalizeStockCodeInput(alert.code))) {
+      crossSamples.delete(alert.id);
+      continue;
+    }
     const stock = byCode.get(alert.code);
     // 成交價要走 positivePriceOrNull：Number(null)===0 會讓「無報價」的檔位通過門檻，
     // 於是任何跌破提醒都會用「現價 0」立刻誤觸發並自我標記已觸發，真正到價時反而不再提醒。
     const price = positivePriceOrNull(stock?.price);
-    if (!stock || price === null || stock.priceStale || nonTradePrice(stock)) continue;
-    const stamp = Stock1Risk.quoteStamp(stock.asOf);
+    const stamp = Stock1Risk.quoteStamp(stock?.asOf);
     const created = Date.parse(alert.createdAt);
-    if (quoteTimeWarning(stamp, Date.now()) || !Number.isFinite(created) || stamp.ms < created) continue;
-    const hit = alert.op === "<=" ? price <= alert.price : price >= alert.price;
-    if (!hit) continue;
-    alert.triggeredAt = new Date().toISOString();
+    if (!stock || price === null || stock.priceStale || nonTradePrice(stock)
+      || quoteTimeWarning(stamp, now) || !Number.isFinite(created) || stamp.ms < created) {
+      crossSamples.delete(alert.id);
+      continue;
+    }
+    const record = alertObservation(alert, stock, stamp, price, now);
+    if (!record) continue;
+    crossSamples.delete(alert.id);
+    alert.history = [record, ...alertHistory(alert)].slice(0, 10);
+    alert.triggeredAt = record.triggeredAt;
     alert.active = false;
     fired += 1;
     // 除息日的下跌含除息缺口，加註提醒使用者別把息盤當崩盤（只加註、不抑制提醒）。
     const exDivNote = stock.dividend?.isToday ? `（今日除息 ${formatNumber(stock.dividend.cash)} 元，跌幅含除息缺口）` : "";
-    const headline = `${stock.name || alert.code} ${alert.code} 到價`;
-    const detail = `現價 ${formatNumber(price)}（${alert.op === "<=" ? "跌破" : "站上"} ${formatNumber(alert.price)}）${exDivNote}`;
+    const headline = `${stock.name || alert.code} ${alert.code} ${alert.cross ? alertDirection(alert) : "到價"}`;
+    const detail = `觸發時現價 ${formatNumber(price)}（${alertDirection(alert)} ${formatNumber(alert.price)}）${exDivNote}`;
     showToast(`🔔 ${headline}：${detail}`, 8000);
     notifyPriceAlert(alert, `🔔 ${headline}`, detail);
   }
@@ -2905,6 +2966,7 @@ async function refreshBackgroundPriceAlerts() {
   if (getSelectedSource() !== "official") return;
   const codes = pendingAlertCodes();
   if (!codes.length) return; // 沒有等待中的提醒 → 一個 request 都不發
+  const scope = captureAuthScope();
   const startedAt = Date.now();
   if (startedAt - backgroundAlertLastRunAt < BACKGROUND_ALERT_MIN_INTERVAL_MS) return;
   backgroundAlertInFlight = true;
@@ -2912,11 +2974,12 @@ async function refreshBackgroundPriceAlerts() {
   try {
     await ensureMarketSessionStatus();
     // 等日曆的期間頁面可能已被切回前景；重驗後再決定要不要繼續。
-    if (!document.hidden || getSelectedSource() !== "official") return;
+    if (!isCurrentAuthScope(scope) || !document.hidden || getSelectedSource() !== "official") return;
     if (!isTaiwanMarketSession()) return; // 夜盤個股不動，沒有判斷的意義
     const batch = codes.slice(0, 100); // 後端單次上限 100 檔
     const payload = await fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${getSourceQuery()}`);
-    if (!payload?.ok || !Array.isArray(payload.quotes)) return;
+    if (!isCurrentAuthScope(scope) || !document.hidden || getSelectedSource() !== "official") return;
+    if (!payload?.ok || !Array.isArray(payload.quotes)) { crossSamples.clear(); return; }
     const byCode = new Map(stocks.map((stock) => [stock.code, stock]));
     payload.quotes.forEach((quote) => {
       const existing = byCode.get(quote.code);
@@ -2928,6 +2991,7 @@ async function refreshBackgroundPriceAlerts() {
     // 把幾檔講成整個市場的即時檔數，也會讓「最後更新時間」蓋掉真正的全市場時間。
     checkPriceAlerts(eligibleAlertQuoteCodes(payload.quotes), { renderNow: false });
   } catch {
+    if (isCurrentAuthScope(scope)) crossSamples.clear();
     // 背景失敗保持安靜：使用者看不到這個分頁，跳 toast 沒有意義；
     // 回到前景時 refreshLiveData 會用同一套門檻重新判斷一次。
   } finally {
@@ -5022,6 +5086,7 @@ function isBrokerSourceReady() {
 }
 
 function switchToOfficialFallback(message = "券商 API 未設定", { notify = false, refresh = false } = {}) {
+  if (getSelectedSource() !== "official") crossSamples.clear();
   sourceState.selected = "official";
   saveDataSource();
   dataState.mode = "official";
@@ -6247,19 +6312,42 @@ function pendingDistance(alert, price) {
   if (!alert.active || alert.triggeredAt || target === null || !["<=", ">="].includes(alert.op)) return null;
   const gap = alert.op === "<=" ? price - target : target - price;
   if (gap <= 0) return null;
-  return { gap, target, near: gap <= target * 0.01 + 1e-9, direction: alert.op === "<=" ? "跌到" : "漲到" };
+  return { gap, target, near: gap <= target * 0.01 + 1e-9, direction: alertDirection(alert) };
 }
 
 let alertFilter = "all";
 function alertCenterEntry(alert, stock, now, open) {
-  if (alert.triggeredAt) return { alert, stock, group: "done", text: "已觸發 · " + formatLocalTime(alert.triggeredAt) };
+  if (alert.triggeredAt) {
+    const price = alertHistory(alert)[0]?.price;
+    const text = (price ? "觸發價 " + formatQuotePrice(price) : "已觸發") + " · " + formatLocalTime(alert.triggeredAt);
+    return { alert, stock, group: "done", text };
+  }
   if (!alert.active) return { alert, stock, group: "paused", text: "已停止" };
   const warning = !stock ? "等待報價" : !open ? "非盤中" : quoteRoundStatus(stock, now, open).warning;
   const distance = !warning && pendingDistance(alert, stock.price);
   const text = warning || (distance
     ? "現價 " + formatQuotePrice(stock.price) + " · 距目標 " + formatQuotePrice(distance.gap) + " 元"
-    : "等待下一筆有效報價");
+    : alert.cross ? "等待回到目標另一側再穿越" : "等待下一筆有效報價");
   return { alert, stock, group: distance?.near ? "near" : "waiting", text, gap: distance?.gap ?? Infinity };
+}
+
+function renderAlertHistory(alert) {
+  const events = alertHistory(alert);
+  if (!events.length) return "";
+  const open = expandedAlertHistory.has(alert.id);
+  const rows = events.map(e => {
+    const time = escapeHtml(formatLocalTime(e.triggeredAt));
+    if (!e.quotedAt || !Number.isFinite(e.price)) return `<li>${time} 觸發 · 舊紀錄無報價明細</li>`;
+    const source = { "mis-z": "TWSE MIS", "broker-last": "富邦", "broker-realtime": "券商", realtime: "即時行情" }[e.source] || "來源未記錄";
+    const delay = (Date.parse(e.triggeredAt) - Date.parse(e.quotedAt)) / 1000;
+    const prior = e.fromQuotedAt ? `<span>前筆 ${formatQuotePrice(e.fromPrice)} · ${escapeHtml(formatLocalTime(e.fromQuotedAt))}</span>` : "";
+    return `<li><strong>觸發價 ${formatQuotePrice(e.price)} · ${escapeHtml(source)}</strong>
+      ${prior}<span>報價 ${escapeHtml(formatLocalTime(e.quotedAt))}</span>
+      <span>觸發 ${time} · 相隔 ${formatNumber(delay, 3)} 秒</span></li>`;
+  }).join("");
+  return `<div class="alert-history">
+    <button type="button" data-alert-history="${escapeHtml(alert.id)}" aria-expanded="${open}">觸發紀錄 ${events.length} 筆 ${open ? "▴" : "▾"}</button>
+    <ol ${open ? "" : "hidden"}>${rows}</ol></div>`;
 }
 
 function renderAlertCenter() {
@@ -6283,7 +6371,7 @@ function renderAlertCenter() {
     <div class="alert-manage">
       ${visible.map(({alert,stock,group,text}) => {
         const code = escapeHtml(alert.code);
-        const condition = (alert.op === "<=" ? "跌到 " : "漲到 ") + formatQuotePrice(alert.price);
+        const condition = alertDirection(alert) + " " + formatQuotePrice(alert.price);
         return `<div class="center-alert is-${group}">
           <button class="center-stock" type="button" data-alert-stock="${code}" data-alert-id="${escapeHtml(alert.id)}">
             <strong>${code} ${escapeHtml(stock?.name || "")} ›</strong>
@@ -6291,7 +6379,11 @@ function renderAlertCenter() {
             <small>${escapeHtml(text)}</small>
             ${alert.note ? `<small>${escapeHtml(alert.note)}</small>` : ""}
           </button>
-          <button class="alert-del" data-alert-remove="${escapeHtml(alert.id)}" type="button" aria-label="刪除 ${code} ${condition} 提醒">刪除</button>
+          <div class="center-actions">
+            ${!alert.active ? `<button type="button" data-alert-rearm="${escapeHtml(alert.id)}" aria-label="重新啟用 ${code} ${condition} 提醒">重新啟用</button>` : ""}
+            <button class="alert-del" data-alert-remove="${escapeHtml(alert.id)}" type="button" aria-label="刪除 ${code} ${condition} 提醒及紀錄">刪除</button>
+          </div>
+          ${renderAlertHistory(alert)}
         </div>`;
       }).join("") || `<p class="alert-manage-empty">${empty}</p>`}
     </div>`;
@@ -6480,7 +6572,8 @@ function renderMorePanel() {
         <span class="more-kicker">訊號提醒 · 隔日沖 ${signalCount ? `${signalCount} 檔` : "尚無訊號"}</span>
         <h2 id="alertCenterTitle" tabindex="-1">提醒中心</h2>
       </header>
-      <p>${currentSource === "broker" ? "券商模式須手動更新，背景不監看。" : "盤中前景約每 10 秒查詢，背景最快每 30 秒一次。關閉瀏覽器後不會收到提醒。"} 到價只提醒一次。</p>
+      <p>${currentSource === "broker" ? "券商模式須手動更新，背景不監看。" : "盤中前景約每 10 秒查詢，背景最快每 30 秒一次。關閉瀏覽器後不會收到提醒。"} 每次啟用只提醒一次。</p>
+      <p class="alert-explain">穿越需連續兩筆同來源報價，間隔最多 60 秒。斷線後重新取樣，可能錯過查詢間的變動。每條保留最近 10 筆，刪除提醒也會刪除紀錄。時間差包含輪詢等待及裝置時差。</p>
       <div class="alert-tests">
         <button type="button" data-test-sound>試聽音效</button>
         ${notificationPermission === "granted" ? '<button type="button" data-test-notification>測試桌面通知</button>' : ""}
@@ -6586,6 +6679,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
   const source = getSelectedSource();
   if (quoteMonitor.source !== source) {
     quoteMonitor = newQuoteMonitor(source);
+    crossSamples.clear();
     watchRound.clear();
   }
   const monitor = quoteMonitor;
@@ -6645,7 +6739,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
     if (requestId !== marketDataRequestSeq || source !== getSelectedSource() || codesKey !== getTrackedQuoteCodes().join(",")) return false;
     if (handleAuthRequired(error)) return false;
     monitor.failures++;
-    if (monitor === quoteMonitor) watchRound.clear();
+    if (monitor === quoteMonitor) { watchRound.clear(); crossSamples.clear(); }
     if (source === "broker") {
       switchToOfficialFallback(error.message || "券商行情失敗", { notify: true, refresh: true });
       return false;
@@ -7653,7 +7747,7 @@ function createPlanAlerts(code, plan) {
   let skipped = 0;
   for (const [op, price, label] of wanted) {
     const rounded = Math.round(Number(price) * 100) / 100;
-    const exists = priceAlertsState.alerts.some((alert) => alert.code === code && alert.op === op && Number(alert.price) === rounded);
+    const exists = priceAlertsState.alerts.some((alert) => alert.code === code && !alert.cross && alert.op === op && Number(alert.price) === rounded);
     if (exists) {
       skipped += 1;
       continue;
@@ -12276,7 +12370,7 @@ function renderPriceAlertBox(stock) {
   const rows = alerts
     .map((alert) => `
       <div class="alert-row ${alert.triggeredAt ? "is-done" : ""}">
-        <span class="alert-cond">${alert.op === "<=" ? "跌到" : "漲到"} ${formatNumber(alert.price)}</span>
+        <span class="alert-cond">${alertDirection(alert)} ${formatNumber(alert.price)}</span>
         <span class="alert-state">${alert.triggeredAt ? `已觸發 ${escapeHtml(formatLocalTime(alert.triggeredAt))}` : "等待中"}</span>
         <button class="alert-del" data-alert-remove="${escapeHtml(alert.id)}" type="button" aria-label="刪除這個提醒">刪除</button>
       </div>
@@ -12305,13 +12399,19 @@ function renderPriceAlertBox(stock) {
         <select name="op" aria-label="提醒條件">
           <option value=">=">漲到</option>
           <option value="<=">跌到</option>
+          <option value="cross-up">向上穿越</option>
+          <option value="cross-down">向下穿越</option>
         </select>
         <input name="price" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="目標價" aria-label="目標價" required />
         <button type="submit">新增</button>
-      </form>` : `<button class="more-primary" data-login-alerts type="button">登入後建立提醒</button>`}
+      </form>
+      <small class="cross-hint" hidden>穿越需先看到目標另一側的成交價，再到達或越過目標。缺價或斷線後重新取樣。</small>` : `<button class="more-primary" data-login-alerts type="button">登入後建立提醒</button>`}
   `;
   // 行情刷新或切換分類時保留同一檔未送出的目標價。換股與登出不帶入草稿。
-  if (sameStock) box.querySelector("[data-alert-form]").replaceWith(draft);
+  if (sameStock) {
+    box.querySelector("[data-alert-form]").replaceWith(draft);
+    updateCrossHint(draft);
+  }
 }
 
 // 沿用庫存風險的時間容許值。報價時間較早也可能只是這段時間沒有新成交。
@@ -13306,8 +13406,12 @@ function showToast(message, duration, replaceKey) {
 function activateScreen(screen) {
   if (!screen) return;
   if (state.screen !== screen) {
+    // 桌機切頁後明細仍常駐，但縮到手機時不應重新開啟上一頁的抽屜。
+    const leaveDetail = isDesktopDetailLayout() && el.detailPanel.classList.contains("is-open");
+    if (leaveDetail) closeDetailPanel({ viaHistory: true });
     try {
-      history.pushState({ view: "screen", screen }, "");
+      if (leaveDetail && history.state?.view === "detail") history.replaceState({ view: "screen", screen }, "");
+      else history.pushState({ view: "screen", screen }, "");
     } catch {
       // 歷史 API 不可用時仍正常切換畫面。
     }
@@ -13710,6 +13814,13 @@ document.addEventListener("keydown", (event) => {
   tabs[nextIndex].click();
 });
 
+function updateCrossHint(form) {
+  form.nextElementSibling.hidden = !form.elements.op.value.startsWith("cross-");
+}
+el.priceAlertBox.addEventListener("change", event => {
+  if (event.target.name === "op") updateCrossHint(event.target.form);
+});
+
 document.addEventListener("submit", (event) => {
   if (event.target === el.technicalForm) {
     event.preventDefault();
@@ -13760,7 +13871,8 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
     const op = alertForm.elements.op?.value || ">=";
     const price = alertForm.elements.price?.value || "";
-    if (addPriceAlert(alertForm.dataset.alertCode, op, price)) {
+    const direction = op === "<=" || op === "cross-down" ? "<=" : ">=";
+    if (addPriceAlert(alertForm.dataset.alertCode, direction, price, { cross: op.startsWith("cross-") })) {
       alertForm.reset();
       if (alertForm.contains(document.activeElement)) document.activeElement.blur();
       render();
@@ -14105,6 +14217,18 @@ document.addEventListener("click", (event) => {
     helpToggle.closest(".price-alert-box")?.classList.toggle("is-help-open", detailSheetState.alertHelpOpen);
     return;
   }
+  const rearm = event.target.closest("[data-alert-rearm]");
+  if (rearm) { rearmAlert(rearm.dataset.alertRearm); return; }
+  const toggleHistory = event.target.closest("[data-alert-history]");
+  if (toggleHistory) {
+    const id = toggleHistory.dataset.alertHistory;
+    const open = !expandedAlertHistory.has(id);
+    if (open) expandedAlertHistory.add(id); else expandedAlertHistory.delete(id);
+    toggleHistory.setAttribute("aria-expanded", String(open));
+    toggleHistory.textContent = toggleHistory.textContent.replace(/[▴▾]$/, open ? "▴" : "▾");
+    toggleHistory.nextElementSibling.hidden = !open;
+    return;
+  }
   const removeBtn = event.target.closest("[data-alert-remove]");
   if (!removeBtn) return;
   removePriceAlert(removeBtn.dataset.alertRemove);
@@ -14280,6 +14404,7 @@ document.addEventListener("click", async (event) => {
       }
     }
     if (sourceState.selected !== nextSource) {
+      if (getSelectedSource() !== nextSource) crossSamples.clear();
       sourceState.selected = nextSource;
       saveDataSource();
       dataState.mode = nextSource;
@@ -16042,12 +16167,14 @@ function refreshWatchWarnings() {
 }
 window.addEventListener("offline", () => {
   networkOffline = true;
+  crossSamples.clear();
   watchRound.clear();
   refreshWatchWarnings();
   renderSourceSwitch();
 });
 window.addEventListener("online", () => {
   networkOffline = false;
+  crossSamples.clear();
   awaitingReconnect = true;
   refreshWatchWarnings();
   renderSourceSwitch();
