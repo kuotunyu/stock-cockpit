@@ -185,6 +185,7 @@ node --test tests/backend/verification-report.test.mjs tests/backend/quote-bulk-
 <summary>驗證發布條件、樣本成熟時間與五組合成案例</summary>
 
 ```sh
+node --test tests/backend/forward-verification.test.mjs
 node --test tests/backend/verification-policy.test.mjs
 node --test tests/backend/verification-publication.test.mjs
 node --test tests/backend/verification-population.test.mjs

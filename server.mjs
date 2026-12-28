@@ -1,24 +1,37 @@
+import { createForwardVerification } from "./forward-verification.mjs";
+import {
+  isValidCompactCalendarDate, unique, compactDaysDiff, isCalendarOpenOverride, nextScheduledTradingDate,
+  CALENDAR_EVIDENCE_POLICY_VERSION, HEURISTIC_MAX_GAP_DAYS, officialCalendarCoversInterval, officialSourceDate,
+  officialSessionCandidates, resolveNextTradingDate,
+} from "./verification-calendar.mjs";
+import {
+  TRADE_FEE_RATE, TRADE_TAX_RATES, VERIFY_ROUND_TRIP_COST_PCT, VERIFY_COST_NOTE, netReturnPct,
+  applyCostScenario, calculateNetR, cloneJson, OVERNIGHT_MIN_DAYS, tQuantile975, dayClusterCi,
+  summarizeFiniteMetric, classifyCohort, openEntryReturnOf, dedupeRowsByCode, openEntryNetSummary,
+  overnightMetricCoverage, aggregateOvernightRecords, calculateHoldingOutcome, holdingOutcomeCoverage,
+  modelHoldingOutcome, REGIME_NEAR_MA60_BAND, regimeBucket, regimeStamp, roundTo, stockLimitDownPrice,
+  isLimitDownLockedBar, stockTickSize, roundToStockTick, median,
+} from "./verification-metrics.mjs";
 import { streamTrades } from "./broker-stream.mjs";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import './portfolio-risk.js';
-import { prepareCompletedBenchmark, packCaptureOutcomes, readCaptureOutcomes, packCaptureCandidates, readCaptureCandidates, hasCaptureCandidates,
-  packPublicationSignals, readPublicationSignals, writePublicationSignals, publicationSignalCount, unpackPublicationView } from './verification-evidence.mjs';
 import {
-  rocYearToWestern, westernYearToRoc, formatDate,
-  toTaipeiCompactDate, toTaipeiTime, toCompactDate,
-  compactToIsoDate, compactToSlashDate, compactToRocSlashDate,
-  addMonthsCompact, addDaysCompact,
-} from './date-utils.mjs';
+  prepareCompletedBenchmark, readCaptureCandidates, hasCaptureCandidates, readPublicationSignals,
+  writePublicationSignals, publicationSignalCount, unpackPublicationView,
+} from "./verification-evidence.mjs";
+import {
+  rocYearToWestern, westernYearToRoc, formatDate, toTaipeiCompactDate, toTaipeiTime, toCompactDate,
+  compactToIsoDate, compactToSlashDate, compactToRocSlashDate, addMonthsCompact, addDaysCompact,
+} from "./date-utils.mjs";
 import { setBoundedDateCache, getFreshTtlCacheEntry } from './cache-utils.mjs';
 import { stableJson } from './stable-json.mjs';
 import {
   OVERNIGHT_FORMULA_VERSION, SWING_FORMULA_VERSION, overnightSnapshotFormulaVersion,
   verificationIdentity, verificationModelKey, priceVerificationIdentity, currentVerificationIdentity,
-  issuedVerificationIdentity, isHoldingIdentity, knownPriceCost, canonicalVerificationScope,
-  isCanonicalVerificationScope, verificationPublicationKey, verificationInputContent,
-  verificationScanAccounting, isVerificationComplete, publicationKind,
-} from './verification-policy.mjs';
+  isHoldingIdentity, knownPriceCost, canonicalVerificationScope, verificationPublicationKey,
+  verificationInputContent,
+} from "./verification-policy.mjs";
 const { calculatePortfolioPlanRisk, calculateNewPositionSize } = globalThis.Stock1Risk;
 import { createWriterLease } from "./writer-lease.mjs";
 import { createPersistence } from "./persistence.mjs";
@@ -668,36 +681,6 @@ function capacityValidationError(message, details) {
 // 每人一份 { settings, records }，整包同步（比照自選股/到價提醒）。
 // 成本採台股散戶慣用的「加權平均法」：買進手續費計入成本；賣出以平均成本結轉、算已實現損益。
 // 費用在「寫入當下」就算好存進紀錄（之後改折數不追溯），使用者也可自行覆寫。
-const TRADE_FEE_RATE = 0.001425; // 只作預設估算基準；實際費率、折讓與最低費用由券商自訂。
-// 舊版相容常數；v2 正式估算改走 effective-dated computeTradeTaxRule()。
-const TRADE_TAX_RATES = { stock: 0.003, etf: 0.001, dayTrade: 0.0015 };
-
-// ---- 前向驗證／回測的交易成本估算（D-20）----
-// 驗證單與回測樣本只有價格，沒有股數或部位金額，所以只能做**費率版**淨報酬：
-// 買進手續費＋賣出手續費（各 TRADE_FEE_RATE × 預設折數）＋賣出證交稅（一般股票 3‰）。
-// 因此它**套不上 computeTradeFee 的每筆最低 20 元**——成交金額低於約 23,400 元時實際費率更高，
-// 小額部位的真實成本會比這個數字大。也不等同交易帳本口徑，文案一律標「估算」。
-// 隔日沖是「今日收盤買、次日賣」，不是現股當沖，所以用全額 3‰ 而非減半的 1.5‰。
-const VERIFY_ROUND_TRIP_FEE_PCT = TRADE_FEE_RATE * 0.6 * 2 * 100;   // 0.171%
-const VERIFY_ROUND_TRIP_TAX_PCT = TRADE_TAX_RATES.stock * 100;       // 0.3%
-const VERIFY_ROUND_TRIP_COST_PCT = roundTo(VERIFY_ROUND_TRIP_FEE_PCT + VERIFY_ROUND_TRIP_TAX_PCT, 3); // 0.471%
-const VERIFY_COST_NOTE = `淨報酬為估算：已扣一買一賣的手續費與證交稅合計約 ${VERIFY_ROUND_TRIP_COST_PCT}%`
-  + "（以預設 6 折（乘 0.6）、一般股票 3‰ 計；未計每筆最低 20 元手續費與滑價，小額部位實際成本更高）。";
-// 毛報酬扣成本；null 進 null 出，不可讓缺值變成 -0.471。
-function netReturnPct(grossPct) {
-  return Number.isFinite(grossPct) ? roundTo(grossPct - VERIFY_ROUND_TRIP_COST_PCT) : null;
-}
-// 額外成本是已含基準成本之報酬的假設壓力，100 bps = 1 個百分點。
-function applyCostScenario({ baseReturnPct, extraCostBps } = {}) {
-  if (!Number.isFinite(baseReturnPct) || !Number.isFinite(extraCostBps) || extraCostBps < 0) return null;
-  const result = baseReturnPct - extraCostBps / 100;
-  return Number.isFinite(result) ? result : null;
-}
-function calculateNetR({ netPnl, initialRiskCash } = {}) {
-  if (!Number.isFinite(netPnl) || !Number.isFinite(initialRiskCash) || initialRiskCash <= 0) return null;
-  const result = netPnl / initialRiskCash;
-  return Number.isFinite(result) ? result : null;
-}
 const TRADE_SCHEMA_VERSION = 2;
 const TRADE_INSTRUMENT_TYPES = new Set([
   "stock",
@@ -988,19 +971,6 @@ function normalizeTradeSettings(input) {
       : 0.6,
     minFee: Number.isFinite(minFee) && minFee >= 0 && minFee <= 100 ? Math.round(minFee) : 20,
   };
-}
-
-function isValidCompactCalendarDate(value) {
-  const compact = String(value || "");
-  if (!/^\d{8}$/.test(compact)) return false;
-  const year = Number(compact.slice(0, 4));
-  const month = Number(compact.slice(4, 6));
-  const day = Number(compact.slice(6, 8));
-  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  return parsed.getUTCFullYear() === year
-    && parsed.getUTCMonth() === month - 1
-    && parsed.getUTCDate() === day;
 }
 
 function effectiveDividendStatus(raw) {
@@ -2133,6 +2103,26 @@ function safeBrokerCredentialStatus(credentials, savedPayload) {
 
 let dbCache = null;
 let dbLoadPromise = null;
+// 驗證引擎只查詢已取得的公司行動資料。讀取上游與提交草稿由服務負責。
+const {
+  migrateVerificationMetadata, sourceTimesFor, freezeVerificationCandidates, buildCaptureManifest,
+  fixedBenchmarkSpec, benchmarkModelKey, benchmarkPeriod, buildFixedHorizonObservation,
+  buildMatchedBenchmark, authoritativeBenchmarkCaptures, benchmarkMemoKey,
+  summarizeVerificationBenchmarks, summarizeCaptureCoverage, recordCaptureGaps,
+  compareVerificationAttempts, recordCaptureAttempt, summarizeVerificationPopulation,
+  swingMetricCoverage, summarizeMatureVerification, stripDuplicatedPublicationEvidence,
+  packStoredCaptureEvidence, publicSignalsView, publishVerification, observationIdentityFor,
+  observationInputFingerprint, storedObservationFor, authoritativeOvernightSnapshots,
+  selectSwingVerificationWindow, swingVerificationFillModel, recordSwingVerification,
+  WIN_RATE_MIN_SAMPLES, SWING_VERIFY_MAX_DAYS, supportsSwingEvaluation, markUnsupportedSwingEvaluation,
+  advanceSwingVerificationEntry, CORPORATE_ACTION_RATIO_TOLERANCE, applySwingCorporateAction,
+  replaySwingVerificationHistory, SWING_VERIFY_STALLED_DAYS, isStalledVerificationEntry,
+} = createForwardVerification({
+  corporateActionHistoryForCode, twseHoldingDateCovered, corporateActionResultMonthCovered,
+  corporateActionResultRatio, holdingActionEvidence,
+  invalidateSwingVerifySummaryCache,
+});
+
 const dbBackupDir = join(dataDir, "backups");
 const writerLease = createWriterLease({
   dataDir, dbPath, dbBackupDir, appVersion,
@@ -2730,10 +2720,6 @@ const PERSONAL_RESTORE_OPTIONS = Object.freeze({
 });
 const personalRestorePreviews = new Map();
 let personalRestoreCommitInProgress = false;
-
-function cloneJson(value) {
-  return JSON.parse(JSON.stringify(value));
-}
 
 function personalBackupChecksum(bundle) {
   const { integrity: _integrity, ...unsigned } = bundle;
@@ -3489,10 +3475,6 @@ function parseHistoricalQueryDate(value, maxPastDays = 3660) {
     throw new Error(`日期必須是最近 ${Math.floor(maxPastDays / 365)} 年內、不晚於台北今日的有效日期`);
   }
   return compact;
-}
-
-function unique(values) {
-  return [...new Set(values.filter((value) => value !== undefined && value !== null && value !== ""))];
 }
 
 function average(values) {
@@ -4306,7 +4288,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -6917,13 +6899,6 @@ function parseDispositionInterval(text) {
   if (/五分鐘|5\s*分鐘/.test(t)) return 5;
   return null;
 }
-function compactDaysDiff(fromCompact, toCompactStr) {
-  const a = toCompactDate(fromCompact), b = toCompactDate(toCompactStr);
-  if (!a || !b) return null;
-  const da = Date.UTC(Number(a.slice(0, 4)), Number(a.slice(4, 6)) - 1, Number(a.slice(6, 8)));
-  const db = Date.UTC(Number(b.slice(0, 4)), Number(b.slice(4, 6)) - 1, Number(b.slice(6, 8)));
-  return Math.round((db - da) / 86400000);
-}
 
 let surveillanceBoardCache = { key: "", value: null, expiresAt: 0 };
 let surveillanceBoardInFlight = null;
@@ -8789,168 +8764,6 @@ function groupPicks(picks, maxPerGroup = 20) {
 // 有效樣本 ≈ 天數，15 天的 95% 信賴區間約 ±8 個百分點——50% 與 57% 分不開，卻一個染色一個不染。
 // 這是成績單的讀取窗口；儲存的歷史不再依份數裁剪。
 const OVERNIGHT_SNAPSHOT_LIMIT = 260;
-// 與波段的 WIN_RATE_MIN_SAMPLES 同精神：累計天數低於此，成績單的百分比不當結論呈現（不染色）。
-const OVERNIGHT_MIN_DAYS = 20;
-
-// Student t 的 97.5% 分位數（雙尾 95%）。成績單的有效樣本是「天數」，20 天用 1.96 會讓區間窄約 7%。
-const T_QUANTILE_975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101, 2.093, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042];
-function tQuantile975(df) {
-  if (!Number.isFinite(df) || df <= 0) return NaN;
-  if (df <= 30) return T_QUANTILE_975[Math.floor(df) - 1];
-  if (df <= 40) return 2.021;
-  if (df <= 60) return 2.0;
-  if (df <= 120) return 1.98;
-  return 1.96;
-}
-
-// 以「日」為叢集的 95% 信賴區間。中心是 Σ達成 ÷ Σ驗證——**與畫面上的勝率是同一個數**；
-// 標準誤用叢集穩健公式：Var = G/(G−1) · Σ(x_g − p·n_g)² / (Σn)²，G＝有驗證數的天數，臨界值 t(G−1)。
-// 舊寫法拿「每日達成率的等權平均」當中心：實機每日 12～60 檔、差五倍，小樣本日的極端值被放大，
-// 曾算出下界 41.5% 高於畫面顯示的 38.7%、還把它染成綠色。回 null 代表「算不出來」（不足 2 天），不是 0。
-function dayClusterCi(records, countField, denomField = "verified") {
-  const clusters = (records || [])
-    .map((record) => ({ n: Number(record?.[denomField]), x: Number(record?.[countField] || 0) }))
-    .filter((item) => Number.isFinite(item.n) && item.n > 0 && Number.isFinite(item.x));
-  const groups = clusters.length;
-  if (groups < 2) return null;
-  const totalN = clusters.reduce((sum, item) => sum + item.n, 0);
-  const p = clusters.reduce((sum, item) => sum + item.x, 0) / totalN;
-  const residualSq = clusters.reduce((sum, item) => sum + (item.x - p * item.n) ** 2, 0);
-  const variance = (groups / (groups - 1)) * residualSq / (totalN * totalN);
-  const se = Math.sqrt(variance);
-  const t = tQuantile975(groups - 1);
-  return {
-    n: groups,
-    mean: roundTo(p, 4),
-    se: roundTo(se, 4),
-    t,
-    low: roundTo(Math.max(0, p - t * se), 4),
-    high: roundTo(Math.min(1, p + t * se), 4),
-  };
-}
-
-// 不做 Number coercion：空字串、null、布林值不是數值觀察，合法0保留。
-function summarizeFiniteMetric(values) {
-  const valid = values.filter(Number.isFinite);
-  return { value: valid.length ? valid.reduce((sum, value) => sum + value, 0) / valid.length : null,
-    validCount: valid.length, totalCount: values.length, missingCount: values.length - valid.length,
-    reason: !valid.length ? 'no-valid-values' : valid.length < values.length ? 'partial-field-coverage' : null };
-}
-
-function datedMetric(rows, read, dateField = 'tradeDate') {
-  const metric = summarizeFiniteMetric(rows.map(read));
-  return { ...metric, validDays: new Set(rows.filter(row => Number.isFinite(read(row))).map(row => row[dateField]).filter(Boolean)).size };
-}
-
-function classifyCohort(capture, { asOf, tradingDates, maxSessions = 15 }) {
-  const start = toCompactDate(capture.tradeDate || capture.asOf || '');
-  const end = toCompactDate(asOf || '');
-  const array = Array.isArray(tradingDates);
-  const days = unique((array ? tradingDates : tradingDates?.tradingDays || []).map(toCompactDate).filter(isValidCompactCalendarDate)).sort();
-  const knownSessions = days.filter(day => day > start && day <= end).length;
-  const unknown = { mature: null, ageSessions: null, reason: 'official-calendar-coverage-unknown' };
-  if (!isValidCompactCalendarDate(start) || !isValidCompactCalendarDate(end) || end < start) return unknown;
-  if (array) return knownSessions >= maxSessions
-    ? { mature: true, ageSessions: null, reason: 'known-sessions-lower-bound', knownSessions } : unknown;
-  if (!officialCalendarCoversInterval(tradingDates, start, end) || !days.includes(start) || toCompactDate(tradingDates?.through || '') < end) return knownSessions >= maxSessions
-    ? { mature: true, ageSessions: null, reason: 'known-sessions-lower-bound', knownSessions } : unknown;
-  return { mature: knownSessions >= maxSessions, ageSessions: knownSessions, reason: knownSessions >= maxSessions ? null : 'window-not-complete' };
-}
-
-// 次日開盤進場的毛報酬：新列直接有 openEntryReturn；2026-09-13 之前落盤的 final 列沒有這一欄，
-// 由「收盤相對基準」與「開盤相對基準」推回 close/open − 1（同一個數，不需要重觀察）。一價漲停鎖死的列回 null。
-function openEntryReturnOf(row) {
-  if (!row || row.openEntrySkipped) return null;
-  if (Number.isFinite(row.openEntryReturn)) return row.openEntryReturn;
-  // 缺值是 null／undefined，不是 0：Number(null) === 0 會把「沒有開盤價」當成開盤等於基準價。
-  const open = row.openReturn;
-  const close = row.currentReturn;
-  if (typeof open !== "number" || typeof close !== "number" || !Number.isFinite(open) || !Number.isFinite(close) || 1 + open / 100 <= 0) return null;
-  return roundTo(((1 + close / 100) / (1 + open / 100) - 1) * 100, 4);
-}
-
-// 同一檔同日可能同時進兩群（強勢續攻的條件是回檔轉強的超集），以「檔」為單位去重、同檔取分數最高那筆代表。
-function dedupeRowsByCode(rows) {
-  const best = new Map();
-  for (const row of rows || []) {
-    const current = best.get(row.code);
-    if (!current || (Number(row.score) || 0) > (Number(current.score) || 0)) best.set(row.code, row);
-  }
-  return [...best.values()];
-}
-
-// 一天的開盤進場淨報酬摘要：獲利總和／虧損總和（算獲利因子用）、平均（算連虧用）。
-function openEntryNetSummary(rows, costKnown) {
-  const values = costKnown ? (rows || []).map((row) => netReturnPct(openEntryReturnOf(row))).filter(Number.isFinite) : [];
-  if (!values.length) return null;
-  const gain = values.filter((value) => value > 0).reduce((sum, value) => sum + value, 0);
-  const loss = values.filter((value) => value < 0).reduce((sum, value) => sum - value, 0);
-  return { count: values.length, gain: roundTo(gain, 4), loss: roundTo(loss, 4), avg: roundTo(values.reduce((sum, value) => sum + value, 0) / values.length, 4) };
-}
-
-function overnightMetricCoverage(rows, knownCost = true, holding = false) {
-  const price = (row, field) => Number.isFinite(row[field]) ? row[field] : null;
-  const costKnown = knownCost || holding;
-  const openEntryNet = (row) => costKnown ? netReturnPct(openEntryReturnOf(row)) : null;
-  const event = (row, field, evidence) => Number.isFinite(price(row, evidence)) && typeof row[field] === 'boolean' ? Number(row[field]) : null;
-  return Object.fromEntries(Object.entries({
-    avgOpenReturn: row => price(row, 'openReturn'), avgCloseReturn: row => price(row, 'currentReturn'),
-    avgHighReturn: row => price(row, 'highReturn'),
-    hitPlus2: row => event(row, 'hitPlus2', 'highReturn'), brokeMinus2: row => event(row, 'brokeMinus2', 'lowReturn'),
-    // 原布林不改寫；只有成本模型已知且相應價格有效時才衍生淨勝負分母。
-    winAtOpen: row => holding ? (Number.isFinite(row.holdingOutcomes?.open?.netPnl) ? Number(row.holdingOutcomes.open.netPnl > 0) : null) : knownCost ? event(row, 'winAtOpen', 'openReturn') : null,
-    winAtClose: row => holding ? (Number.isFinite(row.holdingOutcomes?.close?.netPnl) ? Number(row.holdingOutcomes.close.netPnl > 0) : null) : knownCost ? event(row, 'winAtClose', 'currentReturn') : null,
-    avgOpenReturnNet: row => holding ? row.holdingOutcomes?.open?.holdingReturnPct ?? null : knownCost ? netReturnPct(price(row, 'openReturn')) : null,
-    avgCloseReturnNet: row => holding ? row.holdingOutcomes?.close?.holdingReturnPct ?? null : knownCost ? netReturnPct(price(row, 'currentReturn')) : null,
-    // 次日開盤進場（可執行口徑）：價格觀察，含息模型也用同一條 0.471% 扣法（現金模型沒有開盤進場的部位定義）。
-    avgOpenEntryReturn: row => openEntryReturnOf(row),
-    avgOpenEntryReturnNet: row => openEntryNet(row),
-    winAtOpenEntry: row => Number.isFinite(openEntryNet(row)) ? Number(openEntryNet(row) > 0) : null,
-  }).map(([key, read]) => [key, { ...datedMetric(rows, read, 'observationDate'),
-    ...(!knownCost && !holding && ['winAtOpen','winAtClose','avgOpenReturnNet','avgCloseReturnNet','avgOpenEntryReturnNet','winAtOpenEntry'].includes(key) ? { reason: 'legacy-unknown-cost-model' } : {}) }]));
-}
-
-function aggregateOvernightRecords(records) {
-  const coverage = Object.fromEntries(['avgOpenReturn','avgCloseReturn','avgHighReturn','avgOpenReturnNet','avgCloseReturnNet','hitPlus2','brokeMinus2','winAtOpen','winAtClose','avgOpenEntryReturn','avgOpenEntryReturnNet','winAtOpenEntry'].map(field => {
-    const parts = records.map(record => record.metricCoverage[field]);
-    const validCount = parts.reduce((sum, part) => sum + part.validCount, 0);
-    const totalCount = parts.reduce((sum, part) => sum + part.totalCount, 0);
-    return [field, { value: validCount ? parts.reduce((sum, part) => sum + (part.value ?? 0) * part.validCount, 0) / validCount : null,
-      validCount, totalCount, missingCount: totalCount - validCount,
-      validDays: new Set(records.filter(record => record.metricCoverage[field].validCount > 0).map(record => record.observationDate)).size,
-      reason: parts.some(part => part.reason === 'legacy-unknown-cost-model') ? 'legacy-unknown-cost-model' : !validCount ? 'no-valid-values' : validCount < totalCount ? 'partial-field-coverage' : null }];
-  }));
-  const ci = field => {
-    const days = new Map();
-    for (const record of records) {
-      const metric = record.metricCoverage[field];
-      const day = days.get(record.observationDate) || { n: 0, x: 0 };
-      day.n += metric.validCount; day.x += (metric.value ?? 0) * metric.validCount;
-      days.set(record.observationDate, day);
-    }
-    return dayClusterCi([...days.values()], 'x', 'n');
-  };
-  // 開盤進場的獲利因子與最長連虧（以「觀察日」為叢集）：只有帶 openEntryNet 的逐日紀錄算得出來。
-  const openEntryDays = records.filter(record => record.openEntryNet && Number.isFinite(record.openEntryNet.avg))
-    .slice().sort((a, b) => String(a.observationDate).localeCompare(String(b.observationDate)));
-  let run = 0; let longest = 0; let worst = null;
-  for (const record of openEntryDays) {
-    if (record.openEntryNet.avg < 0) { run += 1; longest = Math.max(longest, run); } else run = 0;
-    if (!worst || record.openEntryNet.avg < worst.avgNet) worst = { day: record.observationDate, avgNet: record.openEntryNet.avg, count: record.openEntryNet.count };
-  }
-  const gain = openEntryDays.reduce((sum, record) => sum + record.openEntryNet.gain, 0);
-  const loss = openEntryDays.reduce((sum, record) => sum + record.openEntryNet.loss, 0);
-  return { days: records.length, signals: records.reduce((sum, record) => sum + record.verified, 0),
-    ...Object.fromEntries(['hitPlus2','brokeMinus2','winAtOpen','winAtClose','winAtOpenEntry'].map(field => [field, (coverage[field].value ?? 0) * coverage[field].validCount])),
-    ...Object.fromEntries(['avgOpenReturn','avgCloseReturn','avgOpenReturnNet','avgCloseReturnNet','avgOpenEntryReturn','avgOpenEntryReturnNet'].map(field => [field, coverage[field].value])),
-    metricCoverage: coverage, minDays: OVERNIGHT_MIN_DAYS,
-    ci: Object.fromEntries(['hitPlus2','winAtOpen','winAtClose','winAtOpenEntry'].map(field => [field, ci(field)])),
-    openEntry: openEntryDays.length
-      ? { days: openEntryDays.length, profitFactorNet: loss > 0 ? roundTo(gain / loss) : null, profitFactorReason: loss > 0 ? null : 'no-losing-day',
-          maxConsecutiveLossDays: longest, worstDay: worst }
-      : null };
-}
-
 // ===== 當沖統計（TWSE TWTB4U，每日）=====
 // 當沖成交股數 ÷ 當日總成交股數 ＝ 當沖比：比率高代表那天的量是沖出來的，隔日賣壓與籌碼穩定度是另一回事。
 // 上櫃的每日當沖統計端點尚未核對（TPEx 網站有 Cloudflare 驗證），先只接上市；抓不到就沒有標籤、不擋掃描。
@@ -9246,113 +9059,6 @@ async function buildOvernightSignals({ dateCompact = "", maxPerGroup = 20, maxCa
   return task;
 }
 
-// 不把還原座標報酬當作貨幣損益；費用與事件完整性由呼叫者顯式提供。
-function calculateHoldingOutcome({ initialPosition = {}, exit = {}, events = [], costs = {}, eventCoverage = 'unknown' } = {}) {
-  const missingReasons = [];
-  // toCompactDate 的通用預設是今天；貨幣證據缺日期時絕不能沿用該預設。
-  const holdingDate = value => value == null || value === '' ? '' : toCompactDate(value);
-  const finite = value => typeof value === 'number' && Number.isFinite(value);
-  const nonnegative = value => finite(value) && value >= 0;
-  const start = holdingDate(initialPosition.date), end = holdingDate(exit.date);
-  const evidence = { initialPosition: cloneJson(initialPosition), exit: cloneJson(exit), costs: cloneJson(costs),
-    eventCoverage, inputEvents: cloneJson(events), events: [], initialNotional: null, initialInvestment: null, originalRiskMoney: null,
-    finalShares: null, cashPaid: 0, cashReceivable: 0, additionalInvestment: 0, grossHoldingReturnPct: null };
-  const unavailable = status => ({ status, netPnl: null, holdingReturnPct: null, returnBasis: 'cash-holding-return', missingReasons: unique(missingReasons), evidence });
-  if (!isValidCompactCalendarDate(start) || !isValidCompactCalendarDate(end) || end < start) missingReasons.push('position-or-exit-date-missing');
-  if (!(finite(initialPosition.price) && initialPosition.price > 0 && finite(initialPosition.shares) && initialPosition.shares > 0)) missingReasons.push('initial-position-missing');
-  if (!(finite(exit.price) && exit.price > 0)) missingReasons.push('exit-price-missing');
-  if (eventCoverage !== 'complete') missingReasons.push('corporate-action-coverage-unknown');
-  if (missingReasons.length) return unavailable('unpriced');
-  const notional = initialPosition.price * initialPosition.shares;
-  evidence.initialNotional = notional;
-  evidence.originalRiskMoney = finite(initialPosition.originalStop) ? (initialPosition.price - initialPosition.originalStop) * initialPosition.shares : null;
-  let totalCost = null, buyFee = 0;
-  if (costs.model === 'explicit-cash-fees-v1') {
-    if (['buyFee','sellFee','tax'].every(key => nonnegative(costs[key]))) {
-      buyFee = costs.buyFee; totalCost = costs.buyFee + costs.sellFee + costs.tax;
-    } else missingReasons.push('explicit-cash-fees-incomplete');
-  } else if (costs.model === 'initial-notional-flat-total-v1' && nonnegative(costs.total)) totalCost = costs.total;
-  else missingReasons.push('cost-model-or-total-missing');
-  evidence.initialInvestment = totalCost === null ? null : notional + buyFee;
-  let shares = initialPosition.shares, unsupported = false;
-  const pendingShares = [];
-  const revisions = new Map();
-  for (const event of events) {
-    const key = event.id || event.exDate;
-    const previous = revisions.get(key);
-    if (!previous || (event.revision || 0) >= (previous.revision || 0)) revisions.set(key, event);
-  }
-  for (const event of [...revisions.values()].sort((a,b) => String(a.exDate).localeCompare(String(b.exDate)))) {
-    const day = holdingDate(event.exDate);
-    if (!day || !event.source) { missingReasons.push('event-evidence-missing'); continue; }
-    if (event.status === 'withdrawn' || day <= start || day > end) continue;
-    if (event.formulaComplete === false) { missingReasons.push('event-announcement-incomplete'); continue; }
-    for (const credit of pendingShares) if (!credit.applied && credit.date < day) { shares += credit.shares; credit.applied = true; }
-    if (pendingShares.some(credit => !credit.applied) && !Number.isFinite(event.eligibleShares)) missingReasons.push('event-eligibility-unproven');
-    const eligibleShares = Number.isFinite(event.eligibleShares) && event.eligibleShares >= 0 ? event.eligibleShares : shares;
-    const applied = { ...cloneJson(event), eligibleShares };
-    evidence.events.push(applied);
-    if (!['cash-dividend','stock-dividend','subscription','dividend'].includes(event.kind)) {
-      unsupported = true; missingReasons.push('unsupported-corporate-action'); continue;
-    }
-    if (['cash-dividend','dividend'].includes(event.kind)) {
-      if (!nonnegative(event.cashDividend)) missingReasons.push('cash-dividend-missing');
-      else {
-        const amount = eligibleShares * event.cashDividend;
-        applied.cashEntitlement = amount;
-        if (holdingDate(event.paymentDate) && holdingDate(event.paymentDate) <= end) evidence.cashPaid += amount;
-        else evidence.cashReceivable += amount;
-      }
-    }
-    if (event.kind === 'stock-dividend' || (event.kind === 'dividend' && event.stockRatio !== 0)) {
-      const settlement = event.stockSettlement;
-      if (!settlement?.source || !nonnegative(settlement.shares) || !Number.isInteger(settlement.shares) || !nonnegative(settlement.cashInLieu)
-        || !isValidCompactCalendarDate(holdingDate(settlement.availableDate)) || holdingDate(settlement.availableDate) < day
-        || holdingDate(settlement.availableDate) > end) missingReasons.push('stock-settlement-unproven');
-      else { pendingShares.push({ date: holdingDate(settlement.availableDate), shares: settlement.shares }); evidence.cashReceivable += settlement.cashInLieu; }
-    }
-    if (event.kind === 'subscription' || (event.kind === 'dividend' && event.subscriptionRatio !== 0)) {
-      if (event.participation === false) continue;
-      if (event.participation !== true || !nonnegative(event.subscriptionShares) || !Number.isInteger(event.subscriptionShares)
-        || !nonnegative(event.subscriptionInvestment) || !isValidCompactCalendarDate(holdingDate(event.subscriptionAvailableDate))
-        || holdingDate(event.subscriptionAvailableDate) < day || holdingDate(event.subscriptionAvailableDate) > end) missingReasons.push('subscription-participation-or-settlement-missing');
-      else { pendingShares.push({ date: holdingDate(event.subscriptionAvailableDate), shares: event.subscriptionShares }); evidence.additionalInvestment += event.subscriptionInvestment; }
-    }
-  }
-  for (const credit of pendingShares) if (!credit.applied) shares += credit.shares;
-  evidence.finalShares = shares;
-  if (unsupported) return unavailable('unsupported');
-  if (missingReasons.some(reason => !['explicit-cash-fees-incomplete','cost-model-or-total-missing'].includes(reason))) return unavailable('unpriced');
-  const grossPnl = exit.price * shares + evidence.cashPaid + evidence.cashReceivable - notional - evidence.additionalInvestment;
-  evidence.grossPnl = roundTo(grossPnl, 10);
-  evidence.grossHoldingReturnPct = evidence.additionalInvestment ? null : grossPnl / notional * 100;
-  if (totalCost === null) return unavailable('unpriced');
-  const netPnl = roundTo(grossPnl - totalCost, 10);
-  if (evidence.additionalInvestment) missingReasons.push('multiple-cash-flow-return-undefined');
-  return { status: 'complete', netPnl, holdingReturnPct: evidence.additionalInvestment ? null : netPnl / evidence.initialInvestment * 100,
-    returnBasis: 'cash-holding-return', missingReasons, evidence };
-}
-
-function holdingOutcomeCoverage(outcomes) {
-  const valued = outcomes.filter(outcome => Number.isFinite(outcome?.netPnl));
-  return { totalCount: outcomes.length, validCount: valued.length, missingCount: outcomes.length - valued.length,
-    returnValidCount: outcomes.filter(outcome => Number.isFinite(outcome?.holdingReturnPct)).length,
-    unsupportedCount: outcomes.filter(outcome => outcome?.status === 'unsupported').length,
-    missingReasons: Object.fromEntries(unique(outcomes.flatMap(outcome => outcome?.missingReasons || ['holding-outcome-missing']))
-      .map(reason => [reason, outcomes.filter(outcome => (outcome?.missingReasons || ['holding-outcome-missing']).includes(reason)).length])) };
-}
-function createHypotheticalHoldingPosition(date, price, originalStop = null) {
-  return { date: toCompactDate(date), price, shares: 1, originalStop,
-    initialNotional: price, originalRiskMoney: Number.isFinite(originalStop) ? price - originalStop : null,
-    quantitySource: 'normalized-one-share-assumption-v1', source: 'frozen-signal-price',
-    eligibilityRule: 'held-before-ex-date', reinvestment: false };
-}
-function modelHoldingOutcome(position, exit, events, coverage, costModelVersion) {
-  return calculateHoldingOutcome({ initialPosition: position || {}, exit, events, eventCoverage: coverage,
-    costs: { model: 'initial-notional-flat-total-v1', total: position && costModelVersion === 'initial-notional-flat-0.471pct-v1' ? position.price * position.shares * VERIFY_ROUND_TRIP_COST_PCT / 100 : null,
-      source: 'initial-notional-flat-0.471pct-v1', note: '原始價款乘0.471%；非實際費稅；未計個人股利稅與補充保費' } });
-}
-
 // 公告是模型應收假設，不能作為已支付或可處分新股的證據。
 function holdingActionEvidence(code, date, detected = false) {
   const withdrawn = fundamentalsHistory?.dividends?.[cleanCode(code)]?.[date];
@@ -9408,207 +9114,6 @@ async function getTpexHoldingActionMonth(month) {
   })().finally(() => tpexHoldingFlights.delete(month));
   tpexHoldingFlights.set(month, task);
   return task;
-}
-
-function migrateVerificationMetadata(input) {
-  const db = cloneJson(input);
-  for (const item of [...(db.signalSnapshots || []), ...Object.values(db.swingVerification || {}).flat()]) {
-    item.identity = verificationIdentity(item);
-    // 舊 observed 的原始證據不改寫；讀取時由 verificationIdentity 明示 unknown。
-  }
-  return db;
-}
-
-function sourceTimesFor(reference) {
-  return Object.fromEntries(Object.entries(reference.markets || {}).map(([market, value]) => [market, {
-    sourceAsOf: value.asOf || null, precision: value.asOf ? 'date' : 'unknown', observedAt: value.fetchedAt || null,
-  }]));
-}
-
-// 在 preselection 當下固定來源、原價與順位，不能從非同步完成次序或顯示榜單重建。
-function freezeVerificationCandidates(candidates, reference) {
-  return candidates.map((quote, index) => Object.freeze({
-    code: quote.code, exchange: quote.exchange, candidateRank: index + 1,
-    price: Number.isFinite(quote.price) ? quote.price : null,
-    source: quote.source || null, sourceAsOf: quote.asOf || null,
-    observedAt: reference.markets?.[quote.exchange === 'TWSE' ? 'twse' : 'tpex']?.fetchedAt || null,
-  }));
-}
-
-function buildCaptureManifest({ capture, body }) {
-  const candidates = cloneJson(body.candidatePool || null);
-  const outcomes = cloneJson(body.inputEvidence || []);
-  const { terminal, marketsComplete, allFailed } = verificationScanAccounting(body, capture.tradeDate);
-  const complete = capture.complete && terminal && marketsComplete && !allFailed;
-  // outcomes 與 candidates 直接以 packed 形式存（deflate＋sha256）：讀取走 readCaptureOutcomes／readCaptureCandidates。
-  return packCaptureCandidates(packCaptureOutcomes({
-    manifestVersion: 1, captureId: capture.captureId, strategy: capture.strategy, tradeDate: capture.tradeDate,
-    kind: capture.kind, identity: cloneJson(capture.identity), revision: capture.revision,
-    requestScope: cloneJson(capture.requestScope), canonical: isCanonicalVerificationScope(capture.strategy, capture.requestScope),
-    inputFingerprint: capture.inputFingerprint, capturedAt: body.generatedAt || null,
-    publicationStartedAt: capture.publicationStartedAt, publishedAt: capture.publishedAt,
-    sourceTimes: cloneJson(capture.sourceTimes), coverage: cloneJson(capture.coverage), scanQuality: cloneJson(capture.scanQuality),
-    status: allFailed ? 'failed' : complete ? (capture.signals.length ? 'complete' : 'complete-zero') : 'incomplete',
-    fullRecord: complete, degraded: capture.degraded, candidates, outcomes,
-    populationModels: (capture.strategy === 'swing' ? [false, true] : [false]).map(nextOpen => {
-      const identity = issuedVerificationIdentity(capture, nextOpen);
-      return { identity, modelKey: verificationModelKey(identity), ...(nextOpen ? { resultBasis: 'original-close-observation-exit-and-window' } : {}) };
-    }),
-    missingReasons: [...(!candidates ? ['candidate-pool-not-recorded'] : []), ...(!terminal ? ['terminal-accounting-incomplete'] : []), ...(!marketsComplete ? ['market-dates-incomplete'] : [])],
-    // 訊號與驗證單分層：即使鎖死無法建立驗證單，issued identity 仍先保留。
-    issued: capture.kind === 'formal' && complete ? [...new Map(capture.signals.map(signal => [signal.signalId, {
-      signalId: signal.signalId, code: signal.code, exchange: signal.exchange || null,
-      scenario: signal.group || signal.scenario?.key || 'unknown', fillRisk: signal.fillRisk || null,
-    }])).values()] : [],
-  }));
-}
-
-// 固定期間候選池是獨立價格觀察，不能借用提前退出或含息現金模型。
-function fixedBenchmarkSpec(strategy) {
-  return { version: 'frozen-pool-fixed-price-v1', strategy,
-    horizon: strategy === 'swing' ? 'next-open-to-session-15-close' : 'signal-close-to-next-close',
-    sessions: strategy === 'swing' ? 15 : 1, entryField: strategy === 'swing' ? 'open' : 'close',
-    returnBasis: 'adjusted-reference-price', costModelVersion: 'flat-round-trip-0.471pct-v1', costPct: 0.471,
-    weighting: 'equal-weight-frozen-pool-by-exchange', poolPolicy: 'complete-exchange-pool-only',
-    priceSourceVersion: 'official-stock-month-v1', adjustmentVersion: 'official-reference-ratio-v1',
-    calendarVersion: 'TWSE-FMTQIK-official-monthly-sessions-v2', timingPolicy: 'price-observation-with-publication-disclosure-v1' };
-}
-
-function benchmarkModelKey(capture, spec = fixedBenchmarkSpec(capture.strategy)) {
-  return stableJson({ captureIdentity: verificationIdentity(capture), benchmarkSpec: spec });
-}
-
-function benchmarkPeriod(capture, calendar, spec) {
-  const signalDate = toCompactDate(capture.tradeDate || '');
-  if (!isValidCompactCalendarDate(signalDate) || !calendar?.tradingDays?.includes(signalDate)) return null;
-  const days = unique(calendar?.tradingDays || []).filter(day => day > signalDate).sort();
-  const exitDate = days[spec.sessions - 1];
-  if (!exitDate || !calendar.through || exitDate > calendar.through) return null;
-  for (let month = signalDate.slice(0,6); month <= exitDate.slice(0,6); month = addMonthsCompact(month + '01', 1).slice(0,6)) {
-    if (!calendar.coveredMonths?.includes(month)) return null;
-    const evidence = calendar.monthEvidence?.[month];
-    const requiredThrough = month === exitDate.slice(0,6) ? exitDate : addDaysCompact(addMonthsCompact(month+'01',1),-1);
-    // 跨月前置月份必須涵蓋月底；last-good不得把未觀測交易日當休市跳過。
-    if (!evidence || evidence.source !== 'TWSE FMTQIK' || !Number.isFinite(Date.parse(evidence.requestedAt))
-      || !Number.isFinite(Date.parse(evidence.observedAt)) || Date.parse(evidence.observedAt) < Date.parse(evidence.requestedAt)
-      || evidence.coveredFrom !== month+'01'
-      || !isValidCompactCalendarDate(evidence.coveredThrough) || evidence.coveredThrough < requiredThrough) return null;
-  }
-  return { entryDate: capture.strategy === 'swing' ? days[0] : signalDate, exitDate };
-}
-
-function buildFixedHorizonObservation({ capture, candidate, rows = [], calendar, benchmarkSpec, actionResults = {} }) {
-  const spec = benchmarkSpec || fixedBenchmarkSpec(capture.strategy);
-  const period = benchmarkPeriod(capture, calendar, spec);
-  const result = { captureId: capture.captureId, inputFingerprint: capture.inputFingerprint,
-    modelKey: benchmarkModelKey(capture,spec), code: candidate.code, exchange: candidate.exchange,
-    horizon: spec.horizon, returnBasis: spec.returnBasis, period, status: 'unavailable', returnPct: null, missingReasons: [], evidence: null };
-  const missing = reason => ({ ...result, missingReasons: [reason] });
-  if (stableJson(spec) !== stableJson(fixedBenchmarkSpec(capture.strategy))) return missing('benchmark-model-unsupported');
-  if (!period) return missing('official-session-horizon-unavailable');
-  const expectedSource = candidate.exchange === 'TWSE' ? 'TWSE STOCK_DAY' : candidate.exchange === 'TPEx' ? 'TPEx tradingStock' : null;
-  if (!expectedSource) return missing('market-unknown');
-  const dates = unique([period.entryDate, ...(calendar.tradingDays || []).filter(day => day > period.entryDate && day <= period.exitDate)]).sort();
-  const byDate = new Map();
-  for (const row of rows) {
-    const date = toCompactDate(row.date || '');
-    if (!dates.includes(date)) continue;
-    if (byDate.has(date)) return missing('duplicate-price-date');
-    if (row.code !== candidate.code || row.exchange !== candidate.exchange || row.source !== expectedSource || row.priceCoordinate === 'adjusted') return missing('price-source-or-coordinate-mismatch');
-    if (!Number.isFinite(row.close) || row.close <= 0 || !Number.isFinite(Date.parse(row.observedAt))
-      || Date.parse(row.observedAt) < Date.parse(`${compactToIsoDate(date)}T13:35:00+08:00`)) return missing('official-price-evidence-missing');
-    byDate.set(date,row);
-  }
-  if (dates.some(date => !byDate.has(date))) return missing('official-session-price-missing');
-  const entry = byDate.get(period.entryDate), exit = byDate.get(period.exitDate);
-  const entryPrice = entry[spec.entryField];
-  if (!(Number.isFinite(entryPrice) && entryPrice > 0)) return missing('entry-price-missing');
-  if (capture.strategy === 'overnight') {
-    if (candidate.source !== candidate.exchange + ' OpenAPI' || toCompactDate(candidate.sourceAsOf || '') !== period.entryDate
-      || !(Number.isFinite(candidate.price) && candidate.price > 0)) return missing('frozen-official-close-unproven');
-    if (candidate.price !== entryPrice) return missing('frozen-close-source-revision-mismatch');
-  }
-  let adjustedEntryPrice = entryPrice;
-  const adjustments = [];
-  for (let index = 1; index < dates.length; index++) {
-    const date = dates[index], row = byDate.get(date), prior = byDate.get(dates[index-1]);
-    const action = candidate.exchange === 'TWSE' ? actionResults[date] : null;
-    let ratio;
-    if (action && Number.isFinite(action.preClose) && action.preClose > 0 && Number.isFinite(action.referencePrice) && action.referencePrice > 0) {
-      if (action.preClose !== prior.close) return missing('official-action-price-revision-mismatch');
-      ratio = action.referencePrice / action.preClose;
-    }
-    else if (row.exchangeCorporateActionMark) return missing('official-action-ratio-missing');
-    else {
-      const quantified = swingVerificationActionRatio(row,{price:prior.close},{adjacent:true});
-      if (!quantified.quantified) return missing('official-action-ratio-missing');
-      ratio = quantified.ratio ?? 1;
-    }
-    adjustedEntryPrice *= ratio;
-    if (ratio !== 1) adjustments.push({date,ratio,source:action ? 'TWSE-TWT49U' : expectedSource, ...(action ? {input:cloneJson(action)} : {previousClose:prior.close,exchangePreviousClose:row.exchangePreviousClose})});
-  }
-  const value = (exit.close / adjustedEntryPrice - 1) * 100 - spec.costPct;
-  if (!Number.isFinite(value)) return missing('fixed-return-not-finite');
-  const openAt = Date.parse(`${compactToIsoDate(period.entryDate)}T09:00:00+08:00`);
-  const lower = Date.parse(capture.publicationStartedAt), upper = Date.parse(capture.availableConfirmedAt);
-  const timing = capture.strategy !== 'swing' ? 'close-observation-not-executable'
-    : Number.isFinite(lower) && lower >= openAt ? 'late-publication'
-    : Number.isFinite(upper) && upper < openAt ? 'available-before-open' : 'timing-uncertain';
-  return { ...result, status:'complete', returnPct:value,
-    evidence:{entry:{date:period.entryDate,price:entryPrice,source:entry.source,observedAt:entry.observedAt},
-      exit:{date:period.exitDate,price:exit.close,source:exit.source,observedAt:exit.observedAt}, adjustedEntryPrice,
-      rows:dates.map(date=>cloneJson(byDate.get(date))), adjustments, calendar:cloneJson(calendar), timing,
-      publicationStartedAt:capture.publicationStartedAt || null, availableConfirmedAt:capture.availableConfirmedAt || null,
-      frozenCandidate:cloneJson(candidate),costPct:spec.costPct} };
-}
-
-function buildMatchedBenchmark({ capture, observations = [], benchmarkSpec }) {
-  const spec = benchmarkSpec || fixedBenchmarkSpec(capture.strategy), modelKey = benchmarkModelKey(capture,spec);
-  const poolCoverage = {}, paired = [], missingReasons = {};
-  const note = reason => { missingReasons[reason] = (missingReasons[reason] || 0) + 1; };
-  const valid = row => row?.status === 'complete' && Number.isFinite(row.returnPct) && row.modelKey === modelKey
-    && row.captureId === capture.captureId && row.inputFingerprint === capture.inputFingerprint
-    && row.horizon === spec.horizon && row.returnBasis === spec.returnBasis;
-  for (const exchange of unique((capture.candidates || []).map(item=>item.exchange))) {
-    const candidates = capture.candidates.filter(item=>item.exchange === exchange);
-    const values = candidates.map(candidate=>observations.find(row=>row.code === candidate.code && row.exchange === exchange && valid(row)));
-    const period = values.find(Boolean)?.period;
-    const samePeriod = values.filter(row=>row && period && stableJson(row.period) === stableJson(period));
-    const complete = candidates.length > 0 && samePeriod.length === candidates.length;
-    poolCoverage[exchange] = { eligibleCount:candidates.length,validCount:samePeriod.length,status:complete?'complete':'unavailable',
-      benchmarkMean:complete ? samePeriod.reduce((sum,row)=>sum+row.returnPct,0)/candidates.length : null,period:period || null,
-      missingReasons:candidates.flatMap((candidate,i)=>values[i] ? (samePeriod.includes(values[i]) ? [] : ['period-mismatch'])
-        : observations.find(row=>row.code===candidate.code && row.exchange===exchange)?.missingReasons || ['price-evidence-missing']) };
-  }
-  const issued = [...new Map((capture.issued || []).map(row=>[row.signalId,row])).values()];
-  for (const signal of issued) {
-    const pool = poolCoverage[signal.exchange];
-    const selected = observations.find(row=>row.code === signal.code && row.exchange === signal.exchange && valid(row));
-    if (!pool || pool.status !== 'complete') { note('pool-incomplete'); continue; }
-    if (!selected || !capture.candidates.some(c=>c.code===signal.code && c.exchange===signal.exchange)) { note('selected-price-missing');continue; }
-    if (stableJson(selected.period) !== stableJson(pool.period)) {note('period-mismatch');continue;}
-    paired.push({ signalId:signal.signalId,code:signal.code,exchange:signal.exchange,scenario:signal.scenario || 'unknown',
-      strategyReturn:selected.returnPct,benchmarkReturn:pool.benchmarkMean,timing:selected.evidence?.timing || 'timing-unknown' });
-  }
-  const mean = field => paired.length ? paired.reduce((sum,row)=>sum+row[field],0)/paired.length : null;
-  return {modelKey,horizon:spec.horizon,returnBasis:spec.returnBasis,benchmarkSpec:spec,
-    captureId:capture.captureId,tradeDate:capture.tradeDate,inputFingerprint:capture.inputFingerprint,captureIdentity:verificationIdentity(capture),
-    countGrain:'issued-signal',includesSelected:true,pairedCount:paired.length,eligibleCount:issued.length,
-    missingReasons,poolCoverage,paired, strategyMean:mean('strategyReturn'),benchmarkMean:mean('benchmarkReturn'),
-    meanDifference:paired.length ? mean('strategyReturn')-mean('benchmarkReturn') : null};
-}
-
-function authoritativeBenchmarkCaptures(db, strategy = null) {
-  const ids = new Set(Object.values(db.verificationPublications?.current || {}));
-  return Object.values(db.verificationCaptures || {}).filter(c => ids.has(c.captureId) && c.fullRecord && c.kind === 'formal'
-    && c.canonical && hasCaptureCandidates(c) && (!strategy || c.strategy === strategy))
-    .map(c => ({ ...c, publicationStartedAt:db.verificationPublications.captures?.[c.captureId]?.publicationStartedAt || c.publicationStartedAt,
-      availableConfirmedAt:db.verificationPublications.captures?.[c.captureId]?.availableConfirmedAt || null }))
-    .sort((a,b)=>String(a.tradeDate).localeCompare(String(b.tradeDate)) || a.captureId.localeCompare(b.captureId));
-}
-
-function benchmarkMemoKey(capture, spec = fixedBenchmarkSpec(capture.strategy)) {
-  return createHash('sha256').update(stableJson({captureId:capture.captureId,inputFingerprint:capture.inputFingerprint,modelKey:benchmarkModelKey(capture,spec)})).digest('hex');
 }
 
 // 一輪一cohort、四檔、最多三月份。Calendar 3 + action 3 + price 4×3×2(含retry) <= 30來源呼叫。
@@ -9721,113 +9226,11 @@ async function runVerificationBenchmarkBatch() {
   return {status:committed ? memo.status : 'discarded',attempted,cursor:memo.cursor,key};
 }
 
-function summarizeVerificationBenchmarks(db,strategy,{asOf=toTaipeiCompactDate()}={}) {
-  const through=toCompactDate(asOf || '');
-  const cutoff=strategy==='swing'?addDaysCompact(through,-90):null;
-  const available=authoritativeBenchmarkCaptures(db,strategy).filter(c=>toCompactDate(c.tradeDate || '')<=through);
-  const inRange=available.filter(c=>!cutoff || toCompactDate(c.tradeDate || '')>=cutoff);
-  const selected=inRange.slice(-260);
-  const window={policy:strategy==='swing'?'last-90-calendar-days-latest-260-formal-captures-v1':'latest-260-formal-captures-v1',
-    allModels:true,asOf:compactToIsoDate(through),limit:260,lookbackCalendarDays:strategy==='swing'?90:null,
-    requestedFromDate:cutoff?compactToIsoDate(cutoff):null,
-    fromDate:selected.length?compactToIsoDate(toCompactDate(selected[0].tradeDate)):null,
-    throughDate:selected.length?compactToIsoDate(toCompactDate(selected.at(-1).tradeDate)):null,
-    availableCaptures:available.length,inRangeCaptures:inRange.length,includedCaptures:selected.length,hasOlder:available.length>selected.length};
-  const cohorts=selected.map(capture=>{
-    const memo=db.verificationBenchmarks?.memos?.[benchmarkMemoKey(capture)];
-    const result=memo?.result || buildMatchedBenchmark({capture,observations:[]});
-    return {...result,status:memo?.status || 'pending',reason:memo?.reason || null,cursor:memo?.cursor || 0,
-      completedAt:memo?.completedAt || null,updatedAt:memo?.updatedAt || null,retryAt:memo?.retryAt || null};
-  });
-  const groups=new Map();
-  for(const cohort of cohorts) {
-    if(!groups.has(cohort.modelKey))groups.set(cohort.modelKey,{modelKey:cohort.modelKey,benchmarkSpec:cohort.benchmarkSpec,captureIdentity:cohort.captureIdentity,
-      horizon:cohort.horizon,returnBasis:cohort.returnBasis,countGrain:'issued-signal',eligibleCount:0,pairedCount:0,signalDates:[],pairedDates:[],missingReasons:{},paired:[]});
-    const group=groups.get(cohort.modelKey);group.eligibleCount+=cohort.eligibleCount;group.pairedCount+=cohort.pairedCount;
-    if(cohort.eligibleCount)group.signalDates.push(cohort.tradeDate);if(cohort.pairedCount)group.pairedDates.push(cohort.tradeDate);
-    group.paired.push(...cohort.paired);
-    for(const [reason,count]of Object.entries(cohort.missingReasons))group.missingReasons[reason]=(group.missingReasons[reason]||0)+count;
-  }
-  const models=[...groups.values()].map(({paired,signalDates,pairedDates,...group})=>({...group,
-    eligibleDays:unique(signalDates).length,pairedDays:unique(pairedDates).length,
-    strategyMean:paired.length?paired.reduce((s,r)=>s+r.strategyReturn,0)/paired.length:null,
-    benchmarkMean:paired.length?paired.reduce((s,r)=>s+r.benchmarkReturn,0)/paired.length:null,
-    meanDifference:paired.length?paired.reduce((s,r)=>s+r.strategyReturn-r.benchmarkReturn,0)/paired.length:null}));
-  return {models,cohorts,window,countGrain:'issued-signal',includesSelected:true,poolPolicy:'complete-exchange-pool-only',
-    reason:cohorts.length?null:available.length?'outside-display-window':'frozen-candidate-pool-not-recorded'};
-}
-
 async function withVerificationBenchmarks(body,strategy) {
   const benchmarks=summarizeVerificationBenchmarks(await loadDb(),strategy);
   // 回應消費已提交進度；開成績單不等260檔歷史補抓，也不污染原summary快取。
   queueVerificationBenchmark();
   return {...body,benchmarks};
-}
-
-function summarizeCaptureCoverage(manifests, expectedDates = [], { fromDate = '', asOf = '' } = {}) {
-  const canonical = manifests.filter(item => item.canonical);
-  const fullRecordStartDate = canonical.filter(item => item.fullRecord && item.kind === 'formal').map(item => item.tradeDate).sort()[0] || null;
-  const dates = unique([...expectedDates.map(day => compactToIsoDate(toCompactDate(day))),
-    ...canonical.filter(item => item.kind === 'formal' || item.status === 'not-captured').map(item => item.tradeDate)])
-    .filter(day => fullRecordStartDate && day >= fullRecordStartDate && (!fromDate || toCompactDate(day) >= toCompactDate(fromDate))
-      && (!asOf || toCompactDate(day) <= toCompactDate(asOf))).sort();
-  const days = dates.map(tradeDate => {
-    const matches = canonical.filter(item => item.tradeDate === tradeDate);
-    const item = matches.find(m => m.kind === 'formal') || matches.filter(m => m.status !== 'not-captured')
-      .sort(compareVerificationAttempts)[0] || matches[0];
-    return { tradeDate, status: item?.status || 'not-captured', captureId: item?.captureId || null,
-      capturedAt: item?.capturedAt || null, discoveredAt: item?.discoveredAt || null, degraded: item?.degraded || false };
-  });
-  const completeCount = days.filter(day => ['complete', 'complete-zero'].includes(day.status)).length;
-  return { fullRecordStartDate, expectedCount: dates.length, completeCount,
-    coverageRate: dates.length ? roundTo(completeCount / dates.length * 100) : null,
-    days, attempts: canonical.filter(item => item.kind !== 'formal' && item.status !== 'not-captured')
-      .map(item => ({ tradeDate: item.tradeDate, status: item.status, capturedAt: item.capturedAt || null, captureId: item.captureId || null })),
-    reason: fullRecordStartDate ? null : 'full-record-not-started' };
-}
-
-function recordCaptureGaps(db, strategy, expectedDates, discoveredAt = new Date().toISOString()) {
-  const manifests = Object.values(db.verificationCaptures || {}).filter(item => item.strategy === strategy);
-  const start = summarizeCaptureCoverage(manifests).fullRecordStartDate;
-  if (!start) return false;
-  let changed = false;
-  for (const value of expectedDates) {
-    const tradeDate = compactToIsoDate(toCompactDate(value));
-    if (tradeDate < start || manifests.some(item => item.canonical && item.tradeDate === tradeDate)) continue;
-    // T03已有發布但欠完整manifest，不能說當日沒採集，也不能補建舊候選池。
-    if (Object.values(db.verificationPublications?.captures || {}).some(item => item.strategy === strategy && item.tradeDate === tradeDate && item.kind === 'formal')) continue;
-    const key = `not-captured:${strategy}:${tradeDate}`;
-    if (db.verificationCaptures[key]) continue;
-    db.verificationCaptures[key] = { captureId: null, strategy, tradeDate, status: 'not-captured',
-      canonical: true, fullRecord: false, capturedAt: null, discoveredAt, revision: 0 };
-    changed = true;
-  }
-  return changed;
-}
-
-function compareVerificationAttempts(a, b) {
-  return (b.lastAttemptSequence || 0) - (a.lastAttemptSequence || 0)
-    || String(b.lastAttemptedAt || b.capturedAt || '').localeCompare(String(a.lastAttemptedAt || a.capturedAt || ''))
-    || (b.revision || 0) - (a.revision || 0);
-}
-
-// 嘗試順序與不可變採集輸入分開；內容去重不能抹掉 failed→incomplete→failed 的最後一次結果。
-function markVerificationAttempt(db, manifest, attemptedAt = new Date().toISOString()) {
-  const sequence = Object.values(db.verificationCaptures || {})
-    .filter(item => item.strategy === manifest.strategy && item.tradeDate === manifest.tradeDate)
-    .reduce((max, item) => Math.max(max, item.lastAttemptSequence || 0), 0) + 1;
-  manifest.lastAttemptedAt = attemptedAt;
-  manifest.lastAttemptSequence = sequence;
-}
-
-function recordCaptureAttempt(db, strategy, day, { status, reason, stage = 'capture', coverage = null, attemptedAt = new Date().toISOString() }) {
-  const tradeDate = compactToIsoDate(toCompactDate(day));
-  const attemptId = createHash('sha256').update(stableJson({ strategy, tradeDate, stage, status, reason, coverage: verificationInputContent(coverage) })).digest('hex');
-  db.verificationCaptures ||= {};
-  db.verificationCaptures[attemptId] ||= { attemptId, captureId: null, strategy, tradeDate, stage, status, reason, coverage: cloneJson(coverage),
-    canonical: stage === 'capture' && ['overnight','swing'].includes(strategy), fullRecord: false, capturedAt: attemptedAt, revision: 0 };
-  markVerificationAttempt(db, db.verificationCaptures[attemptId], attemptedAt);
-  return true;
 }
 
 async function verificationMeasurementSummary(strategy, calendar = null) {
@@ -9855,198 +9258,6 @@ async function verificationMeasurementSummary(strategy, calendar = null) {
     population: summarizeVerificationPopulation(db, strategy, { asOf: today, fromDate }) };
 }
 
-// 只投影同一份已提交DB；沒有另一套狀態寫入器，時間補證與T02補驗不會互相覆蓋。
-function summarizeVerificationPopulation(db, strategy, { asOf = toTaipeiCompactDate(), fromDate = '' } = {}) {
-  const models = new Map();
-  const manifests = Object.values(db.verificationCaptures || {}).filter(m => m.strategy === strategy && m.kind === 'formal' && m.fullRecord
-    && (!fromDate || toCompactDate(m.tradeDate) >= toCompactDate(fromDate)) && toCompactDate(m.tradeDate) <= toCompactDate(asOf));
-  for (const manifest of manifests) {
-    const capture = db.verificationPublications?.captures?.[manifest.captureId];
-    if (!capture || db.verificationPublications.current[capture.publicationKey] !== capture.captureId) continue;
-    for (const declaration of manifest.populationModels || []) {
-      const { identity, modelKey } = declaration;
-      const nextOpen = identity.entryModel === 'next-open-price-observation';
-      if (!models.has(modelKey)) models.set(modelKey, { modelKey, identity, issued: 0, noEntry: 0, pending: 0, resolved: 0, unresolved: 0, rows: [],
-        ...(declaration.resultBasis ? { resultBasis: declaration.resultBasis } : {}) });
-      const model = models.get(modelKey);
-      for (const issued of manifest.issued) {
-        if (model.rows.some(row => row.signalId === issued.signalId)) continue;
-        const entry = strategy === 'swing' ? (db.swingVerification?.[toCompactDate(capture.tradeDate)] || []).find(e => e.signalId === issued.signalId && e.captureId === capture.captureId) : null;
-        const snapshot = strategy === 'overnight' ? (db.signalSnapshots || []).find(s => s.captureId === capture.captureId) : null;
-        const observation = snapshot ? storedObservationFor(snapshot) : null;
-        let status = 'pending'; let reason = 'verification-evidence-pending';
-        if (issued.fillRisk === 'limit-up-locked') { status = 'noEntry'; reason = 'limit-up-locked'; }
-        else if (nextOpen) {
-          const first = entry?.firstObservationDate;
-          const openAt = first ? Date.parse(`${compactToIsoDate(first)}T09:00:00+08:00`) : NaN;
-          const lower = Date.parse(capture.publicationStartedAt); const upper = Date.parse(capture.availableConfirmedAt);
-          if (Number.isFinite(openAt) && lower >= openAt) { status = 'noEntry'; reason = 'late-publication'; }
-          else if (!Number.isFinite(openAt) || !Number.isFinite(upper) || upper >= openAt) reason = 'timing-uncertain';
-          else if (entry.nextOpenSkipped === 'gap') { status = 'noEntry'; reason = 'gap'; }
-          else if (!(Number.isFinite(entry.nextOpen) && entry.nextOpen > 0)) reason = 'next-open-price-missing';
-          else if (entry.status === 'unresolved') { status = 'unresolved'; reason = entry.unresolvedReason || 'administratively-closed'; }
-          else if (['win','loss','expired'].includes(entry.status) && Number.isFinite(entry.resultPctNextOpen)) { status = 'resolved'; reason = null; }
-          else reason = entry.evaluationUnavailable?.reason || entry.verificationRetry?.reason || (entry.dataGap ? 'data-gap' : entry.corporateActionPending ? 'corporate-action-pending' : 'observing');
-        } else if (entry) {
-          if (entry.status === 'unresolved') { status = 'unresolved'; reason = entry.unresolvedReason || 'administratively-closed'; }
-          else if (['win','loss','expired'].includes(entry.status) && Number.isFinite(entry.resultPct)) { status = 'resolved'; reason = null; }
-          else reason = entry.evaluationUnavailable?.reason || entry.verificationRetry?.reason || (entry.dataGap ? 'data-gap' : entry.corporateActionPending ? 'corporate-action-pending' : 'observing');
-        } else if (observation?.rows?.some(row => row.code === issued.code && row.verified) && observation.complete && observation.status === 'final') { status = 'resolved'; reason = null; }
-        model.issued++; model[status]++;
-        model.rows.push({ ...issued, captureId: capture.captureId, tradeDate: capture.tradeDate, status, reason,
-          stalled: status === 'pending' && Boolean(entry && isStalledVerificationEntry(entry, toCompactDate(asOf))),
-          dataGap: status === 'pending' ? entry?.dataGap || null : null,
-          ...(nextOpen ? { priceObservation: { value: Number.isFinite(entry?.resultPctNextOpen) ? entry.resultPctNextOpen : null,
-            reason: Number.isFinite(entry?.resultPctNextOpen) ? null : 'price-observation-pending' } } : {}) });
-      }
-    }
-  }
-  const legacy = strategy === 'swing' ? Object.values(db.swingVerification || {}).flat() : db.signalSnapshots || [];
-  return { models: [...models.values()], legacy: { samples: legacy.filter(item => !db.verificationCaptures?.[item.captureId]?.fullRecord).length,
-    reason: 'issued-and-no-entry-not-recorded' } };
-}
-
-function swingMetricCoverage(rows, identity) {
-  const knownCost = knownPriceCost(identity), holding = isHoldingIdentity(identity);
-  const gross = row => row.status !== 'resolved' ? null : holding ? row.holdingOutcome?.evidence?.grossHoldingReturnPct ?? null : Number.isFinite(row.resultPct) ? row.resultPct : null;
-  const net = row => row.status !== 'resolved' ? null : holding ? row.holdingOutcome?.holdingReturnPct ?? null : knownCost ? netReturnPct(gross(row)) : null;
-  return Object.fromEntries(Object.entries({ avgResultPct: gross, avgResultPctNet: net,
-    netProfitRate: row => holding ? (row.status === 'resolved' && Number.isFinite(row.holdingOutcome?.netPnl) ? (row.holdingOutcome.netPnl > 0 ? 100 : 0) : null) : Number.isFinite(net(row)) ? (net(row) > 0 ? 100 : 0) : null,
-    targetHitRate: row => row.status === 'resolved' && ['win','loss','expired'].includes(row.exitReason) ? (row.exitReason === 'win' ? 100 : 0) : null,
-    avgDaysHeld: row => row.status === 'resolved' && Number.isFinite(row.daysHeld) ? row.daysHeld : null,
-  }).map(([key, read]) => [key, datedMetric(rows, read)]));
-}
-
-// 只投影已保存的現金證據，不改成交價、退出規則、成本身份或原始部位。
-function verificationCostRisk(rows, identity, readOutcome, readRisk) {
-  const supported = isHoldingIdentity(identity) && identity.costModelVersion === 'initial-notional-flat-0.471pct-v1'
-    && identity.entryModel === 'signal-close-observation' && identity.snapshotSchemaVersion === 2
-    && ['swing-hypothetical-holding-v1','overnight-hypothetical-holding-v1'].includes(identity.evaluationVersion);
-  const evidence = rows.map(row => {
-    const outcome = readOutcome(row);
-    const reason = !supported ? 'cash-model-not-established' : row.status !== 'resolved' ? 'outcome-not-resolved'
-      : outcome?.status !== 'complete' || !Number.isFinite(outcome?.netPnl) ? 'complete-net-pnl-missing' : null;
-    const initialRiskCash = readRisk(row);
-    return { ...row, outcome, reason, initialRiskCash,
-      baseReturnPct: reason ? null : Number.isFinite(outcome.holdingReturnPct) ? outcome.holdingReturnPct : null,
-      netR: reason ? null : calculateNetR({ netPnl: outcome.netPnl, initialRiskCash }) };
-  });
-  const missingReasons = readReason => Object.fromEntries(unique(evidence.map(readReason).filter(Boolean))
-    .map(reason => [reason, evidence.filter(row => readReason(row) === reason).length]));
-  const returnReason = row => row.reason || (!Number.isFinite(row.baseReturnPct) ? 'holding-return-undefined' : null);
-  const riskReason = row => row.reason || (!Number.isFinite(row.netR) ? 'initial-risk-cash-missing-or-invalid' : null);
-  return {
-    costSensitivity: { scenarioVersion: 'additional-return-bps-v1', basis: 'already-net-return-percentage-points',
-      scenarios: [0,10,25,50].map(extraCostBps => ({ extraCostBps,
-        returnPct: { ...datedMetric(evidence, row => applyCostScenario({ baseReturnPct: row.baseReturnPct, extraCostBps })),
-          missingReasons: missingReasons(returnReason) } })) },
-    netR: { ...datedMetric(evidence, row => row.netR), definition: 'net-pnl-over-original-price-gap-times-original-shares-v1',
-      missingReasons: missingReasons(riskReason) },
-  };
-}
-
-function summarizeSwingCohortRows(rows, identity) {
-  const mature = rows.filter(row => row.cohort.mature === true);
-  const eligible = mature.filter(row => row.status !== 'noEntry' && !row.periodic);
-  const metricCoverage = swingMetricCoverage(eligible, identity);
-  const profit = metricCoverage.netProfitRate;
-  const target = metricCoverage.targetHitRate;
-  const valued = eligible.filter(row => row.status === 'resolved' && Number.isFinite(row.resultPct));
-  const net = valued.map(row => isHoldingIdentity(identity) ? row.holdingOutcome?.holdingReturnPct : knownPriceCost(identity) ? netReturnPct(row.resultPct) : null).filter(Number.isFinite);
-  const up = net.filter(value => value > 0).reduce((sum,value) => sum + value,0);
-  const down = net.filter(value => value < 0).reduce((sum,value) => sum - value,0);
-  return { issued: rows.length, samples: rows.length, signalDays: new Set(rows.map(row => row.tradeDate)).size,
-    matureCount: mature.length, immatureCount: rows.filter(row => row.cohort.mature === false).length,
-    unknownCount: rows.filter(row => row.cohort.mature === null).length, eligibleCount: eligible.length,
-    ...Object.fromEntries(['noEntry','pending','resolved','unresolved'].map(status => [status, rows.filter(row => row.status === status).length])),
-    maturePopulation: Object.fromEntries(['noEntry','pending','resolved','unresolved'].map(status => [status, mature.filter(row => row.status === status).length])),
-    wins: valued.filter(row => row.exitReason === 'win').length, losses: valued.filter(row => row.exitReason === 'loss').length,
-    expired: valued.filter(row => row.exitReason === 'expired').length, continuousResolved: valued.length,
-    stalled: mature.filter(row => row.stalled).length, periodicCallSamples: mature.filter(row => row.periodic).length,
-    netProfits: isHoldingIdentity(identity) ? valued.filter(row => Number.isFinite(row.holdingOutcome?.netPnl) && row.holdingOutcome.netPnl > 0).length : net.filter(value => value > 0).length,
-    ...(isHoldingIdentity(identity) ? { holdingCoverage: holdingOutcomeCoverage(eligible.filter(row => row.status === 'resolved').map(row => row.holdingOutcome)) } : {}),
-    netProfitRate: profit.validCount >= WIN_RATE_MIN_SAMPLES ? roundTo(profit.value) : null,
-    targetHitRate: target.validCount >= WIN_RATE_MIN_SAMPLES ? roundTo(target.value) : null,
-    // winRate只作相容alias，明示它是達標率；新UI使用netProfitRate。
-    winRate: target.validCount >= WIN_RATE_MIN_SAMPLES ? roundTo(target.value) : null,
-    winRateMinSamples: WIN_RATE_MIN_SAMPLES,
-    avgResultPct: metricCoverage.avgResultPct.value, avgResultPctNet: metricCoverage.avgResultPctNet.value,
-    avgDaysHeld: metricCoverage.avgDaysHeld.value, profitFactorNet: !isHoldingIdentity(identity) && down > 0 ? roundTo(up/down) : null,
-    medianResultPctNet: median(net), metricCoverage,
-    costRisk: verificationCostRisk(eligible, identity, row => row.holdingOutcome, row => row.initialRiskCash),
-    missingReasons: Object.fromEntries([...new Set(mature.filter(row => row.reason).map(row => row.reason))].map(reason => [reason, mature.filter(row => row.reason === reason).length])),
-  };
-}
-
-// 正式母體/數值只讀同一份已提交snapshot；不回傳DB，也不回建舊issued。
-function summarizeMatureVerification(db, strategy, { asOf, calendar = {}, population = null } = {}) {
-  const fromDate = strategy === 'swing' ? addDaysCompact(toCompactDate(asOf), -90) : '';
-  const source = population || summarizeVerificationPopulation(db, strategy, { asOf, fromDate });
-  const policy = strategy === 'swing' ? 'mature-issued-15-official-sessions-v1' : 'complete-issued-next-session-v1';
-  const current = { ...currentVerificationIdentity(strategy), cohortPolicyVersion: policy };
-  const selectedModelKey = verificationModelKey(current);
-  const declarations = [...source.models];
-  if (!declarations.some(model => verificationModelKey({ ...model.identity, cohortPolicyVersion: policy }) === selectedModelKey)) {
-    declarations.push({ identity: current, modelKey: null, rows: [] });
-  }
-  const models = declarations.map(model => {
-    const identity = { ...model.identity, cohortPolicyVersion: policy };
-    const rows = model.rows.map(row => {
-      const entry = (db.swingVerification?.[toCompactDate(row.tradeDate)] || []).find(item => item.signalId === row.signalId && item.captureId === row.captureId);
-      const snapshot = (db.signalSnapshots || []).find(item => item.captureId === row.captureId);
-      const observed = snapshot ? storedObservationFor(snapshot) : null;
-      const perf = observed?.rows?.find(item => item.code === row.code);
-      const nextOpen = identity.entryModel === 'next-open-price-observation';
-      const cohort = strategy === 'swing' ? classifyCohort(row, { asOf, tradingDates: calendar, maxSessions: SWING_VERIFY_MAX_DAYS })
-        : { mature: Boolean(observed?.status === 'final' && observed.complete), ageSessions: null, reason: observed?.complete ? null : 'observation-day-incomplete' };
-      return { ...row, cohort, regime: regimeBucket(entry?.regime || snapshot?.regime),
-        periodic: Boolean(entry?.fillModel && entry.fillModel !== 'continuous'),
-        exitReason: entry?.status || null, resultPct: nextOpen ? entry?.resultPctNextOpen ?? null : entry?.resultPct ?? null,
-        daysHeld: entry?.daysHeld ?? null, holdingOutcome: nextOpen ? null : entry?.holdingOutcome ?? null,
-        initialRiskCash: nextOpen ? null : entry?.holdingPosition?.originalRiskMoney ?? null,
-        ...(strategy === 'overnight' ? { performance: perf || null, observationDate: observed?.observationDate || null } : {}) };
-    });
-    if (strategy === 'swing') {
-      const summary = summarizeSwingCohortRows(rows, identity);
-      const scenarios = [...new Set(rows.map(row => row.scenario))].map(scenario => {
-        const subset = rows.filter(row => row.scenario === scenario);
-        return { scenario, ...summarizeSwingCohortRows(subset, identity),
-          byRegime: Object.fromEntries(['aboveMa60','nearMa60','belowMa60','unknown'].map(bucket => [bucket,
-            summarizeSwingCohortRows(subset.filter(row => row.regime === bucket), identity)])),
-          withPeriodicCall: summarizeSwingCohortRows(subset.map(row => ({ ...row, periodic: false })), identity) };
-      });
-      return { ...summary, identity, modelKey: verificationModelKey(identity), populationModelKey: model.modelKey,
-        resultBasis: model.resultBasis || (isHoldingIdentity(identity) ? 'hypothetical-one-share-cash-holding' : 'signal-close-price-observation'), rows, scenarios };
-    }
-    const matured = rows.filter(row => row.cohort.mature);
-    const mature = matured.filter(row => row.status === 'resolved');
-    const records = [...new Set(mature.map(row => row.captureId))].map(captureId => {
-      const subset = mature.filter(row => row.captureId === captureId);
-      return { observationDate: subset[0].observationDate, regime: subset[0].regime, verified: subset.length,
-        metricCoverage: overnightMetricCoverage(subset.map(row => ({ ...row.performance, observationDate: row.observationDate })), knownPriceCost(identity), isHoldingIdentity(identity)) };
-    });
-    const total = aggregateOvernightRecords(records);
-    const costRisk = subset => Object.fromEntries(['open','close'].map(key => [key,
-      verificationCostRisk(subset, identity, row => row.performance?.holdingOutcomes?.[key],
-        row => row.performance?.holdingOutcomes?.[key]?.evidence?.initialPosition?.originalRiskMoney)]));
-    return { ...total, identity, modelKey: verificationModelKey(identity), populationModelKey: model.modelKey,
-      issued: rows.length, matureCount: matured.length, immatureCount: rows.length - matured.length, unknownCount: 0,
-      ...Object.fromEntries(['noEntry','pending','resolved','unresolved'].map(status => [status, rows.filter(row => row.status === status).length])),
-      signalDays: new Set(rows.map(row => row.tradeDate)).size, rows,
-      ...(isHoldingIdentity(identity) ? { holdingCoverage: Object.fromEntries(['open','close'].map(key => [key,
-        holdingOutcomeCoverage(mature.map(row => row.performance?.holdingOutcomes?.[key]))])) } : {}),
-      costRisk: costRisk(mature),
-      byRegime: Object.fromEntries(['aboveMa60','nearMa60','belowMa60','unknown'].map(bucket => [bucket, {
-        ...aggregateOvernightRecords(records.filter(record => record.regime === bucket)),
-        costRisk: costRisk(mature.filter(row => row.regime === bucket)) }])) };
-  });
-  return { policy, asOf: compactToIsoDate(toCompactDate(asOf)), maxSessions: strategy === 'swing' ? SWING_VERIFY_MAX_DAYS : 1,
-    selectedModelKey, models, headline: models.find(model => model.modelKey === selectedModelKey),
-    inference: 'conditional-price-observations-not-account-returns', calendarReason: calendar.reason || null,
-    calendar: { source: calendar.source || null, through: calendar.through || null, coveredMonths: calendar.coveredMonths || [],
-      knownTradingDates: calendar.tradingDays || [] } };
-}
-
 async function getMaturityCalendar(from, through) {
   const tradingDays = []; const coveredMonths = []; const monthEvidence = {};
   for (let month = from.slice(0,6); month <= through.slice(0,6); month = addMonthsCompact(`${month}01`, 1).slice(0,6)) {
@@ -10059,137 +9270,6 @@ async function getMaturityCalendar(from, through) {
   const confirmedThrough = Object.values(monthEvidence).map(row=>row.coveredThrough).filter(Boolean).sort().at(-1) || '';
   return { tradingDays: unique(tradingDays).sort(), coveredMonths, monthEvidence, through: confirmedThrough < through ? confirmedThrough : through, source: 'TWSE-FMTQIK-official-monthly-sessions',
     reason: coveredMonths.includes(from.slice(0,6)) && coveredMonths.includes(through.slice(0,6)) ? null : 'official-calendar-coverage-unknown' };
-}
-
-// 舊資料遷移：發布紀錄（與 swingSnapshots 內嵌的發布副本）的 inputEvidence 若與擷取清單的 outcomes 逐位元組相同就剝掉，
-// 留下 inputEvidenceRef；不同或沒有擷取清單的保留，不猜哪份才對。剝過一次之後每次啟動都是 O(筆數) 的欄位檢查。
-function stripDuplicatedPublicationEvidence(db) {
-  let changed = false;
-  const manifests = db?.verificationCaptures || {};
-  const outcomesOf = (manifest) => {
-    try { return readCaptureOutcomes(manifest); } catch { return null; }
-  };
-  const strip = (record) => {
-    if (!record || !Array.isArray(record.inputEvidence)) return;
-    const outcomes = outcomesOf(manifests[record.captureId]);
-    if (!Array.isArray(outcomes)) return;
-    if (stableJson(record.inputEvidence) !== stableJson(outcomes)) return;
-    delete record.inputEvidence;
-    record.inputEvidenceRef = "verificationCaptures.outcomes";
-    changed = true;
-  };
-  for (const record of Object.values(db?.verificationPublications?.captures || {})) strip(record);
-  for (const snapshot of Object.values(db?.swingSnapshots || {})) strip(snapshot?.body?.publication);
-  return changed;
-}
-
-// 舊資料遷移：擷取清單 inline 的 outcomes／candidates 壓成 blob（含 pending benchmark memo 內嵌的 capture 副本）、
-// 發布紀錄 inline 的 signals 壓成 signalsBlob。新發布由 buildCaptureManifest／publishVerification 直接產生 packed 版；
-// 這裡只處理啟動時還是 inline 的舊紀錄，冪等。
-function packStoredCaptureEvidence(db) {
-  let changed = false;
-  const packManifest = (manifest) => packCaptureCandidates(packCaptureOutcomes(manifest));
-  const captures = db?.verificationCaptures || {};
-  for (const [id, manifest] of Object.entries(captures)) {
-    const packed = packManifest(manifest);
-    if (packed === manifest) continue;
-    captures[id] = packed;
-    changed = true;
-  }
-  for (const memo of Object.values(db?.verificationBenchmarks?.memos || {})) {
-    if (!memo?.capture || typeof memo.capture !== 'object') continue;
-    const packed = packManifest(memo.capture);
-    if (packed === memo.capture) continue;
-    memo.capture = packed;
-    changed = true;
-  }
-  const publications = db?.verificationPublications?.captures || {};
-  for (const [id, capture] of Object.entries(publications)) {
-    const packed = packPublicationSignals(capture);
-    if (packed === capture) continue;
-    publications[id] = packed;
-    changed = true;
-  }
-  return changed;
-}
-
-// API 回應不帶 260 列證據：前端只讀 scanQuality／coverage／publication.captureId 等摘要與 signals，
-// inputEvidence 與 candidatePool（合計約 220 KB）沒有任何前端讀取端。builder 的 body 本身保留（內部與測試用）。
-function publicSignalsView(body) {
-  if (!body || typeof body !== "object") return body;
-  const { inputEvidence, candidatePool, ...rest } = body;
-  return rest;
-}
-
-// 必須在 commitDbMutation 的最新 draft 內呼叫；網路工作在 queue 外完成。
-function publishVerification(db, strategy, body) {
-  const tradeDate = compactToIsoDate(toCompactDate(body.asOf));
-  const scope = cloneJson(body.requestScope || {});
-  const canonical = isCanonicalVerificationScope(strategy, scope);
-  const identity = currentVerificationIdentity(strategy);
-  identity.selectionVersion = body.formulaVersion || 'legacy-unknown';
-  const key = verificationPublicationKey(strategy, body.asOf, identity.selectionVersion);
-  const complete = isVerificationComplete(body, tradeDate, identity.selectionVersion);
-  const picks = strategy === 'swing' ? (body.picks || []).filter((pick, index, all) =>
-    all.slice(0, index).filter(other => other.scenario?.key === pick.scenario?.key).length < 40)
-    : Object.values(body.groups || {}).flatMap(group => canonical ? group.slice(0, 20) : group);
-  // 只對輸入與結果指紋化，計算時刻/取得時刻不會讓相同內容憑空長出新 revision。
-  const inputFingerprint = createHash('sha256').update(stableJson(verificationInputContent({
-    identity, scope, picks, coverage: body.coverage, scanQuality: body.scanQuality,
-    warnings: body.warnings || [], regime: body.regime || null,
-    candidatePool: body.candidatePool || null, inputEvidence: body.inputEvidence || null,
-  }))).digest('hex');
-  db.verificationPublications ||= { captures: {}, current: {} };
-  const store = db.verificationPublications;
-  const revisions = Object.values(store.captures).filter(capture => capture.publicationKey === key);
-  const reusable = revisions.find(capture => capture.inputFingerprint === inputFingerprint && capture.complete === complete);
-  if (reusable) {
-    const manifest = db.verificationCaptures?.[reusable.captureId];
-    if (manifest && reusable.kind !== 'formal') markVerificationAttempt(db, manifest);
-    return cloneJson(unpackPublicationView(reusable));
-  }
-  const revision = revisions.length + 1;
-  const kind = publicationKind({ complete, canonical, hasFormal: Boolean(store.current[key]) });
-  const publicationStartedAt = new Date().toISOString();
-  const captureId = createHash('sha256').update(stableJson({strategy,tradeDate,selectionVersion:identity.selectionVersion,scope,revision})).digest('hex');
-  const capture = {
-    captureId, publicationKey: key, strategy, tradeDate, identity, modelKey: verificationModelKey(identity),
-    revision, kind, complete, requestScope: scope, inputFingerprint,
-    generatedAt: body.generatedAt || null, publicationStartedAt,
-    publishedAt: null, decisionAvailableAt: null, availableConfirmedAt: null,
-    publicationTimePrecision: 'unknown', timingReason: 'availability-not-confirmed',
-    sourceTimes: cloneJson(body.sourceTimes || {}), coverage: cloneJson(body.coverage || {}),
-    scanQuality: cloneJson(body.scanQuality || {}), warnings: cloneJson(body.warnings || []), regime: cloneJson(body.regime || null),
-    degraded: (body.scanQuality?.coverageRate ?? 100) < 100 || body.scanQuality?.corporateActionResultsComplete === false || Boolean(body.warnings?.length),
-    // 260 列輸入證據只存一份：verificationCaptures[captureId].outcomes（buildCaptureManifest 從同一個 body 複製）。
-    // 以前這裡再存一份 inputEvidence（每策略每天 177 KB、逐位元組相同），而且沒有任何讀取端；發布紀錄還會被
-    // 內嵌進 swingSnapshots 與 API 回應，等於同一份證據存三遍、送一遍。
-    inputEvidenceRef: "verificationCaptures.outcomes",
-    signals: picks.map(pick => ({ ...cloneJson(pick),
-      ...(isHoldingIdentity(identity) ? { holdingPosition: createHypotheticalHoldingPosition(tradeDate,
-        strategy === 'swing' ? pick.plan?.entry : pick.price, strategy === 'swing' ? pick.plan?.structuralStop : null) } : {}),
-      signalId: createHash('sha256').update(stableJson({
-      captureId, exchange: pick.exchange || 'legacy-unknown', code: pick.code, group: pick.group || pick.scenario?.key || 'unknown',
-    })).digest('hex') })),
-  };
-  // 存進 DB 的是 signals 壓成 signalsBlob 的版本（≈58 KB → ≈8 KB／策略／日）；下面與回傳值仍用 inline 的 capture。
-  store.captures[captureId] = packPublicationSignals(capture);
-  db.verificationCaptures ||= {};
-  db.verificationCaptures[captureId] = buildCaptureManifest({ capture, body });
-  markVerificationAttempt(db, db.verificationCaptures[captureId], publicationStartedAt);
-  if (kind === 'formal') {
-    store.current[key] = captureId;
-    if (strategy === 'swing') {
-      recordSwingVerification(db, { ...body, picks: capture.signals, publication: capture });
-    } else {
-      db.signalSnapshots ||= [];
-      db.signalSnapshots.push({ asOf: tradeDate, savedAt: publicationStartedAt, publicationStartedAt, publishedAt: null, decisionAvailableAt: null,
-        formulaVersion: identity.selectionVersion, identity, captureId, inputFingerprint, sourceTimes: capture.sourceTimes,
-        coverage: capture.coverage, regime: body.regime || null, picks: capture.signals });
-      db.signalSnapshots.sort((a,b) => String(a.asOf).localeCompare(String(b.asOf)));
-    }
-  }
-  return cloneJson(capture);
 }
 
 // 首次落盤後才有「此刻已可讀」的上界證據；時間補證不是訊號清單修訂。
@@ -10356,28 +9436,6 @@ function taiexPeriodBenchmark(history, records) {
     avgReturn: roundTo(average(returns), 2), strategyAvgReturn: strategyReturns.length ? roundTo(average(strategyReturns), 2) : null };
 }
 
-// 成績單分層鍵：有距離就看距離——|收盤／MA60 − 1| ≤ 1% 歸「季線附近」（nearMa60），不硬塞上或下：
-// 單日 close > MA60 在均線附近會抖（零漂移隨機漫步每年翻轉約 18 次），貼著均線那幾天分到哪一層都是噪音。
-// 舊紀錄只有布林就照布林；缺值（沒抓到、舊紀錄）一律 unknown，不猜。
-const REGIME_NEAR_MA60_BAND = 0.01;
-function regimeBucket(regime) {
-  if (!regime) return "unknown";
-  if (Number.isFinite(regime.distMa60Pct)) {
-    if (Math.abs(regime.distMa60Pct) <= REGIME_NEAR_MA60_BAND) return "nearMa60";
-    return regime.distMa60Pct > 0 ? "aboveMa60" : "belowMa60";
-  }
-  if (typeof regime.aboveMa60 === "boolean") return regime.aboveMa60 ? "aboveMa60" : "belowMa60";
-  return "unknown";
-}
-
-// 寫進快照／驗證單的精簡版：兩個布林＋與均線的距離（close/ma − 1）。單日 close > MA60 的判定在均線附近會抖
-//（零漂移隨機漫步每年翻轉約 18 次），存了距離之後日後可以用 ±1% 遲滯或連續 N 日重切，不必重抓歷史。
-function regimeStamp(regime) {
-  if (!regime) return null;
-  const dist = (ma) => (Number.isFinite(regime.close) && Number.isFinite(ma) && ma > 0 ? roundTo(regime.close / ma - 1, 4) : null);
-  return { asOf: regime.asOf, aboveMa20: regime.aboveMa20, aboveMa60: regime.aboveMa60, distMa20Pct: dist(regime.ma20), distMa60Pct: dist(regime.ma60) };
-}
-
 async function getCurrentRegime(asOf) {
   try {
     const result = await getTaiexHistory();
@@ -10457,10 +9515,6 @@ async function getTradingCalendarEvidence() {
   return tradingCalendarInFlight;
 }
 
-function isCalendarOpenOverride(row) {
-  return /開始交易|最後交易日/.test(`${row?.name || ""}${row?.description || ""}`);
-}
-
 // `isScheduledTradingDate` 的判準是「不在休市表裡且不是週末 ＝ 有開盤」，但**沒有人檢查
 // 這份表涵不涵蓋你問的那一天**。證交所的 holidaySchedule 一次只給一個民國年
 // （2026-07-31 實測：27 列全部民國 115，範圍 1150101~1151225，一筆 2027 年的都沒有），
@@ -10478,21 +9532,6 @@ function holidayCalendarCoversYear(holidayRows, dateCompact) {
   if (year.length !== 4) return false;
   return (Array.isArray(holidayRows) ? holidayRows : [])
     .some((row) => Boolean(row?.date) && String(toCompactDate(row.date) || "").slice(0, 4) === year);
-}
-
-function nextScheduledTradingDate(signalDate, holidayRows = []) {
-  const signal = toCompactDate(signalDate);
-  if (!signal) return "";
-  const openOverrides = new Set(holidayRows.filter(isCalendarOpenOverride).map((row) => toCompactDate(row.date)));
-  const closures = new Set(holidayRows.filter((row) => !isCalendarOpenOverride(row)).map((row) => toCompactDate(row.date)));
-  let day = signal;
-  for (let offset = 0; offset < 60; offset += 1) {
-    day = addDaysCompact(day, 1);
-    const date = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(4, 6)) - 1, Number(day.slice(6, 8))));
-    const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
-    if (openOverrides.has(day) || (!weekend && !closures.has(day))) return day;
-  }
-  return "";
 }
 
 function isScheduledTradingDate(dateText, holidayRows = []) {
@@ -10515,53 +9554,6 @@ function previousScheduledTradingDate(dateText, holidayRows = []) {
   return "";
 }
 
-// 原月份來源章只證明取得時已覆蓋的期間；快取刷新／last-good不延伸此上界。
-const CALENDAR_EVIDENCE_POLICY_VERSION = 'official-session-interval-v1';
-function officialCalendarCoversInterval(calendar, from, through) {
-  if (!isValidCompactCalendarDate(from) || !isValidCompactCalendarDate(through) || through < from) return false;
-  for (let month=from.slice(0,6);month<=through.slice(0,6);month=addMonthsCompact(month+'01',1).slice(0,6)) {
-    const proof=calendar?.monthEvidence?.[month];
-    const end=month===through.slice(0,6)?through:addDaysCompact(addMonthsCompact(month+'01',1),-1);
-    if (!calendar.coveredMonths?.includes(month) || !proof || proof.source!=='TWSE FMTQIK'
-      || !Number.isFinite(Date.parse(proof.requestedAt)) || !Number.isFinite(Date.parse(proof.observedAt))
-      || Date.parse(proof.observedAt)<Date.parse(proof.requestedAt) || proof.coveredFrom!==month+'01'
-      || !isValidCompactCalendarDate(proof.coveredThrough) || proof.coveredThrough<end) return false;
-  }
-  return true;
-}
-// 僅 adapter 拒絕空／非法來源日期；通用 toCompactDate 的省略值語意仍保留。
-function officialSourceDate(value) {
-  if (typeof value !== 'string' || !value.trim()) return '';
-  const date = toCompactDate(value);
-  return isValidCompactCalendarDate(date) ? date : '';
-}
-function officialSessionCandidates(rows) {
-  return rows.filter(row=>['TWSE STOCK_DAY','TPEx tradingStock','TWSE OpenAPI','TPEx OpenAPI'].includes(row?.source)
-    && [row.open,row.high,row.low,row.price??row.close].every(value=>Number.isFinite(value)&&value>0))
-    .map(row=>({date:officialSourceDate(row.rawDate||row.date||row.asOf),source:row.source,status:'ok'}))
-    .filter(row=>row.date);
-}
-// 預定日顯示可用schedule；歷史結算不得把min/max、任意candidateDays或共識當缺日證據。
-function resolveNextTradingDate(signalDate, calendar = {}) {
-  const {tradingDays=[],holidayRows=[],verifiedOfficialDays=[],requireObservedSessions=false}=calendar;
-  const signal=toCompactDate(signalDate);
-  if(!signal)return {date:'',source:'',scheduledDate:''};
-  const scheduledDate=nextScheduledTradingDate(signal,holidayRows);
-  const official=unique(tradingDays.map(toCompactDate).filter(isValidCompactCalendarDate)).sort();
-  const officialNext=official.find(day=>day>signal)||'';
-  const intervalFrom=addDaysCompact(signal,1);
-  const covered=officialNext && officialCalendarCoversInterval(calendar,intervalFrom,officialNext);
-  const verified=verifiedOfficialDays.filter(row=>row.status==='ok' && isValidCompactCalendarDate(row.date)
-    && ['TWSE STOCK_DAY','TPEx tradingStock','TWSE OpenAPI','TPEx OpenAPI','TWSE/TPEx official daily close','TWSE MIS official intraday'].includes(row.source));
-  const earlierPrice=verified.some(row=>row.date>signal && row.date<officialNext);
-  if(!earlierPrice && (covered || (officialNext===scheduledDate && !calendar.monthEvidence)))return {date:officialNext,source:'TWSE FMTQIK',scheduledDate};
-  const exact=verified.find(row=>row.date===scheduledDate);
-  const earlierKnown=(officialNext && officialNext<scheduledDate)||verified.some(row=>row.date>signal && row.date<scheduledDate);
-  if(exact && !earlierKnown && (!calendar.monthEvidence || officialCalendarCoversInterval(calendar,intervalFrom,scheduledDate)))
-    return {date:scheduledDate,source:exact.source,scheduledDate};
-  return {date:requireObservedSessions?'':scheduledDate,source:requireObservedSessions?'':'TWSE holiday schedule',scheduledDate,
-    ...(requireObservedSessions?{reason:'calendar-coverage-unknown'}:{})};
-}
 async function getOfficialObservationEvidence(quote, signalDate, observationDate) {
   const signal = toCompactDate(signalDate);
   const observation = toCompactDate(observationDate);
@@ -10898,46 +9890,6 @@ async function observeSignalSnapshot(snapshot, { allowIntraday = false, referenc
       calendarDegraded: Boolean(calendar.degraded),
     },
   };
-}
-
-// 把每天存下來的訊號快照，逐日對照真實的隔日 OHLC，累積成長期成績單。
-// 快照裡落盤的 final 觀察結果（只有 complete 且同一公式版本的才用；版本一換就整份重觀察）。
-function observationIdentityFor(snapshot) {
-  if (snapshot.captureId) return verificationIdentity(snapshot);
-  return { ...priceVerificationIdentity('overnight'), selectionVersion: verificationIdentity(snapshot).selectionVersion,
-    cohortPolicyVersion: 'legacy-unknown' };
-}
-
-function observationInputFingerprint(snapshot) {
-  return snapshot.inputFingerprint || createHash('sha256').update(stableJson({ asOf: snapshot.asOf, picks: snapshot.picks || [] })).digest('hex');
-}
-
-function storedObservationFor(snapshot, expected = null) {
-  const identity = expected || verificationIdentity(snapshot);
-  const candidates = [snapshot?.observed, ...(snapshot?.observationRevisions || [])];
-  for (const stored of candidates) {
-    if (!stored || stored.complete !== true || stored.status !== 'final') continue;
-    if (stored.formulaVersion !== overnightSnapshotFormulaVersion(snapshot)) continue;
-    if (verificationModelKey(identity) !== verificationModelKey(verificationIdentity(stored))) continue;
-    if ((stored.inputFingerprint || null) !== (expected ? observationInputFingerprint(snapshot) : snapshot.inputFingerprint || null)) continue;
-    if (!Array.isArray(stored.rows)) continue;
-    return { ...stored, identity: verificationIdentity(stored), observationPhase: 'final', warnings: Array.isArray(stored.warnings) ? stored.warnings : [] };
-  }
-  return null;
-}
-
-function authoritativeOvernightSnapshots(db) {
-  const byDay = new Map();
-  for (const snapshot of db.signalSnapshots || []) {
-    if (overnightSnapshotFormulaVersion(snapshot) !== OVERNIGHT_FORMULA_VERSION) continue;
-    const day = toCompactDate(snapshot.asOf);
-    const key = verificationPublicationKey('overnight', snapshot.asOf, OVERNIGHT_FORMULA_VERSION);
-    const currentId = db.verificationPublications?.current?.[key];
-    if (currentId) {
-      if (snapshot.captureId === currentId) byDay.set(day, snapshot);
-    } else if (!snapshot.captureId && !byDay.has(day)) byDay.set(day, snapshot);
-  }
-  return [...byDay.values()].sort((a,b) => String(a.asOf).localeCompare(String(b.asOf)));
 }
 
 async function verificationObservation(snapshot, options) {
@@ -11870,12 +10822,6 @@ async function buildTechnicalAnalysis({ code, period = "day" } = {}) {
 // 重用既有 getStockHistory / computeMacd / movingAverageSeries / findSwingPoints 等工具，
 // 額外補上布林通道（中軌=MA20，需要標準差）與場景分類、交易計畫、評分。
 
-function roundTo(value, digits = 2) {
-  if (!Number.isFinite(value)) return null;
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-}
-
 function standardDeviationValues(values) {
   const usable = values.filter(Number.isFinite);
   if (usable.length < 2) return null;
@@ -11919,7 +10865,6 @@ function averageTrueRange(rows, period = 14) {
 // heuristic、不進 unresolvedIndices，scanSwingBoard 的攔截也擋不到。
 // 門檻取 14 天：一般週末是 3 天、農曆春節連假約 5～10 天，而缺一整月是 28～31 天，區隔充分。
 // 官方事件有明確 exDate 可比對，不受影響；只有 heuristic 需要這道相鄰性檢查。
-const HEURISTIC_MAX_GAP_DAYS = 14;
 function corporateActionGapRatio(row, previousClose, thresholdPct = 10.5) {
   if (!row || !Number.isFinite(previousClose) || previousClose <= 0) return null;
   const open = Number(row.open);
@@ -12311,24 +11256,6 @@ function stockLimitUpPrice(previousClose) {
   return roundToStockTick(previousClose * 1.1, "down");
 }
 
-// 跌停價：前收 ×0.9 **向上**取合法申報價位（鏡像漲停的向下）。
-function stockLimitDownPrice(previousClose) {
-  if (!Number.isFinite(previousClose) || previousClose <= 0) return null;
-  return roundToStockTick(previousClose * 0.9, "up");
-}
-
-// 一價跌停鎖死：整天只有跌停這一個成交價（high === low === 跌停價）。掛在停損價的單那天賣不掉，
-// 記「當天 loss@stop」會把損失尾端截短；正確是順延到下一個可成交日的開盤（D-23 只做了進場那一半）。
-function isLimitDownLockedBar(row, previousRow) {
-  const limit = stockLimitDownPrice(Number(previousRow?.close ?? previousRow?.price));
-  if (limit === null) return false;
-  const high = Number(row?.high);
-  const low = Number(row?.low);
-  const close = Number(row?.close ?? row?.price);
-  if (![high, low, close].every(Number.isFinite)) return false;
-  return high === low && Math.abs(low - limit) < 1e-6;
-}
-
 // 「收在漲停」不等於「買不到」——實測 240 檔逐日回放 3,571 個合格 pick 裡有 233 個（6.52%）
 // 收在漲停價，但其中 231 個盤中有開（high > low），整天都買得到，只是收盤剛好落在漲停。
 // 真正買不到的是**一價鎖死**：整天只有漲停這一個成交價（2 個，0.06%）。
@@ -12503,30 +11430,6 @@ const SWING_MIN_GOLDEN_DAYS = 2;   // MACD 需「連續≥2天」維持金叉，
 const SWING_MAX_DOWN_DAY = -6;     // 「站穩」要件：當日(還原後)跌幅不得超過 6%，擋掉雖在中軌上方但今天正在破底/跌停的股
 const SWING_MIN_RR = 1;            // 盈虧比下限，套在**淨** RR（已扣來回成本）上：報酬至少要等於風險才入選。也順帶淘汰「離中軌過遠→停損遠→RR爛」的股
 const SWING_MIN_SCAN_COVERAGE = 0.7; // 至少 70% 候選有當日新鮮歷史，才可寫正式每日快照／驗證單。
-
-// 台股普通股升降單位：策略建議價必須是交易所可申報的價格，不能只四捨五入到小數二位。
-function stockTickSize(price) {
-  const value = Number(price);
-  if (!Number.isFinite(value) || value <= 0) return null;
-  if (value < 10) return 0.01;
-  if (value < 50) return 0.05;
-  if (value < 100) return 0.1;
-  if (value < 500) return 0.5;
-  if (value < 1000) return 1;
-  return 5;
-}
-
-function roundToStockTick(price, direction = "nearest") {
-  const tick = stockTickSize(price);
-  if (!tick) return null;
-  const units = Number(price) / tick;
-  const roundedUnits = direction === "down"
-    ? Math.floor(units + 1e-9)
-    : direction === "up"
-      ? Math.ceil(units - 1e-9)
-      : Math.round(units);
-  return Number((roundedUnits * tick).toFixed(2));
-}
 
 // 場景偵測器：每個偵測器看 features，命中就回傳 {key,name,desc,warns}。
 // 波段場景集中在同一組偵測器：目前提供「中軌攻防」與「上軌續攻」。
@@ -12875,445 +11778,6 @@ function pruneSwingSnapshots(store, keepDays = 7) {
   }
 }
 
-// ===== 波段前向驗證成績單 =====
-// 隔日沖有「隔天對答案」的成績單，波段一直沒有——使用者無從知道各場景的實際勝率。
-// 做法：每天把看板選出的 picks（entry/停損/目標）存成驗證單，之後每個交易日用整批收盤的
-// 當日高低價「逐日推進」（零額外請求）：先碰目標＝達標、先碰停損＝停損、15 個交易日沒碰＝超時結案。
-
-function selectSwingVerificationWindow(store, { asOf = toTaipeiCompactDate(), keepDays = 90 } = {}) {
-  const through = toCompactDate(asOf);
-  const cutoff = addDaysCompact(through, -keepDays);
-  return Object.fromEntries(Object.entries(store || {}).filter(([day]) => day >= cutoff && day <= through));
-}
-
-// 看板掃描完成時記錄驗證單（同日去重、每場景最多 40 檔＝前端顯示上限）。
-// entry 一旦建立就不可回溯刪除——它是「當時真的出現過的建議」；公式改版用 formulaVersion 區分統計。
-// D-30：驗證單要記下「這筆訊號成立當時，這檔是怎麼撮合的」。
-// 處置期間是分盤集合競價（每 5 或 20 分鐘撮合一次），日 K 的 high/low 只是幾十次撮合的極值，
-// 掛在停損／目標的單未必真的撮得到。判定規則刻意不動（改口徑要另外決策），
-// 但樣本裡必須留下這個事實，否則成績單分不出「連續競價下真的觸價」與「分盤下理論上碰到」。
-// 而且沒存這欄的話，使用者就算在「更多→風險規則」關掉處置股，成績單也過濾不掉它們。
-function swingVerificationFillModel(surveillance) {
-  if (!surveillance || surveillance.kind !== "disposition") return "continuous";
-  const interval = Number(surveillance.interval);
-  if (interval === 5) return "periodicCall5";
-  if (interval === 20) return "periodicCall20";
-  return "periodicCall"; // 確定是處置，但看板沒熱、拿不到分盤間隔
-}
-
-function recordSwingVerification(db, body) {
-  const day = toCompactDate(body?.asOf);
-  if (!day || !Array.isArray(body?.picks) || body.provisional || body.coverage?.complete === false) return;
-  db.swingVerification ||= {};
-  const list = (db.swingVerification[day] ||= []);
-  const bodyVersion = body.formulaVersion || "legacy";
-  const relevant = list.filter(entry => body.publication ? entry.captureId === body.publication.captureId : !entry.captureId);
-  const seen = new Set(relevant.map((entry) => `${entry.exchange || ""}:${entry.code}:${entry.scenario}:${entry.formulaVersion || "legacy"}`));
-  const perScenario = new Map();
-  let changed = false;
-  for (const entry of relevant) {
-    const scenarioVersion = `${entry.scenario}:${entry.formulaVersion || "legacy"}`;
-    perScenario.set(scenarioVersion, (perScenario.get(scenarioVersion) || 0) + 1);
-  }
-  for (const pick of body.picks) {
-    const scenario = pick.scenario?.key || "unknown";
-    const scenarioVersion = `${scenario}:${bodyVersion}`;
-    if ((perScenario.get(scenarioVersion) || 0) >= 40) continue;
-    const key = `${pick.exchange || ""}:${pick.code}:${scenario}:${bodyVersion}`;
-    if (seen.has(key)) continue;
-    const plan = pick.plan || {};
-    if (!Number.isFinite(plan.entry) || !Number.isFinite(plan.structuralStop) || !Number.isFinite(plan.target)) continue;
-    // 漲停鎖死那天的收盤價掛不到單，這筆「交易」在真實世界不存在。建立驗證單等於憑空多一個
-    // 起跑點極度有利的樣本——隔天只要高點過目標就記一筆勝利，勝率被灌水（D-23）。
-    // 標的本身照樣留在看板上（標 fillRisk），只是不進統計分母。
-    if (pick.fillRisk === "limit-up-locked") continue;
-    seen.add(key);
-    perScenario.set(scenarioVersion, (perScenario.get(scenarioVersion) || 0) + 1);
-    // 只留判定與來源識別用得到的欄位；查詢窗口不再刪除儲存的歷史。
-    const surveillance = pick.surveillance ? {
-      kind: String(pick.surveillance.kind || ""),
-      label: String(pick.surveillance.label || ""),
-      interval: Number.isFinite(Number(pick.surveillance.interval)) ? Number(pick.surveillance.interval) : null,
-    } : null;
-    list.push({
-      code: pick.code,
-      name: pick.name,
-      ...(["TWSE", "TPEx"].includes(pick.exchange) ? { exchange: pick.exchange } : {}),
-      scenario,
-      entry: plan.entry,
-      stop: plan.structuralStop, // 用結構停損（RR 與目標都以它為基準）
-      target: plan.target,
-      rr: plan.rr ?? null,
-      score: pick.score ?? null,
-      formulaVersion: bodyVersion,
-      ...(body.publication ? {
-        identity: body.publication.identity, captureId: body.publication.captureId, signalId: pick.signalId,
-        inputFingerprint: body.publication.inputFingerprint, publicationStartedAt: body.publication.publicationStartedAt, publishedAt: body.publication.publishedAt,
-        decisionAvailableAt: body.publication.decisionAvailableAt,
-        originalEntry: plan.entry, originalStop: plan.structuralStop, originalTarget: plan.target,
-        ...(isHoldingIdentity(body.publication) ? { holdingPosition: pick.holdingPosition ? cloneJson(pick.holdingPosition) : createHypotheticalHoldingPosition(day, plan.entry, plan.structuralStop), holdingEvents: [], holdingCoverage: [] } : {}),
-      } : {}),
-      surveillance,
-      fillModel: swingVerificationFillModel(surveillance),
-      // 建立當天的大盤位階（只分層、不濾網）；沒抓到就 null → 成績單歸 unknown。
-      regime: regimeStamp(body.regime) ,
-      status: "pending", // pending | win | loss | expired
-      resolvedAt: null,
-      resultPct: null,
-      daysHeld: 0,
-      lastChecked: day,
-    });
-    changed = true;
-  }
-  if (changed) invalidateSwingVerifySummaryCache();
-  return changed;
-}
-
-// 單筆逐日推進（純函式，可測）。回傳「這次有沒有推進」。
-// 規則：日期沒前進不動（防同日重跑、天然擋上市/上櫃收盤檔時間差）；
-// 同日雙觸（低點破停損且高點過目標）保守記停損——日 K 沒有盤中序列，統計寧可偏保守；
-// 跳空直接越過停損/目標時用開盤價計實際出場（更誠實的滑價）；15 個交易日沒碰到＝以收盤結案。
-// ---- 勝率的最小樣本門檻（D-27）----
-// 舊行為：只要有 1 筆結案就給百分比，前端還依 >=50% 染成紅／綠。問題有三層：
-// (1) 樣本數 1 的「勝率 100%」沒有任何統計意義，但視覺上跟累積數十筆的綠字長得一樣；
-// (2) winRate 的分母只算已結案，而 win/loss 一碰價就結案（常 1~3 天）、expired 一定要等第 15 個
-//     交易日——累積初期分母裡幾乎只有快速觸價的極端樣本，勝率會先高後低，看起來像策略壞掉，
-//     其實只是分母組成在變；
-// (3) 同一天選出的 20~40 檔高度共享大盤 beta，當成獨立樣本會嚴重高估精度。
-// 門檻取 20：低於它一律回 null，讓前端顯示「樣本累積中 n/20」且不染色。
-// 這只影響「要不要把百分比當結論呈現」，不改變任何選股結果。
-const WIN_RATE_MIN_SAMPLES = 20;
-const SWING_VERIFY_MAX_DAYS = 15;
-function supportsSwingEvaluation(entry) {
-  const identity = verificationIdentity(entry);
-  const axes = ['snapshotSchemaVersion', 'evaluationVersion', 'entryModel', 'returnBasis'];
-  // 無法證明原模型的 legacy pending 只允許帶 this-advance-only provenance 的補驗。
-  if (axes.every(axis => identity[axis] === 'legacy-unknown')) return true;
-  return [currentVerificationIdentity('swing'), priceVerificationIdentity('swing')]
-    .some(model => axes.every(axis => identity[axis] === model[axis]));
-}
-function markUnsupportedSwingEvaluation(entry) {
-  entry.evaluationUnavailable = { reason: 'unsupported-verification-model', modelKey: verificationModelKey(entry) };
-}
-function advanceSwingVerificationEntry(entry, dayQuote, previousQuote = null) {
-  if (!entry || entry.status !== "pending" || !dayQuote) return false;
-  if (!supportsSwingEvaluation(entry)) { markUnsupportedSwingEvaluation(entry); return false; }
-  const day = toCompactDate(dayQuote.rawDate || dayQuote.asOf);
-  if (!day || day <= entry.lastChecked) return false;
-  // Number(null)===0 的陷阱：缺值必須先擋掉，否則 high=null 會被當成 0 混進觸價判定。
-  const num = (value) => (value === null || value === undefined || value === "" ? NaN : Number(value));
-  const open = num(dayQuote.open);
-  const high = num(dayQuote.high);
-  const low = num(dayQuote.low);
-  const close = num(dayQuote.price);
-  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close) || high <= 0 || low <= 0) return false;
-  entry.lastChecked = day;
-  entry.daysHeld += 1;
-  if (entry.daysHeld === 1 && entry.captureId) entry.firstObservationDate = day;
-  delete entry.dataGap;
-  // 「進場＝當日收盤」是刻意的型態邏輯，但訊號要等 13:30 後的整批收盤才算得出來，真實進場多半是
-  // 次日開盤。第一根推進時把開盤價記下來，結案時並陳「次日開盤進場」的結果（口徑並陳，不改判定）。
-  // 開盤已在停損下方／目標上方的單，在「次日開盤進場」口徑裡根本不會進場（或進場即結案）：
-  // 記 nextOpenSkipped 不進分母。以前把它記成 nextOpen＝出場價，結果永遠是 0%——跳空破停損的 −6%
-  // 被 0% 取代（平均偏高）、跳空過目標的 +11% 記成 0% 再扣費變成「輸」（勝率偏低），數字不可解讀。
-  if (entry.daysHeld === 1 && Number.isFinite(open) && open > 0 && !Number.isFinite(Number(entry.nextOpen)) && !entry.nextOpenSkipped) {
-    if (open <= entry.stop || open >= entry.target) entry.nextOpenSkipped = "gap";
-    else entry.nextOpen = open;
-  }
-  const resolve = (status, exitPrice) => {
-    entry.status = status;
-    entry.resolvedAt = day;
-    entry.resultPct = roundTo(((exitPrice - entry.entry) / entry.entry) * 100);
-    if (isHoldingIdentity(entry)) {
-      entry.exit = { date: day, price: exitPrice, source: 'official-daily-price-exit-rule', reason: status };
-      entry.priceObservationIdentity = priceVerificationIdentity('swing');
-      const complete = entry.holdingCoverage?.length === entry.daysHeld && entry.holdingCoverage.every(item => item.status === 'complete');
-      entry.holdingOutcome = modelHoldingOutcome(entry.holdingPosition, entry.exit, entry.holdingEvents || [], complete ? 'complete' : 'unknown', verificationIdentity(entry).costModelVersion);
-      entry.holdingOutcome.evidence.coverageSource = cloneJson(entry.holdingCoverage || []);
-      entry.nextOpenHoldingOutcome = { status: 'unpriced', netPnl: null, holdingReturnPct: null,
-        returnBasis: 'cash-holding-return', missingReasons: ['next-open-cash-model-not-established'] };
-    }
-    const nextOpen = Number(entry.nextOpen);
-    if (Number.isFinite(nextOpen) && nextOpen > 0) {
-      entry.resultPctNextOpen = roundTo(((exitPrice - nextOpen) / nextOpen) * 100);
-    }
-    // 舊紀錄沒有這一欄一律當 same-day，不追溯改寫。
-    entry.exitModel ||= "same-day";
-  };
-  // 跌停鎖死（一價到底）：碰到停損的那天其實賣不掉。停損單順延到下一個「有開」的交易日，
-  // 以那天的開盤價出場，並記 exitModel 讓統計分得出來。停損那天先不結案、只累加持有日。
-  const lockedToday = isLimitDownLockedBar({ high, low, close }, previousQuote);
-  if (entry.exitPending) {
-    if (lockedToday) return true; // 連續跌停，繼續等
-    entry.exitModel = "limit-down-deferred";
-    delete entry.exitPending;
-    resolve("loss", Number.isFinite(open) ? open : close);
-    return true;
-  }
-  const stopTouched = (Number.isFinite(open) && open <= entry.stop) || low <= entry.stop;
-  if (stopTouched && lockedToday) {
-    entry.exitPending = { reason: "limit-down-locked", since: day };
-    return true;
-  }
-  // D-24 裁決：開盤價優先於「同日雙觸保守記停損」。
-  //
-  // 「雙觸保守記停損」的前提是「日 K 沒有盤中序列，不知道先碰哪一邊」。但台股開盤是
-  // **集合競價**，是當日第一筆成交且時序完全確定——開盤價若已越過某一邊，掛在那個價位的
-  // 單就是在那一撮成交的，沒有先後可猜。前提不成立時，保守規則就不該套用。
-  //
-  // 舊寫法把停損判定放在目標之前且不看開盤：只要 low <= stop 就一律 loss。
-  // entry 100／stop 95／target 110，當日 open 112、high 113、low 94 → 記成 loss −5%，
-  // 但實際上 09:00 開盤 112 就成交了，是 win +12%（誤差 17 個百分點，而且勝負反向）。
-  // 偏誤是單向的：只會把真實的獲利記成虧損，不會反過來，所以會系統性低估勝率與平均報酬。
-  //
-  // 舊寫法對「開盤跳空跌破停損」其實處理對了（open < stop 時用 open 出場），
-  // 可見作者本來就接受「開盤越過該價位時以開盤價成交」，只是漏了另一半。
-  if (Number.isFinite(open) && open <= entry.stop) {
-    resolve("loss", open);
-    return true;
-  }
-  if (Number.isFinite(open) && open >= entry.target) {
-    resolve("win", open);
-    return true;
-  }
-  if (low <= entry.stop) {
-    // 觸價停損是市價單：成交在停損價下方一檔（台股升降單位），但不能低於當日最低價——那是沒成交過的價位。
-    // 以前記成剛好停損價，是最樂觀的假設。跳空開低與跌停順延的出場價本來就是實際開盤成交價，不另扣。
-    const tick = stockTickSize(entry.stop - 1e-9) || 0;
-    const slipped = Math.max(low, roundTo(entry.stop - tick, 2));
-    entry.exitSlippageTicks = slipped < entry.stop ? 1 : 0;
-    resolve("loss", slipped);
-    return true;
-  }
-  // 目標是掛在目標價的限價賣單：日 K 最高價剛好等於目標只代表那個價位有人成交過、你的單可能還在排隊；
-  // 要求最高價「穿越」目標才算成交。停損端扣一檔滑價、目標端要求穿越，兩邊都往保守方向。
-  if (high > entry.target) {
-    resolve("win", Number.isFinite(open) && open > entry.target ? open : entry.target);
-    return true;
-  }
-  if (entry.daysHeld >= SWING_VERIFY_MAX_DAYS) {
-    resolve("expired", close);
-    return true;
-  }
-  return true;
-}
-
-function normalizeSwingVerificationQuote(row) {
-  if (!row) return null;
-  const day = toCompactDate(row.rawDate || row.asOf || row.date);
-  if (!day) return null;
-  return {
-    rawDate: day,
-    open: row.open,
-    high: row.high,
-    low: row.low,
-    price: row.price ?? row.close,
-    // 交易所自己的昨收：除權息／減資當天它就是官方參考價（漲跌價差是相對參考價算的）。
-    //
-    // 一律讀永不被覆寫的 `exchangePreviousClose`，**不可**退回 `previousClose`：
-    // Yahoo 備援序列與「用整批收盤補出來的當日 K」都會把 previousClose 填成前一列的收盤
-    // （normalizeYahooHistoryRows / appendTodayCloseBar 各自都這麼做），拿它算比率恆等於 1，
-    // 於是「算不出比率」會偽裝成「已確認這天沒有公司行動」——正是這批停等要擋的情形。
-    exchangePreviousClose: row.exchangePreviousClose ?? null,
-    // 上市在除權息日把漲跌價差欄整欄遮成 "X0.00"，交易所自己的事件標記涵蓋全部歷史，
-    // 比只從部署後累積的本機歸檔可靠。它只說「有事件」，不說比率。
-    exchangeCorporateActionMark: Boolean(row.exchangeCorporateActionMark),
-    // Yahoo 的 OHLC 已自行把配股當分割還原過，與官方逐檔歷史不是同一個座標系。
-    fromYahoo: String(row.source || "").startsWith("Yahoo"),
-  };
-}
-
-// 除權息／減資造成的價格跳空是機械性的，不是真的漲跌。驗證單若拿原始價比對含息的
-// entry/stop/target，除息當天會被記成假停損（實測：配息 5 元、參考價 95、當天相對參考價
-// 收平盤，仍會 low(95) <= stop(95) 記 loss −5%，而投資人同時領到 5 元現金股利）。
-// 這裡用「交易所官方昨收 ÷ 前一根實際收盤」推出調整比率，把 entry/stop/target 一起搬到
-// 事件後的價格尺度；resultPct 仍是還原座標價格觀察，現金持有結果另由 holdingOutcome 計算。
-const CORPORATE_ACTION_RATIO_TOLERANCE = 0.002; // 0.2%：小於此視為捨入誤差，不動計畫價
-
-// 一個事件日的比率有**三種**結果，呼叫端必須分得開：
-//   quantified=true  ／ ratio 有值  → 算出來了，要把計畫價搬到事件後的尺度
-//   quantified=true  ／ ratio=null → 算出來了，但幅度在容忍度內＝確認不必調
-//   quantified=false               → 算不出來。這**不等於**「沒事發生」
-// 舊寫法把後兩者都回單一個 null，於是「算不出比率」與「確認沒有事件」在呼叫端長得一模一樣，
-// 兩層來源同時失效時就靜默拿事件前的計畫價去比事件後的價格（＝假停損／假達標）。
-function swingVerificationActionRatio(row, previousRow, { adjacent = true } = {}) {
-  const unknown = { quantified: false, ratio: null };
-  // Yahoo 座標系的列不可拿來推官方比率：它沒有交易所昨收，OHLC 也已自行還原過配股。
-  if (row?.fromYahoo || previousRow?.fromYahoo) return unknown;
-  // 必須要求相鄰：逐月歷史抓取失敗會被吞成空陣列，缺口前後直接接起來之後，
-  // 「交易所昨收」講的是真正的前一個交易日、priorClose 卻是幾週前那根，硬算會把
-  // 整段正常漲跌記成一次巨大的公司行動（實測：收平盤的股票被記成 −20% 停損）。
-  if (!adjacent) return unknown;
-  const exchangePreviousClose = Number(row?.exchangePreviousClose);
-  const priorClose = Number(previousRow?.price);
-  if (!Number.isFinite(exchangePreviousClose) || exchangePreviousClose <= 0) return unknown;
-  if (!Number.isFinite(priorClose) || priorClose <= 0) return unknown;
-  const ratio = exchangePreviousClose / priorClose;
-  if (!Number.isFinite(ratio) || ratio <= 0) return unknown;
-  return { quantified: true, ratio: Math.abs(ratio - 1) > CORPORATE_ACTION_RATIO_TOLERANCE ? ratio : null };
-}
-
-// 同一天可能同時來自「官方逐檔月歷史」與「整批收盤」（advanceSwingVerification 直接把兩者
-// 接成 [...history, ...directRows]）。OHLC 取後到的整批收盤——那是權威收盤價，與原本
-// Map 後者覆蓋前者的語意一致。但公司行動欄位**不可以**跟著被覆蓋：整批收盤補出來的當日 K
-// 沒有交易所漲跌價差欄（appendTodayCloseBar 明寫 exchangePreviousClose: null），
-// 讓它整列蓋掉官方逐檔列等於把當天唯一的比率來源丟掉，除權息那天就只剩停等。
-// 座標系不可混：任一邊來自 Yahoo 時就不繼承對方的官方欄位。
-function mergeSwingVerificationQuote(previous, row) {
-  const merged = { ...row };
-  if (!row.fromYahoo && !previous.fromYahoo) {
-    merged.exchangePreviousClose = row.exchangePreviousClose ?? previous.exchangePreviousClose ?? null;
-    merged.exchangeCorporateActionMark = Boolean(row.exchangeCorporateActionMark || previous.exchangeCorporateActionMark);
-  }
-  return merged;
-}
-
-// 「這天有公司行動」的**偵測**，與「算得出比率」的**量化**是兩件事。
-// 判準刻意與掃描端的 officialUnresolved（resolveCorporateActionAdjustments）一致：
-// 同一筆事件不該在看板上被正確還原、在驗證裡卻被當成沒事發生。
-function swingVerificationActionDetected(code, day, row) {
-  if (corporateActionHistoryForCode(code, day, day).length) return "官方公告";
-  // 上市的 X 標記涵蓋全部歷史，但**只有該月計算結果表真的抓成功過**才算數——
-  // 否則是我們沒查到，不是資料不完整，不該因為上游打嗝就讓驗證單全部停擺。
-  if (row?.exchangeCorporateActionMark && corporateActionResultMonthCovered(day)) return "上市除權息標記";
-  return "";
-}
-
-function applySwingCorporateAction(entry, ratio, day) {
-  if ((entry.corporateActions || []).some(item => item.date === day)) return;
-  entry.entry = roundTo(entry.entry * ratio);
-  entry.stop = roundTo(entry.stop * ratio);
-  entry.target = roundTo(entry.target * ratio);
-  // 次日開盤進場價是同一個座標系的價格，不跟著調的話股利會被算成虧損（差的正好是股利率）。
-  if (Number.isFinite(Number(entry.nextOpen)) && Number(entry.nextOpen) > 0) entry.nextOpen = roundTo(Number(entry.nextOpen) * ratio);
-  const adjustments = Array.isArray(entry.corporateActions) ? entry.corporateActions : [];
-  adjustments.push({ date: day, ratio: roundTo(ratio, 6) });
-  entry.corporateActions = isHoldingIdentity(entry) ? adjustments : adjustments.slice(-8);
-}
-
-// 依實際交易日逐根重放。任何中間日缺 K 都停在缺口之前，絕不拿較晚一天替代；
-// 這樣「D1 先停損、D2 才達標」不會被錯記成勝利，15 天也是真實交易日而非開 App 次數。
-function replaySwingVerificationHistory(entry, dayQuotes, latestDate, calendar = {}) {
-  if (!entry || entry.status !== "pending") return { changed: false, missingDate: "" };
-  if (!supportsSwingEvaluation(entry)) {
-    markUnsupportedSwingEvaluation(entry);
-    return { changed: false, missingDate: '', unavailableReason: 'unsupported-verification-model' };
-  }
-  const latest = toCompactDate(latestDate);
-  if (!latest || latest <= toCompactDate(entry.lastChecked)) return { changed: false, missingDate: "" };
-  // 同一天可能同時來自兩個來源：advanceSwingVerification 直接把「官方逐檔月歷史」與
-  // 「整批收盤」接成 [...history, ...directRows]，中間沒有去重，而官方當月歷史在收盤後
-  // 就會長出當日 K。不先收斂成「每天一列」的話，下面用「陣列前一格」找前一交易日時會抓到
-  // 同一天的另一列，把當日漲跌幅算成公司行動比率，把 entry／停損／目標整組乘上假比率並落盤。
-  // 後到的整批收盤優先，與原本 byDate（Map 後者覆蓋前者）的語意一致。
-  const sortedRows = (Array.isArray(dayQuotes) ? dayQuotes : [])
-    .map(normalizeSwingVerificationQuote)
-    .filter(Boolean)
-    .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
-  const byDate = new Map();
-  for (const row of sortedRows) {
-    const previous = byDate.get(row.rawDate);
-    byDate.set(row.rawDate, previous ? mergeSwingVerificationQuote(previous, row) : row);
-  }
-  const candidateDays = [...byDate.keys()].sort();
-  const rows = candidateDays.map((date) => byDate.get(date));
-  const indexByDate = new Map(candidateDays.map((date, index) => [date, index]));
-  let changed = false;
-  for (let step = 0; step < 90 && entry.status === "pending"; step += 1) {
-    const resolution = resolveNextTradingDate(entry.lastChecked, {
-      ...calendar, requireObservedSessions:true, verifiedOfficialDays:officialSessionCandidates(dayQuotes),
-    });
-    if (resolution.reason) {
-      if (resolution.scheduledDate > latest) break;
-      entry.calendarEvidencePending={reason:resolution.reason,policyVersion:CALENDAR_EVIDENCE_POLICY_VERSION,
-        monthEvidence:cloneJson(calendar.monthEvidence||null)};
-      return {changed,missingDate:'',unavailableReason:resolution.reason};
-    }
-    if(entry.calendarEvidencePending){delete entry.calendarEvidencePending;changed=true;}
-    const expected = toCompactDate(resolution.date);
-    if (!expected || expected > latest) break;
-    const row = byDate.get(expected);
-    // 前一根給兩件事用：公司行動比率的相鄰性檢查，以及跌停鎖死的判定（需要前收算跌停價）。
-    let previousRow = null;
-    // 判定觸價之前先把公司行動的機械性跳空吸收掉，否則除權息當天必然誤判成停損。
-    if (row) {
-      const rowIndex = indexByDate.get(expected) ?? -1;
-      previousRow = rowIndex > 0 ? rows[rowIndex - 1] : null;
-      // 只有「真的相鄰」的兩根才能拿來推公司行動。逐月歷史抓取失敗會被 .catch(() => []) 吞成
-      // 空陣列，缺口前後被直接接起來之後，兩根之間隔了幾週的正常漲跌本來就對不上「昨收」，
-      // 硬算會把整段漲跌記成一次巨大的公司行動（實測：收平盤的股票被記成 −20% 停損）。
-      const gapDays = previousRow ? compactDaysDiff(previousRow.rawDate, expected) : null;
-      const adjacent = gapDays !== null && gapDays >= 1 && gapDays <= HEURISTIC_MAX_GAP_DAYS;
-      // 官方計算結果表優先：上市在除權息日的漲跌價差欄被遮成 "X0.00"，交易所昨收因此是 null，
-      // 只靠昨收比值推比率其實**只有上櫃有效**（2026-07-26 實測）。也就是說這道除權息保護
-      // 過去對上市股票從來沒有生效過，除息當天照樣被記成假停損。
-      // 計算結果表給的是絕對的「前收盤價／參考價」配對，不依賴相鄰列，所以不需要相鄰性檢查。
-      const batchAction = calendar.actionResults?.get(entry.code)?.[expected];
-      const resultRatio = calendar.actionResults
-        ? (batchAction ? batchAction.referencePrice / batchAction.preClose : null)
-        : corporateActionResultRatio(entry.code, expected);
-      const quantification = resultRatio !== null
-        ? { quantified: true, ratio: Math.abs(resultRatio - 1) > CORPORATE_ACTION_RATIO_TOLERANCE ? resultRatio : null }
-        : swingVerificationActionRatio(row, previousRow, { adjacent });
-      if (isHoldingIdentity(entry)) {
-        const monthEvidence = calendar.holdingMonths?.get(expected.slice(0,6));
-        const eventEvidence = entry.exchange === 'TPEx' && monthEvidence?.status === 'complete'
-          ? monthEvidence.events.filter(event => event.code === entry.code && event.exDate === expected)
-          : holdingActionEvidence(entry.code, expected, Boolean(batchAction || resultRatio !== null || quantification.ratio !== null));
-        entry.holdingEvents ||= [];
-        for (const event of eventEvidence) {
-          if (!entry.holdingEvents.some(saved => stableJson(saved) === stableJson(event))) entry.holdingEvents.push(event);
-        }
-        entry.holdingCoverage ||= [];
-        const covered = entry.exchange === 'TPEx' ? monthEvidence?.status === 'complete' && expected <= monthEvidence.coveredThrough
-          : entry.exchange === 'TWSE' && twseHoldingDateCovered(expected, calendar.actionHoldingCoverage);
-        entry.holdingCoverage = entry.holdingCoverage.filter(item => item.date !== expected);
-        entry.holdingCoverage.push({ date: expected, status: !row.fromYahoo && covered ? 'complete' : 'unknown',
-          scope: 'official-ex-right-dividend-only', source: entry.exchange === 'TPEx' ? 'TPEx-exDailyQ' : 'TWSE-TWT49U-month-coverage',
-          observedAt: monthEvidence?.observedAt || new Date().toISOString() });
-      }
-      // 同一個事件日只能調整一次。推進失敗（當天無成交、高低價缺值）會停在同一個 expected，
-      // 下一輪重跑時若不擋，計畫價會被同一筆事件乘第二次——停等機制會讓重跑變常態，必須先擋。
-      const alreadyApplied = (entry.corporateActions || []).some((item) => item?.date === expected);
-      if (quantification.ratio !== null && !alreadyApplied) {
-        applySwingCorporateAction(entry, quantification.ratio, expected);
-      }
-      // 量不出比率時再問「到底有沒有事件」。有事件卻量不出來 → 停等，不可拿事件前的計畫價
-      // 去比事件後的價格。這是自癒狀態不是錯誤：TWT49U 約 T+1 發布、官方逐檔歷史收盤後補齊，
-      // 通常隔天就解開，而 daysHeld 不會遞增，所以 15 個交易日的觀察窗不會被停等吃掉。
-      const holdReason = quantification.quantified
-        ? ""
-        : (calendar.actionResults && row.exchangeCorporateActionMark ? "上市除權息標記"
-          : swingVerificationActionDetected(entry.code, expected, row));
-      if (holdReason) {
-        const hold = { from: expected, reason: holdReason, detectedAt: new Date().toISOString() };
-        const previous = entry.corporateActionPending;
-        if (!previous || previous.from !== hold.from || previous.reason !== hold.reason) {
-          entry.corporateActionPending = hold;
-          changed = true;
-        }
-        // 刻意不寫 dataGap：那個欄位的語意是「官方日 K 缺漏」，兩者的處理方式與揭露文字都不同。
-        return { changed, missingDate: "" };
-      }
-      if (entry.corporateActionPending) {
-        delete entry.corporateActionPending;
-        changed = true;
-      }
-    }
-    if (!row || !advanceSwingVerificationEntry(entry, row, previousRow)) {
-      const nextGap = { from: expected, through: latest, detectedAt: new Date().toISOString() };
-      const previous = entry.dataGap;
-      if (!previous || previous.from !== nextGap.from || previous.through !== nextGap.through) {
-        entry.dataGap = nextGap;
-        changed = true;
-      }
-      return { changed, missingDate: expected };
-    }
-    changed = true;
-  }
-  return { changed, missingDate: "" };
-}
-
 // 批次推進：相鄰交易日直接用整批收盤；若漏開 App，則讀官方月 K 快取逐日補判。
 // 每個完整收盤日只跑一次；缺中間日 K 會留 dataGap，下一次重試而不是跳日。
 let lastSwingAdvanceKey = "";
@@ -13629,36 +12093,6 @@ async function runSwingVerificationAdvance(reference, latestDate, options = {}) 
 }
 
 // 各場景統計＋最近結案明細（10 分鐘快取；獨立於 /api/swing——那份 body 會被凍結存快照，不能內嵌會過期的數字）。
-// D-26：驗證單若因官方日 K 缺漏而停在缺口前，會**永遠**留在 pending——`daysHeld` 只在成功推進時
-// 才 +1，所以 15 個交易日超時結案也永遠碰不到；歷史仍保留並分批重試。
-// 健康的 pending 最多 15 個交易日（約 3 週）就會結案，
-// 所以缺口超過 30 個日曆日的視為「卡住」，單獨計數並揭露，讓分母損耗看得見。
-// **刻意不做**「缺 K 就跳到下一個交易日」：stock1-domain 明訂「中間日期缺 K 就停在缺口前，不可跳日」，
-// 那是為了避免「D1 先停損、D2 才達標」被錯記成勝利，屬刻意設計，不能為了衝分母而破壞。
-const SWING_VERIFY_STALLED_DAYS = 30;
-// 兩種停等都會讓 entry 留在原地：缺官方日 K（dataGap）與偵測到公司行動卻量不出比率
-// （corporateActionPending）。前者等資料補齊、後者等官方比率發布，兩者都應該在幾天內自癒；
-// 久到不可能再自行結案時，不論哪一種都是分母損耗，必須一起算進「卡住」。
-function verificationStallFrom(entry) {
-  return entry?.dataGap?.from || entry?.corporateActionPending?.from || "";
-}
-function isStalledVerificationEntry(entry, todayCompact) {
-  if (!entry || entry.status !== "pending") return false;
-  // 停牌不是資料缺口：另外以 haltedCount 揭露，解除後會自行推進。
-  if (entry.halted) return false;
-  const from = verificationStallFrom(entry);
-  if (!from) return false;
-  const gap = compactDaysDiff(toCompactDate(from), todayCompact);
-  return Number.isFinite(gap) && gap > SWING_VERIFY_STALLED_DAYS;
-}
-
-// ---- 波段統計的分佈指標（等權平均看不出「策略壞了」還是「那兩週大盤跌」）----
-function median(values) {
-  const sorted = (values || []).filter(Number.isFinite).sort((a, b) => a - b);
-  if (!sorted.length) return null;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : roundTo((sorted[mid - 1] + sorted[mid]) / 2);
-}
 // 以「結案日」為叢集的最長連續虧損日數。同一天結案的單共享同一段大盤走勢，逐筆算會把一天的 3 筆停損
 // 算成「3 連虧」、而且同日順序只是代號排序的巧合（換個代號就變 2 或 3）。當日平均**淨**結果 < 0 才算虧損日
 //（毛 +0.3% 扣費後仍是虧），expired 的小虧也照算——它是實際結果，不是狀態。

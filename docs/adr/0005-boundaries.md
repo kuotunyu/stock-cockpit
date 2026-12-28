@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4304-L4311)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4286-L4293)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -43,9 +43,16 @@
 
 [寫入確認](0003-write-outcomes.md) 跨越兩個邊界。引擎只在儲存成功後發布草稿，HTTP 層仍負責身分與版本衝突。若回應遺失，瀏覽器依原請求和讀回的內容核對結果。[隔離測試](../../tests/backend/persistence-engine.test.mjs) 不啟動 HTTP 服務也能驗證排隊及失鎖行為。
 
+## 第四階段實作
+
+正式清單的建立和更正由[前向驗證引擎](../../forward-verification.mjs)處理。它可以修改呼叫端傳入的草稿，無法自行發布到正式資料庫。伺服器負責取得上游證據、提交及確認可讀時間。兩次寫入仍然分開，原因見 [ADR 0004](0004-publication.md)。
+
+[交易日證據](../../verification-calendar.mjs)和[成本與統計](../../verification-metrics.mjs)可以單獨測試。比較候選池時，跨月期間的每個月都要有足夠證據。即使進場與出場報價都有，缺少前月月底的覆蓋紀錄仍需等待補證。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/forward-verification.test.mjs tests/backend/verification-publication.test.mjs tests/backend/verification-benchmark-calendar.test.mjs
 node --test tests/backend/persistence-engine.test.mjs tests/backend/atomic-write.test.mjs tests/backend/instance-lock.test.mjs tests/backend/write-confirmation.test.mjs
 node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-alert-core.test.mjs tests/frontend/quote-renderer.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
 ```

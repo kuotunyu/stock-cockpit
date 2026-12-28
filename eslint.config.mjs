@@ -20,7 +20,7 @@ const baseRules = {
 export default [
   { ignores: ["test-results/**", "node_modules/**", "lucide.min.js", ".data/**", ".data-preview/**", ".agents/**", ".claude/**", "fonts/**"] },
   {
-    files: ["server.mjs", "verification-evidence.mjs", "verification-policy.mjs", "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "scripts/**/*.mjs", "tests/**/*.mjs", "eslint.config.mjs"],
+    files: ["server.mjs", "verification-evidence.mjs", "verification-policy.mjs", "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "scripts/**/*.mjs", "tests/**/*.mjs", "eslint.config.mjs"],
     languageOptions: { ecmaVersion: 2025, sourceType: "module", globals: { ...globals.node } },
     rules: baseRules,
   },
