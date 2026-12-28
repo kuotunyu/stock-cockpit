@@ -1,3 +1,11 @@
+import {
+  createAccountService, SEEDED_ADMIN_PASSWORD, PASSWORD_SOURCE_SEEDED, PASSWORD_SOURCE_USER,
+  passwordSourceOf, usesSeededPassword, hashPassword, verifyPassword, sanitizeUser,
+  isValidUsername
+} from "./account-auth.mjs";
+import { createSessionService, MAX_SESSIONS_PER_USER, hashToken, parseCookies } from "./auth-sessions.mjs";
+import { authorizeRoute, canManageNote, requireCurrentMutationAuth } from "./access-policy.mjs";
+import { createLoginLimits, ADDRESS_FAIL_LIMIT, LOGIN_FAIL_WINDOW_MS, LOGIN_FAILURE_MAX_ENTRIES } from "./login-limits.mjs";
 import { getDataRev, bumpDataRev, bumpSharedRev, currentPersonalRevisions } from "./data-revisions.mjs";
 import { PERSONAL_BACKUP_REQUEST_MAX_BYTES, portableError, buildPersonalBackup } from "./personal-backup.mjs";
 import { createPersonalRestore } from "./personal-restore.mjs";
@@ -90,10 +98,8 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
-  pbkdf2Sync,
   randomBytes,
   scryptSync,
-  timingSafeEqual,
 } from "node:crypto";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -108,8 +114,6 @@ const sessionMaxAgeMs = Number(process.env.SESSION_MAX_AGE_MS || 1000 * 60 * 60 
 // REQUIRE_LOGIN=on（對外部署用）：除了健康探針與登入本身，所有 /api 都要有登入狀態，未登入連唯讀行情也不給。
 // 本機／LAN 預設 off：看盤不必登入，登入只影響自選股同步與券商設定。
 const requireLoginMode = /^(1|on|true|yes)$/i.test(String(process.env.REQUIRE_LOGIN || "").trim());
-const MAX_SESSIONS_PER_USER = 10;
-const passwordIterations = 210000;
 const unsafeExampleSecrets = new Set([
   "replace-with-a-strong-password",
   "replace-with-a-long-random-secret",
@@ -117,24 +121,6 @@ const unsafeExampleSecrets = new Set([
 const configuredAdminPassword = String(process.env.ADMIN_PASSWORD || "");
 const configuredAppSecret = String(process.env.APP_SECRET || process.env.ENCRYPTION_KEY || "");
 const usingDefaultAdminPassword = !configuredAdminPassword || unsafeExampleSecrets.has(configuredAdminPassword);
-// 空 DB 第一次啟動時自動種下去的密碼。README 明文寫著它，而 repo 是公開的。
-const SEEDED_ADMIN_PASSWORD = "admin1234";
-// `usingDefaultAdminPassword` 回答的是「**這個行程**的環境變數設定安不安全」，
-// 那是 validateStartupSecurity 的 fail-closed 判準，不能動。
-// 但「**這個帳號現在的密碼**是不是系統種的那一組」是另一個問題，答案只存在於 DB 裡。
-// 兩件事原本被混成同一個布林值，造成畫面上那顆「預設密碼」警示燈永遠說錯話：
-//   在 UI 改完密碼 → 燈還是說「仍是預設密碼」（env 沒變）
-//   在既有 DB 上設 ADMIN_PASSWORD → 燈變綠，但種 admin 只在空 DB 生效，hash 根本沒換
-// 所以改用 user.passwordSource 這個持久化欄位回答第二個問題。
-const PASSWORD_SOURCE_SEEDED = "seed-default";
-const PASSWORD_SOURCE_USER = "user-set";
-// 標記看密碼本身，不看是誰設的：手動設回 README 公開的那一組，風險和系統種的一樣。
-function passwordSourceOf(password) {
-  return password === SEEDED_ADMIN_PASSWORD ? PASSWORD_SOURCE_SEEDED : PASSWORD_SOURCE_USER;
-}
-function usesSeededPassword(user) {
-  return user?.passwordSource === PASSWORD_SOURCE_SEEDED;
-}
 const usingDefaultAppSecret = !configuredAppSecret || unsafeExampleSecrets.has(configuredAppSecret);
 const appSecret = usingDefaultAppSecret ? "stock1-local-development-secret" : configuredAppSecret;
 const encryptionKey = scryptSync(appSecret, "stock1-broker-credentials-v1", 32);
@@ -463,28 +449,6 @@ function maskSecret(value) {
   return `${text.slice(0, 2)}***${text.slice(-2)}`;
 }
 
-function hashToken(token) {
-  return createHash("sha256").update(token).digest("hex");
-}
-
-function hashPassword(password) {
-  const salt = randomBytes(16).toString("hex");
-  const hash = pbkdf2Sync(String(password), salt, passwordIterations, 32, "sha256").toString("hex");
-  return `pbkdf2$${passwordIterations}$${salt}$${hash}`;
-}
-
-function verifyPassword(password, storedHash) {
-  const [version, iterationsText, salt, expected] = String(storedHash || "").split("$");
-  if (version !== "pbkdf2" || !salt || !expected) return false;
-  const iterations = Number(iterationsText);
-  if (!Number.isFinite(iterations) || iterations < 100000) return false;
-  const actual = pbkdf2Sync(String(password), salt, iterations, 32, "sha256").toString("hex");
-  const actualBuffer = Buffer.from(actual, "hex");
-  const expectedBuffer = Buffer.from(expected, "hex");
-  if (actualBuffer.length !== expectedBuffer.length) return false;
-  return timingSafeEqual(actualBuffer, expectedBuffer);
-}
-
 function encryptJson(value) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
@@ -506,33 +470,6 @@ function decryptJson(payload) {
     decipher.final(),
   ]);
   return JSON.parse(decrypted.toString("utf8"));
-}
-
-function parseCookies(cookieHeader = "") {
-  return String(cookieHeader)
-    .split(";")
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .reduce((cookies, part) => {
-      const index = part.indexOf("=");
-      if (index === -1) return cookies;
-      // decodeURIComponent 對「裸 %」會丟 URIError（例如值裡有 "100%" 或 "50%off"）。
-      // 這個函式被 getAuthContext 在**每一支 API 之前**呼叫，所以一個解不開的 cookie
-      // 會讓整個 /api/* 回 500 URI malformed：畫面每一格「載入失敗」，
-      // 而且自選股與交易紀錄的 PUT 也全部失敗、資料存不進去。
-      //
-      // 更麻煩的是 cookie 綁 host 不綁 port——同一台機器上**任何其他 localhost 專案**
-      // 寫過一次這種 cookie 就會波及這裡，與本專案的 sid 完全無關，使用者不可能查得出原因。
-      //
-      // 解不開的那一筆直接跳過（等同「沒有這個 cookie」）：最壞情況是視同未登入，
-      // 遠好過整個 API 掛掉。其餘 cookie 照常解析，不會被一顆壞的拖累。
-      try {
-        cookies[decodeURIComponent(part.slice(0, index))] = decodeURIComponent(part.slice(index + 1));
-      } catch {
-        // 忽略這一筆
-      }
-      return cookies;
-    }, {});
 }
 
 function isSecureRequest(request) {
@@ -585,16 +522,6 @@ function rejectUnsafeMutation(request, response) {
     }
   }
   return false;
-}
-
-function serializeCookie(name, value, options = {}) {
-  const parts = [`${encodeURIComponent(name)}=${encodeURIComponent(value)}`];
-  parts.push(`Path=${options.path || "/"}`);
-  parts.push(`SameSite=${options.sameSite || "Lax"}`);
-  if (options.httpOnly !== false) parts.push("HttpOnly");
-  if (options.secure) parts.push("Secure");
-  if (options.maxAge !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(options.maxAge))}`);
-  return parts.join("; ");
 }
 
 function createEmptyDb() {
@@ -752,16 +679,6 @@ async function findMissingCorporateActions(payload) {
   return missing.sort((a, b) => a.exDate.localeCompare(b.exDate)).slice(0, 20);
 }
 
-function sanitizeUser(user) {
-  if (!user) return null;
-  return {
-    id: user.id,
-    username: user.username,
-    displayName: user.displayName || user.username,
-    role: user.role || "user",
-  };
-}
-
 // 共享備註對外的形狀：拿掉內部 userId（免登入端點也回，會讓 LAN 上任何人枚舉到
 // PATCH/DELETE /api/admin/users 要用的 u_xxxx），mine 僅表示作者；canManage 另表示本人或管理者的操作權。
 function publicNotes(notes, auth) {
@@ -769,7 +686,7 @@ function publicNotes(notes, auth) {
   return (notes || []).map(({ userId, ...rest }) => ({
     ...rest,
     mine: Boolean(viewer) && userId === viewer.id,
-    canManage: Boolean(viewer) && (userId === viewer.id || viewer.role === "admin"),
+    canManage: canManageNote(viewer, userId),
   }));
 }
 
@@ -1088,42 +1005,6 @@ async function readJsonBody(request, maxBytes = 128 * 1024) {
   return text ? JSON.parse(text) : {};
 }
 
-async function getAuthContext(request) {
-  const cookies = parseCookies(request.headers.cookie);
-  const token = cookies.sid;
-  if (!token) return { user: null, session: null };
-  const db = await loadDb();
-  const tokenHash = hashToken(token);
-  const nowTime = Date.now();
-  const session = db.sessions.find(
-    (item) => item.tokenHash === tokenHash && new Date(item.expiresAt).getTime() > nowTime
-  );
-  if (!session) return { user: null, session: null };
-  const user = db.users.find((item) => item.id === session.userId);
-  return { user: user || null, session: user ? session : null };
-}
-
-// 請求可能在讀 body、查官方資料或 transaction queue 中等待很久；正式 mutation 前
-// 必須用最新 DB 重驗 session、有效期、帳號與角色，不能信任入口時保存的 auth 物件。
-function requireCurrentMutationAuth(db, auth, { admin = false } = {}) {
-  const sessionId = String(auth?.session?.id || "");
-  const expectedUserId = String(auth?.user?.id || "");
-  const now = Date.now();
-  const session = (Array.isArray(db.sessions) ? db.sessions : []).find((item) => (
-    item.id === sessionId
-    && item.userId === expectedUserId
-    && new Date(item.expiresAt).getTime() > now
-  ));
-  const user = session && (Array.isArray(db.users) ? db.users : []).find((item) => item.id === session.userId);
-  if (!session || !user) {
-    throw Object.assign(new Error("登入狀態已失效，請重新登入"), { status: 401, code: "AUTH_REQUIRED" });
-  }
-  if (admin && user.role !== "admin") {
-    throw Object.assign(new Error("需要管理者權限"), { status: 403, code: "ADMIN_REQUIRED" });
-  }
-  return { user, session };
-}
-
 // 路由用（auth 已解析）：沒登入 → 回 401 並回 false，呼叫端直接 `return true` 結束該路由。
 function ensureAuthed(auth, response) {
   if (auth.user) return true;
@@ -1141,25 +1022,16 @@ function portableErrorResponse(response, error) {
   });
 }
 
-function reauthenticateRestore(auth, input, clientAddress) {
-  const usernameLower = auth.user.username.toLowerCase();
-  if (isLoginBlocked(usernameLower) || isAddressBlocked(clientAddress)) {
-    throw portableError("REAUTH_RATE_LIMITED", "密碼嘗試次數過多，請稍後再試", 429);
-  }
-  if (!verifyPassword(String(input?.currentPassword || ""), auth.user.passwordHash)) {
-    recordLoginFailure(usernameLower);
-    recordAddressFailure(clientAddress);
-    throw portableError("REAUTH_FAILED", "目前密碼不正確", 403);
-  }
-  loginFailures.delete(usernameLower);
-}
-
-function recheckRestorePassword(currentUser, input) {
-  if (!verifyPassword(String(input?.currentPassword || ""), currentUser.passwordHash)) {
-    recordLoginFailure(currentUser.username.toLowerCase());
-    throw portableError("REAUTH_FAILED", "目前密碼已變更，請重新輸入並再次預覽", 403);
-  }
-}
+const limits = createLoginLimits();
+const {
+  pruneLoginFailures, isLoginBlocked, recordLoginFailure, isAddressBlocked, recordAddressFailure,
+  resetLoginFailuresForTest, getLoginFailureSnapshotForTest,
+} = limits;
+const { getAuthContext, createSession, setSessionCookie, clearSessionCookie, revokeSession } = createSessionService({
+  loadDb, commitDbMutation, skipDbMutation, sessionMaxAgeMs, isSecureRequest,
+});
+const accounts = createAccountService({ loadDb, commitDbMutation, createSession, defaultWatchListPayload, limits });
+const { reauthenticateRestore, recheckRestorePassword } = accounts;
 
 const backupPolicy = { appVersion, normalizeWatchListsPayload, normalizeAlertsPayload };
 const { buildPersonalRestorePreview, commitPersonalRestore, isBusy: isPersonalRestoreBusy } = createPersonalRestore({
@@ -1206,137 +1078,6 @@ function apiFailure(response, status, error) {
     generatedAt: new Date().toISOString(),
     error: typeof error === "string" ? error : error.message,
   });
-}
-
-const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{3,32}$/;
-// 有效格式但不存在的帳號仍跑相同 PBKDF2 成本，降低由回應時間枚舉帳號的可能。
-const LOGIN_DUMMY_PASSWORD_HASH = "pbkdf2$210000$9f4a0b16c3d2e1785a6b7c8d9e0f1234$d8cb59449180229ce643dbfa695193d724691239c48204c4ba3356f498fe3ebe";
-
-function isValidUsername(value) {
-  return typeof value === "string" && USERNAME_PATTERN.test(value);
-}
-
-// 登入防爆破：同帳號 15 分鐘內失敗 10 次先擋下（429）。
-// 記憶體版、重啟歸零；容量有上限並以 Map 插入順序維護 LRU，避免陌生帳號洪水吃光記憶體。
-// 兩層限流：同帳號 15 分鐘 10 次（防對單一帳號猜密碼），同來源 15 分鐘 50 次（防同一台機器
-// 換帳號輪流猜）。兩個 store 同一套實作。
-// 同帳號的鎖定不分來源：任何連得到的裝置都能用 10 次錯誤暫時鎖住某個帳號，同來源 50 次擋不住這件事。
-// 鎖定期間那個帳號不能登入、改密碼或復原個人資料；已登入的 session 照常可用，重啟伺服器會歸零。
-const loginFailures = new Map(); // usernameLower → { count, firstAt }
-const addressFailures = new Map(); // clientAddress → { count, firstAt }
-const LOGIN_FAIL_LIMIT = 10;
-const ADDRESS_FAIL_LIMIT = 50;
-const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_FAILURE_MAX_ENTRIES = 2048;
-
-function pruneFailureStore(store, now = Date.now()) {
-  for (const [key, entry] of store) {
-    if (now - entry.firstAt > LOGIN_FAIL_WINDOW_MS) store.delete(key);
-  }
-  while (store.size > LOGIN_FAILURE_MAX_ENTRIES) {
-    const oldestKey = store.keys().next().value;
-    if (oldestKey === undefined) break;
-    store.delete(oldestKey);
-  }
-}
-
-function isBlockedIn(store, key, limit, now = Date.now()) {
-  pruneFailureStore(store, now);
-  const entry = store.get(key);
-  if (!entry) return false;
-  // 讀取也算近期使用，避免容量滿時先淘汰正在被防護的鍵。
-  store.delete(key);
-  store.set(key, entry);
-  return entry.count >= limit;
-}
-
-function recordFailureIn(store, key, now = Date.now()) {
-  pruneFailureStore(store, now);
-  const entry = store.get(key);
-  store.delete(key);
-  store.set(key, entry
-    ? { count: entry.count + 1, firstAt: entry.firstAt }
-    : { count: 1, firstAt: now });
-  pruneFailureStore(store, now);
-}
-
-function pruneLoginFailures(now = Date.now()) {
-  pruneFailureStore(loginFailures, now);
-}
-
-function isLoginBlocked(usernameLower, now = Date.now()) {
-  return isBlockedIn(loginFailures, usernameLower, LOGIN_FAIL_LIMIT, now);
-}
-
-function recordLoginFailure(usernameLower, now = Date.now()) {
-  recordFailureIn(loginFailures, usernameLower, now);
-}
-
-function isAddressBlocked(address, now = Date.now()) {
-  return Boolean(address) && isBlockedIn(addressFailures, address, ADDRESS_FAIL_LIMIT, now);
-}
-
-function recordAddressFailure(address, now = Date.now()) {
-  if (address) recordFailureIn(addressFailures, address, now);
-}
-
-function resetLoginFailuresForTest() {
-  loginFailures.clear();
-  addressFailures.clear();
-}
-
-function getLoginFailureSnapshotForTest() {
-  return { size: loginFailures.size, keys: [...loginFailures.keys()] };
-}
-
-function pruneSessionsForLogin(db, userId, nowTime = Date.now()) {
-  const active = (Array.isArray(db.sessions) ? db.sessions : [])
-    .filter((session) => new Date(session?.expiresAt).getTime() > nowTime);
-  const sameUser = active
-    .filter((session) => session.userId === userId)
-    .sort((a, b) => {
-      const aTime = new Date(a.createdAt).getTime();
-      const bTime = new Date(b.createdAt).getTime();
-      return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
-    });
-  const keepExisting = new Set(sameUser.slice(-(MAX_SESSIONS_PER_USER - 1)));
-  db.sessions = active.filter((session) => session.userId !== userId || keepExisting.has(session));
-}
-
-function createSession(db, userId) {
-  const token = randomBytes(32).toString("base64url");
-  const now = new Date();
-  // 不等重啟才整理：每次成功登入都清全域過期項，並只保留同帳號最新的有效 session。
-  pruneSessionsForLogin(db, userId, now.getTime());
-  const session = {
-    id: `s_${randomBytes(8).toString("hex")}`,
-    userId,
-    tokenHash: hashToken(token),
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + sessionMaxAgeMs).toISOString(),
-  };
-  db.sessions.push(session);
-  return { token, session };
-}
-
-function setSessionCookie(response, request, token, maxAgeMs = sessionMaxAgeMs) {
-  response.setHeader(
-    "Set-Cookie",
-    serializeCookie("sid", token, {
-      maxAge: maxAgeMs / 1000,
-      secure: isSecureRequest(request),
-    })
-  );
-}
-
-function clearSessionCookie(response, request) {
-  response.setHeader(
-    "Set-Cookie",
-    serializeCookie("sid", "", {
-      maxAge: 0,
-      secure: isSecureRequest(request),
-    })
-  );
 }
 
 async function getUserBrokerCredentials(userId) {
@@ -1983,7 +1724,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -8346,20 +8087,9 @@ async function handleApi(request, requestUrl, response) {
     jsonResponse(response, 405, { ok: false, error: "Method not allowed" });
     return true;
   }
-  // REQUIRE_LOGIN=on：公網上的免登入端點等於幫任何人放大對上游（證交所／櫃買）的請求，也會把訊號與
-  // 成績單攤給所有人看；未登入一律 401（帶 requireLogin 讓前端直接開登入閘、不再發其他請求）。
-  let auth = null;
-  if (requireLoginMode && route.auth !== "open") {
-    auth = await getAuthContext(request);
-    if (!auth.user) {
-      jsonResponse(response, 401, { ok: false, error: "這個站台需要先登入", code: "AUTH_REQUIRED", requireLogin: true });
-      return true;
-    }
-  }
-  if (!auth && route.auth !== "open" && route.auth !== "none") auth = await getAuthContext(request);
-  if ((route.auth === "user" || route.auth === "admin") && !ensureAuthed(auth, response)) return true;
-  if (route.auth === "admin" && auth.user.role !== "admin") {
-    jsonResponse(response, 403, { ok: false, error: "需要管理者權限" });
+  const { status, body, auth } = await authorizeRoute(route.auth, requireLoginMode, () => getAuthContext(request));
+  if (status) {
+    jsonResponse(response, status, body);
     return true;
   }
   await route.handler({ request, requestUrl, response, auth });
@@ -8445,41 +8175,7 @@ async function apiAppVersion({ request, requestUrl, response, auth }) {
 async function apiAuthLogin({ request, requestUrl, response, auth }) {
   try {
     const input = await readJsonBody(request);
-    const username = String(input.username || "").trim();
-    const password = String(input.password || "");
-    if (!isValidUsername(username)) {
-      jsonResponse(response, 401, { ok: false, error: "帳號或密碼錯誤" });
-      return;
-    }
-    const usernameLower = username.toLowerCase();
-    const clientAddress = clientAddressOf(request);
-    if (isAddressBlocked(clientAddress)) {
-      jsonResponse(response, 429, { ok: false, error: "這個來源短時間內登入失敗太多次，已暫時鎖定，請 15 分鐘後再試。" });
-      return;
-    }
-    if (isLoginBlocked(usernameLower)) {
-      jsonResponse(response, 429, { ok: false, error: "嘗試次數過多，這個帳號已暫時鎖定，請 15 分鐘後再試。" });
-      return;
-    }
-    const db = await loadDb();
-    const user = db.users.find((item) => item.username.toLowerCase() === usernameLower);
-    const passwordMatches = verifyPassword(password, user?.passwordHash || LOGIN_DUMMY_PASSWORD_HASH);
-    if (!user || !passwordMatches) {
-      recordLoginFailure(usernameLower);
-      recordAddressFailure(clientAddress);
-      jsonResponse(response, 401, { ok: false, error: "帳號或密碼錯誤" });
-      return;
-    }
-    const verifiedPasswordHash = user.passwordHash;
-    loginFailures.delete(usernameLower);
-    const committed = await commitDbMutation((currentDb) => {
-      const currentUser = currentDb.users.find((item) => item.id === user.id);
-      if (!currentUser || currentUser.passwordHash !== verifiedPasswordHash) {
-        throw Object.assign(new Error("帳號或密碼錯誤"), { status: 401 });
-      }
-      const { token } = createSession(currentDb, currentUser.id);
-      return { token, user: currentUser };
-    });
+    const committed = await accounts.login(input, clientAddressOf(request));
     const { token } = committed;
     setSessionCookie(response, request, token);
     jsonResponse(response, 200, {
@@ -8501,12 +8197,7 @@ async function apiAuthLogin({ request, requestUrl, response, auth }) {
 async function apiAuthLogout({ request, requestUrl, response }) {
   const auth = await getAuthContext(request);
   if (auth.session) {
-    await commitDbMutation((db) => {
-      const sessions = db.sessions.filter((session) => session.id !== auth.session.id);
-      if (sessions.length === db.sessions.length) return skipDbMutation();
-      db.sessions = sessions;
-      return undefined;
-    });
+    await revokeSession(auth);
     const cached = fubonClientCache.get(auth.session.userId);
     if (cached?.streamSession === auth.session.id) cached.stopStream?.();
   }
@@ -8537,40 +8228,7 @@ async function apiAuthMe({ request, requestUrl, response }) {
 async function apiAuthPassword({ request, requestUrl, response, auth }) {
   try {
     const input = await readJsonBody(request);
-    const currentPassword = String(input.currentPassword || "");
-    const newPassword = String(input.newPassword || "");
-    // 「猜目前密碼」和登入是同一件事：拿到 cookie 的人不能在這裡無限次線上猜。
-    // 與登入、個人資料復原共用同一組 15 分鐘計次。
-    const usernameLower = auth.user.username.toLowerCase();
-    const clientAddress = clientAddressOf(request);
-    if (isLoginBlocked(usernameLower) || isAddressBlocked(clientAddress)) {
-      jsonResponse(response, 429, { ok: false, error: "密碼嘗試次數過多，請 15 分鐘後再試。" });
-      return;
-    }
-    if (!verifyPassword(currentPassword, auth.user.passwordHash)) {
-      recordLoginFailure(usernameLower);
-      recordAddressFailure(clientAddress);
-      jsonResponse(response, 400, { ok: false, error: "目前密碼不正確" });
-      return;
-    }
-    if (newPassword.length < 8) {
-      jsonResponse(response, 400, { ok: false, error: "新密碼至少需要 8 個字。" });
-      return;
-    }
-    await commitDbMutation((db) => {
-      const { user, session } = requireCurrentMutationAuth(db, auth);
-      if (!verifyPassword(currentPassword, user.passwordHash)) {
-        recordLoginFailure(usernameLower);
-        recordAddressFailure(clientAddress);
-        throw new Error("目前密碼不正確");
-      }
-      user.passwordHash = hashPassword(newPassword);
-      user.passwordSource = passwordSourceOf(newPassword);
-      user.updatedAt = new Date().toISOString();
-      // 換密碼後把這個人其他裝置的 session 全登出，只留目前操作中的這個。
-      db.sessions = db.sessions.filter((s) => s.userId !== user.id || s.id === session.id);
-    });
-    loginFailures.delete(usernameLower);
+    await accounts.changePassword(auth, input, clientAddressOf(request));
     jsonResponse(response, 200, { ok: true });
   } catch (error) {
     mutationErrorResponse(response, error, 400);
@@ -8663,38 +8321,7 @@ async function apiAdminUsers({ request, requestUrl, response, auth }) {
   if (request.method === "POST") {
     try {
       const input = await readJsonBody(request);
-      const username = String(input.username || "").trim();
-      const password = String(input.password || "");
-      // 顯示名會被複製進每則共享備註的 userName，設上限免得一個帳號把 DB 撐大。
-      const displayName = String(input.displayName || username).trim().slice(0, 64);
-      const role = input.role === "admin" ? "admin" : "user";
-      if (!isValidUsername(username)) {
-        throw new Error("帳號需為 3-32 個英數字、底線、句點或連字號。");
-      }
-      if (password.length < 8) {
-        throw new Error("密碼至少需要 8 個字。");
-      }
-      const user = await commitDbMutation((currentDb) => {
-        requireCurrentMutationAuth(currentDb, auth, { admin: true });
-        if (currentDb.users.some((item) => item.username.toLowerCase() === username.toLowerCase())) {
-          throw new Error("帳號已存在。");
-        }
-        const now = new Date().toISOString();
-        const created = {
-          id: `u_${randomBytes(8).toString("hex")}`,
-          username,
-          displayName,
-          role,
-          passwordHash: hashPassword(password),
-          passwordSource: passwordSourceOf(password),
-          createdAt: now,
-          updatedAt: now,
-        };
-        currentDb.users.push(created);
-        currentDb.watchLists ||= {};
-        currentDb.watchLists[created.id] = defaultWatchListPayload();
-        return created;
-      });
+      const user = await accounts.createUser(auth, input);
       jsonResponse(response, 201, { ok: true, user: sanitizeUser(user) });
     } catch (error) {
       mutationErrorResponse(response, error, 400);
@@ -8705,25 +8332,7 @@ async function apiAdminUsers({ request, requestUrl, response, auth }) {
     // 管理者重設任一帳號密碼（朋友忘記密碼時用，免手改資料庫檔）。
     try {
       const input = await readJsonBody(request);
-      const targetId = String(input.id || "");
-      const password = String(input.password || "");
-      if (password.length < 8) {
-        throw new Error("密碼至少需要 8 個字。");
-      }
-      const target = await commitDbMutation((currentDb) => {
-        requireCurrentMutationAuth(currentDb, auth, { admin: true });
-        const currentTarget = currentDb.users.find((item) => item.id === targetId);
-        if (!currentTarget) {
-          throw Object.assign(new Error("找不到這個帳號"), { status: 404 });
-        }
-        currentTarget.passwordHash = hashPassword(password);
-        currentTarget.passwordSource = passwordSourceOf(password);
-        currentTarget.updatedAt = new Date().toISOString();
-        // 重設後強制該帳號所有裝置重新登入。
-        currentDb.sessions = currentDb.sessions.filter((s) => s.userId !== currentTarget.id);
-        return currentTarget;
-      });
-      loginFailures.delete(target.username.toLowerCase());
+      const target = await accounts.resetPassword(auth, input);
       jsonResponse(response, 200, { ok: true, user: sanitizeUser(target) });
     } catch (error) {
       mutationErrorResponse(response, error, 400);
@@ -8735,35 +8344,7 @@ async function apiAdminUsers({ request, requestUrl, response, auth }) {
       const id = String(requestUrl.searchParams.get("id") || "");
       // 連同個人資料一起清：session、自選股、到價提醒、交易紀錄、券商設定、備註、資料版本號。
       if (rejectPersonalRestoreBusy(response)) return;
-      const result = await commitDbMutation((currentDb) => {
-        const { user: currentAdmin } = requireCurrentMutationAuth(currentDb, auth, { admin: true });
-        const target = currentDb.users.find((item) => item.id === id);
-        if (!target) throw Object.assign(new Error("找不到這個帳號"), { status: 404 });
-        if (target.id === currentAdmin.id) throw new Error("不能刪除自己正在使用的帳號。");
-        if (target.role === "admin" && currentDb.users.filter((u) => u.role === "admin").length <= 1) {
-          throw new Error("至少要保留一個管理者帳號。");
-        }
-        currentDb.users = currentDb.users.filter((u) => u.id !== id);
-        currentDb.sessions = currentDb.sessions.filter((s) => s.userId !== id);
-        if (currentDb.watchLists) delete currentDb.watchLists[id];
-        if (currentDb.priceAlerts) delete currentDb.priceAlerts[id];
-        if (currentDb.trades) delete currentDb.trades[id];
-        if (currentDb.tradePlans) delete currentDb.tradePlans[id];
-        if (currentDb.brokerCredentials) delete currentDb.brokerCredentials[id];
-        if (currentDb.dataRevs) delete currentDb.dataRevs[id];
-        let removedStockNotes = false;
-        if (currentDb.stockNotes) {
-          for (const code of Object.keys(currentDb.stockNotes)) {
-            const beforeCount = (currentDb.stockNotes[code] || []).length;
-            currentDb.stockNotes[code] = (currentDb.stockNotes[code] || []).filter((note) => note.userId !== id);
-            if (currentDb.stockNotes[code].length !== beforeCount) removedStockNotes = true;
-            if (!currentDb.stockNotes[code].length) delete currentDb.stockNotes[code];
-          }
-        }
-        if (removedStockNotes) bumpSharedRev(currentDb, "stockNotes");
-        return { username: target.username, users: currentDb.users.map(sanitizeUser) };
-      });
-      loginFailures.delete(result.username.toLowerCase());
+      const result = await accounts.deleteUser(auth, id);
       await closeFubonClient(id);
       jsonResponse(response, 200, { ok: true, users: result.users });
     } catch (error) {
@@ -9346,7 +8927,7 @@ async function apiNotes({ request, requestUrl, response, auth }) {
         const currentNotes = currentDb.stockNotes?.[code] || [];
         const target = currentNotes.find((note) => note.id === id);
         if (!target) throw Object.assign(new Error("找不到這則備註"), { status: 404 });
-        if (target.userId !== currentUser.id && currentUser.role !== "admin") {
+        if (!canManageNote(currentUser, target.userId)) {
           throw Object.assign(new Error("只能刪除自己的備註"), { status: 403 });
         }
         currentDb.stockNotes[code] = currentNotes.filter((note) => note.id !== id);

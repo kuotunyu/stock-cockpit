@@ -175,6 +175,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 模擬排隊期間登出、管理員降權與密碼重設
+node --test tests/backend/auth-engine.test.mjs tests/backend/auth-delayed-body-race.test.mjs
+
 # 在臨時目錄模擬還原點寫入後失去寫入權，核對記憶體與磁碟內容
 node --test tests/backend/personal-restore-engine.test.mjs
 

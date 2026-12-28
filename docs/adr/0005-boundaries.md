@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1981-L1988)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1722-L1729)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -89,9 +89,20 @@
 
 [瀏覽器驗收](../../tests/browser/personal-restore.test.mjs)下載包含 2330 的備份，再把清單改成 0050。預覽後讀回仍是 0050，確認復原後才變回 2330。
 
+## 第十階段實作
+
+使用者按下「儲存」到伺服器真正寫入之間，另一台裝置可能已登出或重設密碼。[存取政策](../../access-policy.mjs)分兩次判定。路由先決定訪客能否進入，排到寫入時再從草稿讀取有效的工作階段、帳號和角色。若工作階段失效便回傳 401，若管理權已撤銷便回傳 403。未定義的路由模式會拋錯，不會呼叫處理函式。
+
+登入時還沒有工作階段。[帳號服務](../../account-auth.mjs)會在寫入佇列內核對先前驗證的密碼雜湊，確認帳號仍存在且密碼未變更，才建立 [Session](../../auth-sessions.mjs)。測試能控制時鐘，直接檢查到期前一毫秒與到期當下。
+
+登入、改密碼與復原共用同一組[失敗計數](../../login-limits.mjs)。成功登入只清除該帳號的計數，來源計數仍保留。計數存在單一程序的記憶體，重啟後歸零。HTTP 請求解析、可信代理設定、回應與券商連線清理留在伺服器。
+
+[瀏覽器測試](../../tests/browser/auth-session.test.mjs)在隔離的伺服器開啟全站登入，從登入表單進站，重新整理後從帳號管理登出。每個尺寸都核對自選股 API 的狀態碼依序為 401、200、401。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/auth-engine.test.mjs tests/backend/auth-delayed-body-race.test.mjs tests/backend/api-require-login.test.mjs
 node --test tests/backend/personal-restore-engine.test.mjs tests/backend/personal-data-portability.test.mjs tests/frontend/account-backup.test.mjs
 node --test tests/backend/trade-plan-engine.test.mjs tests/backend/trade-plan-links.test.mjs tests/backend/trade-plans-portability.test.mjs tests/frontend/discipline-tax.test.mjs
 node --test tests/backend/portfolio-accounting.test.mjs tests/backend/trades-v2.test.mjs tests/backend/portfolio-plan-risk.test.mjs tests/frontend/holdings-render.test.mjs

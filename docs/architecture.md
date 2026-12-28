@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 哪次掃描符合正式發布條件？ | [`verification-policy.mjs`](../verification-policy.mjs) 判斷選股版本、掃描範圍與資料完整性 | [不載入伺服器的規則測試](../tests/backend/verification-policy.test.mjs) |
 | 兩份清單先後送到，哪份留下來？ | [`publishVerification`](../forward-verification.mjs#L592) 在同一筆寫入中先檢查重送，再依首次發布紀錄決定新版本的類別 | [交換順序](../tests/backend/demo-replay.test.mjs) · [並發與寫入失敗](../tests/backend/verification-publication.test.mjs) |
-| 當時已經看得到清單了嗎？ | [`confirmVerificationPublication`](../server.mjs#L5955) 保存確認可讀的時間，與開始寫入的時間共同界定範圍 | [跨開盤的觀察](../tests/backend/verification-population.test.mjs#L49-L62) |
+| 當時已經看得到清單了嗎？ | [`confirmVerificationPublication`](../server.mjs#L5696) 保存確認可讀的時間，與開始寫入的時間共同界定範圍 | [跨開盤的觀察](../tests/backend/verification-population.test.mjs#L49-L62) |
 | 哪些訊號可以放在一起比較？ | [`summarizeMatureVerification`](../forward-verification.mjs#L463) 分開統計已成熟、未成熟與日期證據不足的樣本 | [五個獨立的合成案例](verification-review-template.md) |
 | 如何保留原始觀察，又減少占用空間？ | [`verification-evidence.mjs`](../verification-evidence.mjs) 對重複證據做無損壓縮，日常摘要直接讀結果 | [完整性、原始格式與大小上限](../tests/backend/verification-compression-diagnostics.test.mjs) |
 
@@ -42,6 +42,10 @@
 | [personal-backup.mjs](../personal-backup.mjs) | 匯出本人的可攜資料，檢查檔案格式、版本、大小與內容校驗碼 |
 | [restore-preview.mjs](../restore-preview.mjs) | 核對交易商品與費稅、檢查持股及成交關聯、計算差異與備註衝突 |
 | [data-revisions.mjs](../data-revisions.mjs) | 讀取及遞增個人和共享資料版本，判定預覽是否過期 |
+| [account-auth.mjs](../account-auth.mjs) | 登入、密碼變更、管理員帳號操作和復原前的身分複驗 |
+| [auth-sessions.mjs](../auth-sessions.mjs) | 建立、查詢、撤銷工作階段，管理 Cookie、有效期和每帳號裝置上限 |
+| [login-limits.mjs](../login-limits.mjs) | 在同一伺服器內依帳號和來源分別累計登入、改密碼和復原的驗證失敗 |
+| [access-policy.mjs](../access-policy.mjs) | 判定路由與備註權限，寫入前再核對當下的工作階段和角色 |
 | [personal-restore.mjs](../personal-restore.mjs) | 管理一次性預覽、在寫入佇列內複核版本、建立還原點及套用草稿 |
 | [persistence.mjs](../persistence.mjs) 和 [writer-lease.mjs](../writer-lease.mjs) | 管理草稿佇列、原子寫入、備份復原與單一寫入者租約 |
 | `verification-policy.mjs` | 判斷模型版本、發布識別、完整性和發布類別，不存取資料庫 |
@@ -80,7 +84,7 @@ flowchart TD
 | --- | --- | --- |
 | [官方資料，分頁在前景](../app.js#L15147) | 程式的[台股輪詢時段](../app.js#L5070)為交易日 09:00 至 13:35，每 10 秒嘗試一次。上一輪還沒結束時跳過，回到前景時補查 | 已追蹤的個股。夜盤只更新市場摘要 |
 | [官方資料，分頁在背景](../app.js#L2956) | 盤中最快每 30 秒一次，瀏覽器可能進一步延後 | 只查有待觸發提醒的股票。關閉瀏覽器後沒有伺服器推播 |
-| [富邦逐筆](../app.js#L12448) | 在前景明細開啟一檔成交訂閱 | [同站登入端點](../server.mjs#L9067)用 SSE 轉送[券商 WebSocket 成交](../broker-stream.mjs)，獨立顯示並判斷該檔提醒 |
+| [富邦逐筆](../app.js#L12448) | 在前景明細開啟一檔成交訂閱 | [同站登入端點](../server.mjs#L8648)用 SSE 轉送[券商 WebSocket 成交](../broker-stream.mjs)，獨立顯示並判斷該檔提醒 |
 | [券商快照](../app.js#L12234) | 切到富邦模式後須手動重新整理 | 後端[逐檔查詢](../quote-providers.mjs#L285)個股行情，查詢失敗可能退回官方來源 |
 
 **上游查詢與快取。** 多人追蹤同一檔時，[伺服器](../mis-feed.mjs#L16)會共用 MIS 快取。前景首批最多 25 檔優先股從送出起算 9.5 秒，其餘從收到回應起算 10 秒。詳見[盤中取樣與快取測試](quote-latency.md)。每批最多 50 個行情頻道。請求額度最多累積 3 批，每 2.5 秒補 1 批。超過額度或請求失敗時，可能[沿用抓取未滿 5 分鐘的資料](../mis-feed.mjs#L170)。這個期限從抓取時計算，無法限制成交距今多久。
@@ -101,7 +105,7 @@ flowchart TD
 
 [穿越判斷](../quote-alert-core.js#L71)只比較同一提醒、來源和台北交易日的有效樣本。向上穿越的條件為前價 < 目標價 ≤ 新價，向下則為前價 > 目標價 ≥ 新價。兩次觀測和報價時間各自最多相隔 60 秒，前筆也須在兩分鐘時效內。報價時間相同或倒退時不推進基準。缺價、請求失敗、離線、重新啟用和帳號切換會清除基準。基準只存在分頁記憶體，因此重開後第一筆只用於取樣。一般到價提醒仍依單筆價格判斷。
 
-[提醒紀錄](../server.mjs#L645)隨帳號提醒同步和備份，每條由新到舊保存最近 10 次。記錄觸發時間、成交價、報價時間、來源，穿越再記前筆報價與時間。時間差是校正後的判斷時間減去來源報價時間，包含輪詢等待和主機時差。報價略為超前時，以報價時間作為觸發時間。舊紀錄只有觸發時間時不補造價格。重新啟用保留紀錄並重設起算時間，刪除提醒會一起刪除紀錄。各分頁獨立判斷，多分頁同時開啟時可能各自通知。
+[提醒紀錄](../server.mjs#L572)隨帳號提醒同步和備份，每條由新到舊保存最近 10 次。記錄觸發時間、成交價、報價時間、來源，穿越再記前筆報價與時間。時間差是校正後的判斷時間減去來源報價時間，包含輪詢等待和主機時差。報價略為超前時，以報價時間作為觸發時間。舊紀錄只有觸發時間時不補造價格。重新啟用保留紀錄並重設起算時間，刪除提醒會一起刪除紀錄。各分頁獨立判斷，多分頁同時開啟時可能各自通知。
 
 **個股明細。** [明細面板](../app.js#L12549)的區間位置以當筆報價的低點為 0%、高點為 100%。例如低點 100、高點 110、報價 106，位置是 60%。價格越界、缺值、高低相同或盤中報價過舊時不畫位置。收盤資料另標「收盤位置」。開高低和昨收缺值時顯示 `--`。編輯提醒或備註時，輪詢仍刷新報價與圖表，同檔表單保留原輸入。
 
