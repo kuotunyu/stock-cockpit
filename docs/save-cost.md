@@ -65,7 +65,7 @@ node scripts/profile-save.mjs 20 packed pretty
 node scripts/profile-save.mjs 20 raw compact
 ```
 
-[`profile-save.mjs`](../scripts/profile-save.mjs) 在診斷程序載入 `server.mjs` 時，僅在記憶體內插入時間戳。每個插入位置都必須唯一。只有 compact 組改變主檔的 JSON 縮排，保留結尾換行。重啟檢查使用磁碟上的原版伺服器。完整情境沿用[上次的量測程式](../scripts/verification-measurement.mjs)，每輪都核對提交順序及 HTTP 版本遞增。50 輪以外另驗寫入失敗、復原、過期版本、摘要一致性和三次重啟。
+[`profile-save.mjs`](../scripts/profile-save.mjs) 在診斷程序載入 [持久化引擎](../persistence.mjs) 時，僅在記憶體內插入時間戳。每個插入位置都必須唯一。只有 compact 組改變主檔的 JSON 縮排，保留結尾換行。重啟檢查使用磁碟上的原版伺服器。完整情境沿用[上次的量測程式](../scripts/verification-measurement.mjs)，每輪都核對提交順序及 HTTP 版本遞增。50 輪以外另驗寫入失敗、復原、過期版本、摘要一致性和三次重啟。
 
 四組資料都與[前次 20 日樣本](benchmarks/verification-78c7f8c.json) 的驗證指紋相符。每一組都重新建庫，帳號識別碼等內部資料可不同。這次加入計時點，另跑一批，沒有與前次樣本合併。
 

@@ -20,13 +20,14 @@ import {
   verificationScanAccounting, isVerificationComplete, publicationKind,
 } from './verification-policy.mjs';
 const { calculatePortfolioPlanRisk, calculateNewPositionSize } = globalThis.Stock1Risk;
-import { createServer as createNetServer } from "node:net";
-import { lstat, mkdir, open, readFile, rename, copyFile, readdir, unlink, realpath } from "node:fs/promises";
-import { constants as fsConstants, appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { createWriterLease } from "./writer-lease.mjs";
+import { createPersistence } from "./persistence.mjs";
+import { lstat, mkdir, readFile, copyFile, readdir, unlink, realpath } from "node:fs/promises";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { format as formatLogArgs } from "node:util";
 import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
@@ -84,21 +85,11 @@ const encryptionKey = scryptSync(appSecret, "stock1-broker-credentials-v1", 32);
 let lifecycleStatus = "idle";
 let serverStartedAt = "";
 let startPromise = null;
-let backupSourceLeaseActive = false;
 let shutdownPromise = null;
 let shutdownRequested = false;
 let serverCloseCleanupPromise = null;
 let activeServerClosePromise = null;
 let resolveActiveServerClose = null;
-let dataDirLeaseServer = null;
-let backupDirLeaseServer = null;
-let sidecarLeaseServers = [];
-let dbPathLeaseServers = [];
-let leasedCanonicalDataDir = "";
-let leasedCanonicalBackupDir = "";
-let dataDirLeasePromise = null;
-let dataDirLeaseRequired = false;
-let dataDirLeaseHealthy = false;
 
 function isLoopbackHost(value) {
   let normalized = String(value || "").trim().toLowerCase();
@@ -2142,58 +2133,35 @@ function safeBrokerCredentialStatus(credentials, savedPayload) {
 
 let dbCache = null;
 let dbLoadPromise = null;
-let dbSaveQueue = Promise.resolve();
-let dbSavePendingCount = 0;
-let dbMutationQueue = Promise.resolve();
-let dbMutationPendingCount = 0;
-let dbMutationEpoch = 0;
-let lastDbBackupDay = "";
-const atomicWriteQueues = new Map();
+const dbBackupDir = join(dataDir, "backups");
+const writerLease = createWriterLease({
+  dataDir, dbPath, dbBackupDir, appVersion,
+  serviceActive: () => startPromise || server.listening,
+  onLeaseLost(resourceLabel, error) {
+    lifecycleStatus = "failed";
+    console.error(`[Stock1] ${resourceLabel} writer lease 意外失效，服務立即 fail-stop：`, error?.message || error);
+    if (!process.env.STOCK1_SKIP_LISTEN) {
+      // 任一 writer lease 遺失時，只有立刻終止才能保證不會與接手程序重疊寫入。
+      process.exit(1);
+    }
+    void closeHttpServer().catch((closeError) => {
+      console.error("[Stock1] lease 失效後停止 HTTP 失敗：", closeError?.message || closeError);
+    });
+  },
+});
+const {
+  acquireDataDirLease, validateDbPathWithinDataDir, acquireDbPathLeases,
+  acquireBackupSourceLease, releaseDataDirLease,
+} = writerLease;
+
+const persistence = createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb, loadDb, canWrite: writerLease.canWrite });
+const {
+  saveDb, commitDbMutation, skipDbMutation, writeFileAtomic,
+  SIDECAR_BACKUPS, persistenceFailure, coarsePersistenceErrorCode,
+  resetDailyBackupThrottleForTest, getDbMutationEpochForTest,
+} = persistence;
+
 const backgroundTasks = new Map();
-const DB_MUTATION_SKIPPED = Symbol("stock1-db-mutation-skipped");
-
-function skipDbMutation(value = undefined) {
-  return { [DB_MUTATION_SKIPPED]: true, value };
-}
-
-function getDbMutationEpochForTest() {
-  return dbMutationEpoch;
-}
-
-// 寫入失敗原本只有兩個出口：回 503 給當次 caller、印一行 log。但磁碟滿了或權限壞掉時，
-// 之後每一筆寫入都會失敗，而 `/api/health` 仍然一路回 ok:true——探針說「健康」，
-// 使用者卻存不了任何東西。這裡把最後一次失敗留下來，讓 health 說得出「現在還能不能寫」。
-// 只留 coarse code（ENOSPC／EACCES…），不留訊息與路徑：health 是公開免登入端點。
-let lastPersistenceFailure = null;
-
-const FS_ERROR_CODE_PATTERN = /^[A-Z][A-Z_]{1,31}$/;
-
-function coarsePersistenceErrorCode(error) {
-  for (const candidate of [error?.code, error?.cause?.code]) {
-    const code = String(candidate || "");
-    if (FS_ERROR_CODE_PATTERN.test(code)) return code;
-  }
-  return "UNKNOWN";
-}
-
-function recordPersistenceFailure(error) {
-  lastPersistenceFailure = { at: new Date().toISOString(), code: coarsePersistenceErrorCode(error) };
-}
-
-function clearPersistenceFailure() {
-  lastPersistenceFailure = null;
-}
-
-function persistenceFailure(error) {
-  if (error?.code === "PERSISTENCE_FAILED") return error;
-  console.error("[Stock1] 主資料庫寫入失敗，未發布的記憶體草稿已丟棄：", error?.message || error);
-  recordPersistenceFailure(error);
-  return Object.assign(new Error("資料暫時無法安全儲存，請稍後再試。"), {
-    code: "PERSISTENCE_FAILED",
-    status: 503,
-    cause: error,
-  });
-}
 
 function mutationErrorResponse(response, error, fallbackStatus = 400) {
   if (error?.code === "PERSISTENCE_FAILED") {
@@ -2210,50 +2178,6 @@ function mutationErrorResponse(response, error, fallbackStatus = 400) {
     error: error?.message || "資料處理失敗",
   });
 }
-
-// 所有 runtime DB mutation 都必須把「重驗條件 → 改草稿 → 原子落盤 → 發布」放進同一條佇列。
-// copy-on-write 可避免 A 尚未落盤或最後失敗時，並行 GET 讀到未提交內容；B 也只會從已發布版本開始。
-function commitDbMutation(mutator) {
-  dbMutationPendingCount += 1;
-  const operation = dbMutationQueue
-    .then(async () => {
-      if (dataDirLeaseRequired && !dataDirLeaseHealthy) {
-        throw persistenceFailure(Object.assign(new Error("DATA_DIR writer lease 已失效"), { code: "DATA_DIR_LEASE_LOST" }));
-      }
-      const liveDb = await loadDb();
-      const baselineText = JSON.stringify(liveDb);
-      const draft = JSON.parse(baselineText);
-      const result = await mutator(draft);
-      if (result?.[DB_MUTATION_SKIPPED]) {
-        if (JSON.stringify(draft) !== baselineText) {
-          throw Object.assign(new Error("skipDbMutation() 不可搭配已修改的 draft"), {
-            code: "DB_MUTATION_SKIP_DIRTY",
-            status: 500,
-          });
-        }
-        return result.value;
-      }
-      if (dataDirLeaseRequired && !dataDirLeaseHealthy) {
-        throw persistenceFailure(Object.assign(new Error("DATA_DIR writer lease 已失效"), { code: "DATA_DIR_LEASE_LOST" }));
-      }
-      try {
-        await saveDb(draft);
-      } catch (error) {
-        throw persistenceFailure(error);
-      }
-      // 保留 dbCache 根物件的 identity，讓既有讀者在落盤成功後原子式看見完整新版本。
-      for (const key of Object.keys(liveDb)) delete liveDb[key];
-      Object.assign(liveDb, draft);
-      return result;
-    });
-  // queue tail 永遠保持 fulfilled：業務 4xx 或已安全丟棄的 persistence failure
-  // 只回給本次 caller，不可污染下一筆 mutation 或讓正常 shutdown 誤判失敗。
-  dbMutationQueue = operation.then(() => undefined, () => undefined);
-  return operation.finally(() => {
-    dbMutationPendingCount = Math.max(0, dbMutationPendingCount - 1);
-  });
-}
-
 function trackBackgroundTask(promise, label = "background task") {
   const task = Promise.resolve(promise);
   backgroundTasks.set(task, label);
@@ -2261,157 +2185,6 @@ function trackBackgroundTask(promise, label = "background task") {
     .catch((error) => console.warn(`[Stock1] ${label} 失敗：`, error?.message || error))
     .finally(() => backgroundTasks.delete(task));
   return task;
-}
-
-async function renameAtomicTemp(tmpPath, targetPath) {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await rename(tmpPath, targetPath);
-      return;
-    } catch (error) {
-      const retryable = ["EPERM", "EACCES", "EBUSY"].includes(error?.code);
-      if (!retryable || attempt >= 4) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 10 * (2 ** attempt)));
-    }
-  }
-}
-
-// POSIX 上「rename 本身」要真正 durable，必須再 fsync 父目錄——否則斷電後可能回到
-// 舊的 directory entry。Windows 沒有這個概念（對目錄開 handle 會 EISDIR／EPERM），
-// 拿不到就是拿不到：這裡吞掉錯誤，並在 writeFileAtomic 的註解裡誠實界定邊界，不假裝有。
-async function syncDirectory(directoryPath) {
-  let handle = null;
-  try {
-    handle = await open(directoryPath, "r");
-    await handle.sync();
-  } catch {
-    // 不支援 directory fsync 的平台／檔案系統：略過。
-  } finally {
-    await handle?.close().catch(() => {});
-  }
-}
-
-// 原子寫入：先寫 .tmp、fsync、再 rename（Node 的 rename 在 Windows 也會覆蓋既有檔）。
-//
-// **durability 邊界（不要再擴大宣稱）**：
-//   • 行程層級崩潰（Ctrl+C、kill -9、未捕捉例外）→ 安全。資料已在 page cache，
-//     rename 是原子的，原檔永遠是完整 JSON，最多留下一個 .tmp 殘檔。
-//   • 斷電／OS 崩潰 → 這裡 fsync 過 temp 檔內容才 rename，所以不會出現
-//     「檔名換好了、內容卻是空的或半截」這個經典視窗（POSIX 上沒有 fsync 就會）。
-//     父目錄的 fsync 是 best-effort：**Windows 上做不到**，所以在 Windows 斷電時
-//     rename 本身仍可能沒落地（結果是回到舊版本，不是壞檔）。
-//   • 磁碟本身謊報 flush（消費級 SSD 的 write cache）→ 任何使用者空間程式都無解。
-// 真正的最後一道防線是 backups/ 的每日還原點與 loadDb 的壞檔回復，不是這個函式。
-function writeFileAtomic(path, data) {
-  const previousWrite = atomicWriteQueues.get(path) || Promise.resolve();
-  const pendingWrite = previousWrite
-    .catch(() => {})
-    .then(async () => {
-      const tmpPath = `${path}.tmp`;
-      // Never follow a stale/hostile temp symlink or overwrite a hard-linked inode.
-      // O_EXCL (`wx`) also closes the unlink -> create race against another process.
-      await unlink(tmpPath).catch((error) => {
-        if (error?.code !== "ENOENT") throw error;
-      });
-      const handle = await open(tmpPath, "wx");
-      try {
-        await handle.writeFile(data, { encoding: "utf8" });
-        // fsync 失敗要往外丟：那代表「內容可能沒落地」，此時**絕不能** rename，
-        // 否則就是拿一份不確定的資料蓋掉一份確定完整的資料。舊檔留著才是對的。
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await renameAtomicTemp(tmpPath, path);
-      await syncDirectory(dirname(path));
-    });
-
-  atomicWriteQueues.set(path, pendingWrite);
-  return pendingWrite.finally(() => {
-    if (atomicWriteQueues.get(path) === pendingWrite) atomicWriteQueues.delete(path);
-  });
-}
-
-const dbBackupDir = join(dataDir, "backups");
-const DB_BACKUP_KEEP = 14;
-// 每日備份順手帶上不可重建的 sidecar（與 scripts/backup.mjs 的 SOURCES 一致；risk-cache 重抓就有，不帶）。
-// 檔名前綴刻意不落在 validateBackupWriterEntries 的 writer 命名（stock1-db-／stock1-pre-restore-）裡。
-const SIDECAR_BACKUPS = Object.freeze([
-  { file: "fundamentals-cache.json", prefix: "stock1-fundamentals" },
-  { file: "surveillance-history.json", prefix: "stock1-surveillance" },
-]);
-function resetDailyBackupThrottleForTest() {
-  lastDbBackupDay = "";
-}
-
-// 每天第一次寫入前，把「昨天最後的好版本」複製進 backups/，保留最近 14 份。
-// 備份失敗只警告不擋寫入（備份是保險，不是主流程）。
-async function backupDbDaily() {
-  const today = toTaipeiCompactDate();
-  if (lastDbBackupDay === today || !existsSync(dbPath)) return;
-  try {
-    await mkdir(dbBackupDir, { recursive: true });
-    const dailyPath = join(dbBackupDir, `stock1-db-${today}.json`);
-    try {
-      // 同一天重啟後 lastDbBackupDay 會歸零；EXCL 確保既有 rollback point 永不被覆寫。
-      await copyFile(dbPath, dailyPath, fsConstants.COPYFILE_EXCL);
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-    }
-    // 只有 rollback point 已成功建立（或同日檔案原本就存在）才節流；
-    // 暫時性檔案系統錯誤要讓下一次 saveDb 在同一天自動重試。
-    lastDbBackupDay = today;
-    const files = (await readdir(dbBackupDir)).filter((name) => /^stock1-db-\d{8}\.json$/.test(name)).sort();
-    while (files.length > DB_BACKUP_KEEP) {
-      await unlink(join(dbBackupDir, files.shift())).catch(() => {});
-    }
-    for (const { file, prefix } of SIDECAR_BACKUPS) {
-      const source = join(dataDir, file);
-      if (!existsSync(source)) continue;
-      try {
-        // 複製前先確認解析得了：壞掉的 sidecar 複製過去只會把好備份輪替掉。
-        JSON.parse(await readFile(source, "utf8"));
-        await copyFile(source, join(dbBackupDir, `${prefix}-${today}.json`), fsConstants.COPYFILE_EXCL);
-      } catch (error) {
-        if (error?.code !== "EEXIST") console.warn(`[Stock1] ${file} 每日備份略過：`, error.message);
-      }
-      const olds = (await readdir(dbBackupDir))
-        .filter((name) => name.startsWith(`${prefix}-`) && /-\d{8}\.json$/.test(name))
-        .sort();
-      while (olds.length > DB_BACKUP_KEEP) {
-        await unlink(join(dbBackupDir, olds.shift())).catch(() => {});
-      }
-    }
-  } catch (error) {
-    console.warn("[Stock1] 每日備份失敗（主資料不受影響）：", error.message);
-  }
-}
-
-async function saveDb(db) {
-  // 同步 bump 讓還原點可偵測 await 期間的任何 DB 寫入嘗試；失敗也保守使舊預覽失效。
-  dbMutationEpoch += 1;
-  await mkdir(dataDir, { recursive: true });
-  const payload = `${JSON.stringify(db, null, 2)}\n`;
-  dbSavePendingCount += 1;
-  const operation = dbSaveQueue
-    .then(() => backupDbDaily())
-    .then(() => writeFileAtomic(dbPath, payload));
-  const tracked = operation.finally(() => {
-    dbSavePendingCount = Math.max(0, dbSavePendingCount - 1);
-  });
-  // 和 mutation queue 一樣，供後續排隊／shutdown 等待的 tail 必須永遠 fulfilled；
-  // 本次 caller 仍會從 tracked 收到原始寫入錯誤。
-  dbSaveQueue = tracked.then(() => undefined, () => undefined);
-  try {
-    await tracked;
-  } catch (error) {
-    // 啟動遷移／初始 admin 走的是直接 saveDb()，不經過 commitDbMutation 的
-    // persistenceFailure()，所以那條路徑的失敗要在這裡記，否則 health 看不見。
-    recordPersistenceFailure(error);
-    throw error;
-  }
-  // 寫成功＝磁碟又能寫了，把警示收掉（不需要重啟才恢復）。
-  clearPersistenceFailure();
 }
 
 const MACHINE_EXPORT_FORMAT = "stock1-machine-export";
@@ -2450,9 +2223,7 @@ async function buildMachineExport() {
 }
 
 function pendingPersistenceCount() {
-  return dbSavePendingCount
-    + dbMutationPendingCount
-    + atomicWriteQueues.size
+  return persistence.pendingCount
     + backgroundTasks.size
     + dividendHistoryMutationPendingCount;
 }
@@ -2464,11 +2235,9 @@ async function flushPersistence() {
   for (let pass = 0; pass < 24; pass += 1) {
     const pending = [
       ...(dbLoadPromise ? [dbLoadPromise] : []),
-      dbMutationQueue,
-      dbSaveQueue,
+      ...persistence.pendingWrites(),
       dividendHistoryMutationQueue,
       ...backgroundTasks.keys(),
-      ...atomicWriteQueues.values(),
     ];
     const results = await Promise.allSettled(pending);
     results.forEach((result, index) => {
@@ -2478,7 +2247,7 @@ async function flushPersistence() {
       }
     });
     await Promise.resolve();
-    if (pendingPersistenceCount() === 0 && atomicWriteQueues.size === 0 && backgroundTasks.size === 0) {
+    if (pendingPersistenceCount() === 0) {
       if (failures.length) throw new AggregateError(failures, "一或多個持久化工作失敗");
       return;
     }
@@ -2486,91 +2255,9 @@ async function flushPersistence() {
   throw new AggregateError(failures, "持久化工作未能在安全關機前排空");
 }
 
-// 壞檔恢復：主檔 JSON 壞掉（極端情況：舊版非原子寫入被斷電截斷）→
-// 把壞檔改名保留鑑識，改用最新備份；沒有備份才起空 DB。全程大聲警告、絕不靜默重建。
-async function recoverDbFromBackup(parseError) {
-  const stamp = Date.now();
-  const corruptPath = `${dbPath}.corrupt-${stamp}.json`;
-  try {
-    await rename(dbPath, corruptPath);
-  } catch {
-    // 改名失敗就原地留著，仍嘗試備份
-  }
-  const backups = await listDbBackupNames();
-  while (backups.length) {
-    const name = backups.pop(); // 從最新的備份開始試
-    try {
-      const restored = JSON.parse(await readFile(join(dbBackupDir, name), "utf8"));
-      console.warn(
-        `[Stock1] ⚠ 主資料庫 JSON 損壞（${parseError.message}）。壞檔已保留為 ${corruptPath}，` +
-        `已改用備份 ${name} 繼續運作——備份日之後的變更（自選股/提醒/交易紀錄）需要手動補回。`
-      );
-      return restored;
-    } catch {
-      // 這份備份也壞了 → 試更舊的
-    }
-  }
-  console.warn(
-    `[Stock1] ⚠ 主資料庫 JSON 損壞（${parseError.message}）且沒有可用備份。壞檔已保留為 ${corruptPath}，` +
-    `以空資料庫啟動——如需救回資料，請手動檢查該壞檔。`
-  );
-  return createEmptyDb();
-}
-
-// 依日期排序的每日備份檔名（新的在後）。恢復路徑與「主檔不見了」的偵測共用同一份判準。
-async function listDbBackupNames() {
-  try {
-    return (await readdir(dbBackupDir)).filter((name) => /^stock1-db-\d{8}\.json$/.test(name)).sort();
-  } catch (error) {
-    // 這個函式同時是「主檔不見了」的判準：只有目錄真的不存在才算沒有備份。
-    // 權限／磁碟錯誤／backups 不是目錄若被吞成 []，會被當成第一次啟動而種下空 DB——
-    // 正是 2026-07-27 那次修法要擋的情境。
-    if (error?.code === "ENOENT") return [];
-    throw error;
-  }
-}
-
 async function loadDbOnce() {
-  await mkdir(dataDir, { recursive: true });
-  let recoveredFromCorruption = false;
-  // 主檔不存在但**備份存在** ＝ 這不是第一次啟動，是主檔不見了。
-  // 舊行為是直接起一個空 DB 並在下面立刻 saveDb 落盤，畫面上唯一的線索是
-  // 「Created initial admin user "admin"」——讀起來就像第一次開機。
-  // 而隔天 backupDbDaily 會把這個空 DB 複製成當天的還原點，14 天後好備份全部被輪替掉，
-  // 交易帳本、自選股、共享備註全部永久消失。
-  //
-  // 觸發路徑不罕見：防毒隔離、OneDrive 衝突改名、使用者看到 corrupt 訊息後手動刪檔，
-  // 或 corrupt → rename → saveDb 失敗 → 重跑。
-  //
-  // **刻意 fail-closed 而不是自動還原**：要用哪一份備份、備份日之後的變更怎麼辦，
-  // 都是使用者才能決定的事；自動挑一份等於替他做了一個他不知情的選擇。
-  // 沒有備份時才是真正的第一次啟動，照舊起空 DB。
-  if (!existsSync(dbPath)) {
-    const backups = await listDbBackupNames();
-    if (backups.length) {
-      throw new Error(
-        `主資料庫 ${dbPath} 不存在，但 ${dbBackupDir} 裡有 ${backups.length} 份備份`
-        + `（最新：${backups.at(-1)}）。這代表主檔遺失而不是第一次啟動，`
-        + "為避免以空資料庫覆蓋掉備份，伺服器不會啟動。\n"
-        + `  要還原：把 ${join(dbBackupDir, backups.at(-1))} 複製成 ${dbPath} 再啟動。\n`
-        + `  確定要全新開始：先把 ${dbBackupDir} 移到別處（不要直接刪，那是你唯一的資料）。`,
-      );
-    }
-  }
-  if (existsSync(dbPath)) {
-    // 讀檔 I/O 錯誤（EACCES/EIO/EBUSY/EISDIR…）不是 JSON 損壞：必須原錯誤 fail-closed，
-    // 絕不能把檔案／目錄改名後再靜默回退備份或空 DB。
-    const serialized = await readFile(dbPath, "utf8");
-    try {
-      dbCache = JSON.parse(serialized);
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      dbCache = await recoverDbFromBackup(error);
-      recoveredFromCorruption = true;
-    }
-  } else {
-    dbCache = createEmptyDb();
-  }
+  const { db, recoveredFromCorruption } = await persistence.readDatabase();
+  dbCache = db;
   dbCache.users ||= [];
   dbCache.sessions ||= [];
   dbCache.watchLists ||= {};
@@ -3264,7 +2951,7 @@ function validatePortableQuarantine(value) {
 }
 
 async function buildPersonalRestorePreview(db, user, session, bundle, options) {
-  const previewEpoch = dbMutationEpoch;
+  const previewEpoch = persistence.epoch;
   validateRestoreOptions(options);
   validatePersonalBackupEnvelope(bundle);
   if (bundle.formatVersion === 1 && Object.hasOwn(bundle.data, 'tradePlans')) throw portableError('BACKUP_PLAN_INVALID', '舊版備份不可包含未定義的計畫區段');
@@ -3337,7 +3024,7 @@ async function buildPersonalRestorePreview(db, user, session, bundle, options) {
     return true;
   });
 
-  if (personalRestoreCommitInProgress || dbMutationEpoch !== previewEpoch) {
+  if (personalRestoreCommitInProgress || persistence.epoch !== previewEpoch) {
     throw portableError("RESTORE_PREVIEW_STALE", "預覽期間資料剛好更新，請再試一次", 409, {
       currentRevisions: currentPersonalRevisions(db, user.id),
     });
@@ -3492,7 +3179,7 @@ async function commitPersonalRestore(db, auth, input, clientAddress = "") {
         createdAt = new Date().toISOString();
         fileName = `stock1-pre-restore-${createdAt.replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`;
         restorePointPath = join(dbBackupDir, fileName);
-        const snapshotEpoch = dbMutationEpoch;
+        const snapshotEpoch = persistence.epoch;
         const preCommitSnapshot = `${JSON.stringify(currentDb, null, 2)}\n`;
         try {
           await writeFileAtomic(restorePointPath, preCommitSnapshot);
@@ -3505,7 +3192,7 @@ async function commitPersonalRestore(db, auth, input, clientAddress = "") {
             && new Date(session.expiresAt).getTime() > Date.now(),
         );
         const personalStateStale = isRestorePreviewStale(currentDb, entry) || !stillValid;
-        stableRestorePoint = !personalStateStale && dbMutationEpoch === snapshotEpoch;
+        stableRestorePoint = !personalStateStale && persistence.epoch === snapshotEpoch;
         if (stableRestorePoint) break;
         await unlink(restorePointPath).catch(() => {});
         restorePointPath = "";
@@ -4619,7 +4306,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -14770,9 +14457,9 @@ async function apiOperationalStatus({ request, requestUrl, response, auth }) {
   jsonResponse(response, 200, {
     ok: true, generatedAt: now.toISOString(),
     persistence: {
-      basis: 'known-failures-this-process', writable: !lastPersistenceFailure,
+      basis: 'known-failures-this-process', writable: !persistence.lastFailure,
       pendingWrites: pendingPersistenceCount(),
-      lastFailureAt: lastPersistenceFailure?.at || null, lastFailureCode: lastPersistenceFailure?.code || null,
+      lastFailureAt: persistence.lastFailure?.at || null, lastFailureCode: persistence.lastFailure?.code || null,
     },
     sidecars: cloneJson(sidecarState),
     scheduler: { enabled: !schedulerDisabled, running: Boolean(closeSchedulerTimer),
@@ -14806,9 +14493,9 @@ async function apiHealth({ request, requestUrl, response, auth }) {
       // 本程序沒有尚未恢復的已知失敗；這次 GET 不做磁碟寫入探測。
       // 刻意不改 status／HTTP 碼：磁碟滿了不是「服務沒起來」，讀行情仍然正常，
       // 而且重啟行程也修不好磁碟。這裡只如實報告，讓看的人自己判斷。
-      writable: !lastPersistenceFailure,
-      ...(lastPersistenceFailure
-        ? { lastFailureAt: lastPersistenceFailure.at, lastFailureCode: lastPersistenceFailure.code }
+      writable: !persistence.lastFailure,
+      ...(persistence.lastFailure
+        ? { lastFailureAt: persistence.lastFailure.at, lastFailureCode: persistence.lastFailure.code }
         : {}),
     },
     // sidecar 讀檔失敗保護：readOnly 代表這一輪不落盤（記憶體照常），reason 只放 coarse code。
@@ -16066,498 +15753,6 @@ async function serveStatic(request, requestUrl, response) {
   response.end(request.method === "HEAD" ? undefined : body);
 }
 
-function buildWriterLeaseEndpoint(canonicalPath) {
-  const identity = process.platform === "win32" ? canonicalPath.toLowerCase() : canonicalPath;
-  const digest = createHash("sha256").update(identity, "utf8").digest("hex");
-  if (process.platform === "win32") return `\\\\.\\pipe\\stock1-data-${digest}`;
-  // Linux abstract socket 與 Windows named pipe 都由 OS 持有，程序 crash 後不會留下 stale lock。
-  if (process.platform === "linux") return `\0stock1-data-${digest}`;
-  // 其他平台退到 deterministic loopback lease；碰撞時寧可拒絕啟動，不冒雙 writer 風險。
-  return { host: "127.0.0.1", port: 30000 + (Number.parseInt(digest.slice(0, 8), 16) % 20000) };
-}
-
-function isPathInside(parentPath, candidatePath) {
-  const rel = relative(parentPath, candidatePath);
-  return Boolean(rel) && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
-function writerPathIdentity(value) {
-  return process.platform === "win32" ? String(value).toLowerCase() : String(value);
-}
-
-async function validateDbPathWithinDataDir(canonicalDataDir, canonicalBackupDir = "") {
-  const absoluteDbPath = resolve(dbPath);
-  const absoluteDbParent = dirname(absoluteDbPath);
-  let canonicalDbParent;
-  try {
-    canonicalDbParent = await realpath(absoluteDbParent);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    // saveDb 本來只建立 DATA_DIR；自訂 DB_PATH 的父目錄必須事先存在，避免驗證階段
-    // 沿著 symlink 在 DATA_DIR 外意外建立目錄。
-    throw Object.assign(
-      new Error("[Stock1] DB_PATH_PARENT_MISSING：自訂 DB_PATH 的父目錄不存在。"),
-      { code: "DB_PATH_PARENT_MISSING" },
-    );
-  }
-  // 原子 rename 寫入的是「父目錄 canonical 化後的這個 directory entry」，不是既有 symlink
-  // 所指向的 inode；resource lease 也必須鎖同一個實際寫入目標。
-  const canonicalDbPath = resolve(canonicalDbParent, basename(absoluteDbPath));
-  const canonicalDataKey = writerPathIdentity(canonicalDataDir);
-  const canonicalDbKey = writerPathIdentity(canonicalDbPath);
-  if (!isPathInside(canonicalDataKey, canonicalDbKey)) {
-    throw Object.assign(
-      new Error("[Stock1] DB_PATH_OUTSIDE_DATA_DIR：DB_PATH 必須位於目前 DATA_DIR 內，避免繞過單一 writer lease。"),
-      { code: "DB_PATH_OUTSIDE_DATA_DIR" },
-    );
-  }
-
-  const relativeDbSegments = relative(canonicalDataKey, canonicalDbKey).split(sep).filter(Boolean);
-  const canonicalBackupKey = canonicalBackupDir ? writerPathIdentity(canonicalBackupDir) : "";
-  const reservedBasenames = new Set([
-    "fundamentals-cache.json",
-    "fundamentals-cache.json.tmp",
-    "risk-cache.json",
-    "risk-cache.json.tmp",
-    "surveillance-history.json",
-    "surveillance-history.json.tmp",
-  ]);
-  if (
-    (canonicalBackupKey && (canonicalDbKey === canonicalBackupKey || isPathInside(canonicalBackupKey, canonicalDbKey)))
-    || relativeDbSegments.includes("backups")
-    || relativeDbSegments.some((segment) => reservedBasenames.has(segment))
-  ) {
-    throw Object.assign(
-      new Error("[Stock1] DB_PATH_RESERVED：DB_PATH 任一層級都不可與 backups 或持久化 sidecar／暫存檔共用名稱。"),
-      { code: "DB_PATH_RESERVED" },
-    );
-  }
-
-  try {
-    const info = await lstat(absoluteDbPath);
-    if (info.isSymbolicLink()) {
-      throw Object.assign(
-        new Error("[Stock1] DB_PATH_SYMLINK_UNSAFE：主資料庫檔不可使用 symbolic link。"),
-        { code: "DB_PATH_SYMLINK_UNSAFE" },
-      );
-    }
-    if (!info.isFile()) {
-      throw Object.assign(
-        new Error("[Stock1] DB_PATH_NOT_FILE：既有 DB_PATH 必須是一般檔案。"),
-        { code: "DB_PATH_NOT_FILE" },
-      );
-    }
-    if (Number(info.nlink) > 1) {
-      throw Object.assign(
-        new Error("[Stock1] DB_PATH_HARDLINK_UNSAFE：主資料庫檔不可有多個 hard link。"),
-        { code: "DB_PATH_HARDLINK_UNSAFE" },
-      );
-    }
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-  return canonicalDbPath;
-}
-
-function listenWriterLease(lease, endpoint) {
-  return new Promise((resolve, reject) => {
-    const cleanup = () => {
-      lease.off("error", onError);
-      lease.off("listening", onListening);
-    };
-    const onError = (error) => {
-      cleanup();
-      reject(error);
-    };
-    const onListening = () => {
-      cleanup();
-      resolve();
-    };
-    lease.once("error", onError);
-    lease.once("listening", onListening);
-    try {
-      if (typeof endpoint === "string") lease.listen(endpoint);
-      else lease.listen({ ...endpoint, exclusive: true });
-    } catch (error) {
-      cleanup();
-      reject(error);
-    }
-  });
-}
-
-function closeWriterLeaseServer(lease) {
-  if (!lease?.listening) return Promise.resolve();
-  return new Promise((resolveClose, rejectClose) => {
-    lease.close((error) => {
-      if (error && error.code !== "ERR_SERVER_NOT_RUNNING") rejectClose(error);
-      else resolveClose();
-    });
-  });
-}
-
-async function acquireDataDirParentGuard(parentPath) {
-  const endpoint = buildWriterLeaseEndpoint(parentPath);
-  for (let attempt = 0; ; attempt += 1) {
-    const lease = createNetServer((socket) => {
-      socket.end(`${JSON.stringify({ app: "Stock1", pid: process.pid, version: appVersion, resource: "DATA_DIR parent guard" })}\n`);
-    });
-    try {
-      await listenWriterLease(lease, endpoint);
-      return lease;
-    } catch (error) {
-      if (error?.code !== "EADDRINUSE" || attempt >= 5) {
-        if (error?.code === "EADDRINUSE") {
-          throw Object.assign(
-            new Error(`[Stock1] DATA_DIR_IN_USE：DATA_DIR 的父路徑目前由另一個 Stock1 writer 使用：${parentPath}`),
-            { code: "DATA_DIR_IN_USE", cause: error },
-          );
-        }
-        throw error;
-      }
-      // Sibling DATA_DIR startups may briefly share a parent guard. Retry the
-      // short transient case; a real owner remains bound and fails closed.
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 10 * (2 ** attempt)));
-    }
-  }
-}
-
-async function validateBackupWriterEntries(canonicalBackupDir) {
-  if (!existsSync(canonicalBackupDir)) return;
-  const writerName = /^stock1-(?:db-\d{8}|pre-restore-.+)\.json(?:\.tmp)?$/i;
-  for (const name of await readdir(canonicalBackupDir)) {
-    if (!writerName.test(name)) continue;
-    const info = await lstat(join(canonicalBackupDir, name));
-    if (info.isSymbolicLink() || !info.isFile() || Number(info.nlink) > 1) {
-      throw Object.assign(
-        new Error(`[Stock1] BACKUP_ENTRY_UNSAFE：備份 writer 路徑必須是單一名稱的一般檔案：${name}`),
-        { code: "BACKUP_ENTRY_UNSAFE" },
-      );
-    }
-  }
-}
-
-async function validateFixedWriterEntries(paths) {
-  for (const path of paths) {
-    let info;
-    try {
-      info = await lstat(path);
-    } catch (error) {
-      if (error?.code === "ENOENT") continue;
-      throw error;
-    }
-    if (info.isSymbolicLink() || !info.isFile() || Number(info.nlink) > 1) {
-      throw Object.assign(
-        new Error(`[Stock1] WRITER_ENTRY_UNSAFE：固定 writer 路徑若已存在，必須是單一名稱的一般檔案：${path}`),
-        { code: "WRITER_ENTRY_UNSAFE" },
-      );
-    }
-  }
-}
-
-function attachWriterLeaseFailStop(lease, resourceLabel, isCurrentLease) {
-  const failStop = (error) => {
-    if (!isCurrentLease() || !dataDirLeaseHealthy) return;
-    dataDirLeaseHealthy = false;
-    lifecycleStatus = "failed";
-    console.error(`[Stock1] ${resourceLabel} writer lease 意外失效，服務立即 fail-stop：`, error?.message || error);
-    if (!process.env.STOCK1_SKIP_LISTEN) {
-      // 任一 writer lease 遺失時，只有立刻終止才能保證不會與接手程序重疊寫入。
-      process.exit(1);
-    }
-    void closeHttpServer().catch((closeError) => {
-      console.error("[Stock1] lease 失效後停止 HTTP 失敗：", closeError?.message || closeError);
-    });
-  };
-  lease.on("error", failStop);
-  lease.once("close", () => failStop(new Error(`${resourceLabel} lease endpoint closed unexpectedly`)));
-}
-
-async function canonicalizeProspectivePath(value) {
-  const absolutePath = resolve(value);
-  try {
-    await lstat(absolutePath);
-    return realpath(absolutePath);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-
-  // Only the DATA_DIR leaf may be created. Requiring its immediate parent to
-  // exist prevents `writer-file.tmp/child` from turning another instance's
-  // not-yet-created writer resource into a directory before exact-path leases
-  // can collide.
-  const parentPath = dirname(absolutePath);
-  let canonicalParent;
-  try {
-    canonicalParent = await realpath(parentPath);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    throw Object.assign(
-      new Error("[Stock1] DATA_DIR_PARENT_MISSING：DATA_DIR 的上一層目錄必須先建立。"),
-      { code: "DATA_DIR_PARENT_MISSING" },
-    );
-  }
-  const parentInfo = await lstat(canonicalParent);
-  if (!parentInfo.isDirectory()) {
-    throw Object.assign(
-      new Error("[Stock1] DATA_DIR_PARENT_NOT_DIRECTORY：DATA_DIR 的上一層必須是目錄。"),
-      { code: "DATA_DIR_PARENT_NOT_DIRECTORY" },
-    );
-  }
-  return resolve(canonicalParent, basename(absolutePath));
-}
-
-function acquireDataDirLease() {
-  if (
-    dataDirLeaseServer?.listening
-    && backupDirLeaseServer?.listening
-    && sidecarLeaseServers.length === 6
-    && sidecarLeaseServers.every((lease) => lease.listening)
-  ) return Promise.resolve({
-    canonicalDataDir: leasedCanonicalDataDir,
-    canonicalBackupDir: leasedCanonicalBackupDir,
-  });
-  if (dataDirLeasePromise) return dataDirLeasePromise;
-  const operation = (async () => {
-    dataDirLeaseRequired = true;
-    dataDirLeaseHealthy = true;
-    let parentGuardLease = null;
-    const acquireResource = async (resource) => {
-      const endpoint = buildWriterLeaseEndpoint(resource.path);
-      const lease = createNetServer((socket) => {
-        socket.end(`${JSON.stringify({ app: "Stock1", pid: process.pid, version: appVersion, resource: resource.label })}\n`);
-      });
-      try {
-        await listenWriterLease(lease, endpoint);
-      } catch (error) {
-        if (error?.code === "EADDRINUSE") {
-          throw Object.assign(
-            new Error(`[Stock1] DATA_DIR_IN_USE：已有另一個 Stock1 程序正在使用資料資源 ${resource.path}。請先關閉舊程序再重試。`),
-            { code: "DATA_DIR_IN_USE", cause: error },
-          );
-        }
-        throw error;
-      }
-      resource.assign(lease);
-      attachWriterLeaseFailStop(lease, resource.label, () => (
-        dataDirLeaseServer === lease
-        || backupDirLeaseServer === lease
-        || sidecarLeaseServers.includes(lease)
-      ));
-    };
-    try {
-      // 先由最近既存父目錄推導 identity 並取得 lease，之後才 mkdir；被拒絕的 contender
-      // 因此不能先把 owner 的 DB .tmp／sidecar file path 毒化成目錄。
-      const prospectiveDataDir = await canonicalizeProspectivePath(dataDir);
-      const prospectiveParent = dirname(prospectiveDataDir);
-      if (writerPathIdentity(prospectiveParent) !== writerPathIdentity(prospectiveDataDir)) {
-        parentGuardLease = await acquireDataDirParentGuard(prospectiveParent);
-      }
-      await acquireResource({
-        path: prospectiveDataDir,
-        label: "DATA_DIR",
-        assign: (lease) => { dataDirLeaseServer = lease; },
-      });
-      await mkdir(dataDir, { recursive: true });
-      const canonicalDataDir = await realpath(dataDir);
-      if (writerPathIdentity(canonicalDataDir) !== writerPathIdentity(prospectiveDataDir)) {
-        throw Object.assign(new Error("DATA_DIR 在 writer lease 建立期間改變 canonical identity"), {
-          code: "DATA_DIR_IDENTITY_CHANGED",
-        });
-      }
-      leasedCanonicalDataDir = canonicalDataDir;
-      await closeWriterLeaseServer(parentGuardLease);
-      parentGuardLease = null;
-
-      const absoluteBackupDir = resolve(dbBackupDir);
-      const expectedCanonicalBackupDir = resolve(canonicalDataDir, "backups");
-      let backupEntry = null;
-      try {
-        backupEntry = await lstat(absoluteBackupDir);
-      } catch (error) {
-        if (error?.code !== "ENOENT") throw error;
-      }
-      let canonicalBackupDir = expectedCanonicalBackupDir;
-      if (backupEntry) {
-        try {
-          canonicalBackupDir = await realpath(absoluteBackupDir);
-        } catch (error) {
-          if (error?.code !== "ENOENT" || !backupEntry.isSymbolicLink()) throw error;
-          throw Object.assign(
-            new Error("[Stock1] BACKUP_DIR_ALIAS_UNSAFE：backups 不可使用懸空的 symbolic link 或 junction alias。"),
-            { code: "BACKUP_DIR_ALIAS_UNSAFE" },
-          );
-        }
-      }
-      if (!isPathInside(writerPathIdentity(canonicalDataDir), writerPathIdentity(canonicalBackupDir))) {
-        throw Object.assign(
-          new Error("[Stock1] BACKUP_DIR_OUTSIDE_DATA_DIR：backups 必須位於目前 DATA_DIR 內。"),
-          { code: "BACKUP_DIR_OUTSIDE_DATA_DIR" },
-        );
-      }
-      if (writerPathIdentity(canonicalBackupDir) !== writerPathIdentity(expectedCanonicalBackupDir)) {
-        throw Object.assign(
-          new Error("[Stock1] BACKUP_DIR_ALIAS_UNSAFE：backups 不可使用 symbolic link 或 junction alias。"),
-          { code: "BACKUP_DIR_ALIAS_UNSAFE" },
-        );
-      }
-      if (backupEntry && !(await lstat(canonicalBackupDir)).isDirectory()) {
-        throw Object.assign(
-          new Error("[Stock1] BACKUP_DIR_NOT_DIRECTORY：backups 路徑必須是目錄。"),
-          { code: "BACKUP_DIR_NOT_DIRECTORY" },
-        );
-      }
-      leasedCanonicalBackupDir = canonicalBackupDir;
-
-      const canonicalSidecarResources = [
-        "fundamentals-cache.json",
-        "risk-cache.json",
-        "surveillance-history.json",
-      ].flatMap((name) => {
-        const target = resolve(canonicalDataDir, name);
-        return [target, `${target}.tmp`];
-      });
-      const remainingResources = [
-        { path: canonicalBackupDir, label: "DATA_DIR backups", assign: (lease) => { backupDirLeaseServer = lease; } },
-        ...canonicalSidecarResources.map((path) => ({
-          path,
-          label: "sidecar",
-          assign: (lease) => { sidecarLeaseServers.push(lease); },
-        })),
-      ];
-      for (const resource of remainingResources) await acquireResource(resource);
-      await validateFixedWriterEntries(canonicalSidecarResources);
-      await validateBackupWriterEntries(canonicalBackupDir);
-
-      if (
-        !dataDirLeaseServer?.listening
-        || !backupDirLeaseServer?.listening
-        || sidecarLeaseServers.length !== 6
-        || sidecarLeaseServers.some((lease) => !lease.listening)
-        || !dataDirLeaseHealthy
-      ) {
-        throw Object.assign(new Error("DATA_DIR resource leases 未完整建立"), { code: "DATA_DIR_LEASE_LOST" });
-      }
-      return { canonicalDataDir, canonicalBackupDir };
-    } catch (error) {
-      await closeWriterLeaseServer(parentGuardLease).catch((guardError) => {
-        console.error("[Stock1] 啟動失敗後釋放 DATA_DIR parent guard 失敗：", guardError);
-      });
-      await releaseDataDirLease().catch((releaseError) => {
-        console.error("[Stock1] 啟動失敗後釋放部分 DATA_DIR leases 失敗：", releaseError);
-      });
-      throw error;
-    }
-  })();
-  const tracked = operation.finally(() => {
-    if (dataDirLeasePromise === tracked) dataDirLeasePromise = null;
-  });
-  dataDirLeasePromise = tracked;
-  return tracked;
-}
-
-async function acquireDbPathLeases(canonicalDbPath) {
-  if (dbPathLeaseServers.length && dbPathLeaseServers.every((lease) => lease.listening)) return;
-  // 主檔與原子寫入 temp 都是實際資源；固定順序取得，避免 A 的 temp 成為 B 主檔。
-  const resources = [canonicalDbPath, `${canonicalDbPath}.tmp`]
-    .sort((left, right) => writerPathIdentity(left).localeCompare(writerPathIdentity(right)));
-  for (const resourcePath of resources) {
-    // 所有 filesystem writer 共用 data namespace，讓「A 的 file/tmp = B 的 DATA_DIR」也會碰撞。
-    const endpoint = buildWriterLeaseEndpoint(resourcePath);
-    const lease = createNetServer((socket) => {
-      socket.end(`${JSON.stringify({ app: "Stock1", pid: process.pid, version: appVersion, resource: "DB_PATH" })}\n`);
-    });
-    try {
-      await listenWriterLease(lease, endpoint);
-    } catch (error) {
-      if (error?.code === "EADDRINUSE") {
-        throw Object.assign(
-          new Error(`[Stock1] DB_PATH_IN_USE：已有另一個 Stock1 程序正在使用主資料庫資源 ${resourcePath}。請先關閉舊程序再重試。`),
-          { code: "DB_PATH_IN_USE", cause: error },
-        );
-      }
-      throw error;
-    }
-    dbPathLeaseServers.push(lease);
-    attachWriterLeaseFailStop(lease, "DB_PATH", () => dbPathLeaseServers.includes(lease));
-  }
-  await validateFixedWriterEntries(resources);
-  if (
-    !dataDirLeaseServer?.listening
-    || !backupDirLeaseServer?.listening
-    || sidecarLeaseServers.length !== 6
-    || sidecarLeaseServers.some((lease) => !lease.listening)
-    || !dataDirLeaseHealthy
-  ) {
-    throw Object.assign(new Error("DATA_DIR writer lease 在 DB_PATH resource leases 建立期間失效"), {
-      code: "DATA_DIR_LEASE_LOST",
-    });
-  }
-}
-
-// 整機備份專用：只取得與 server 相同的 writer leases，不載入／遷移／保存 DB。
-// 必須由獨立 CLI 程序使用，不能借用運作中 server 的租約再釋放它。
-async function acquireBackupSourceLease() {
-  if (backupSourceLeaseActive || dataDirLeaseServer || dataDirLeasePromise || startPromise || server.listening) {
-    throw Object.assign(new Error("備份必須使用獨立且未啟動服務的程序"), { code: "BACKUP_LEASE_CONTEXT" });
-  }
-  backupSourceLeaseActive = true;
-  try {
-    if (!(await lstat(await realpath(dataDir))).isDirectory()) {
-      throw Object.assign(new Error("DATA_DIR 必須是既有目錄"), { code: "BACKUP_DATA_DIR_INVALID" });
-    }
-    const paths = await acquireDataDirLease();
-    const canonicalDbPath = await validateDbPathWithinDataDir(paths.canonicalDataDir, paths.canonicalBackupDir);
-    await acquireDbPathLeases(canonicalDbPath);
-    let released = false;
-    return {
-      ...paths,
-      canonicalDbPath,
-      assertHealthy() {
-        const leases = [dataDirLeaseServer, backupDirLeaseServer, ...sidecarLeaseServers, ...dbPathLeaseServers];
-        if (!dataDirLeaseHealthy || leases.length !== 10 || leases.some((lease) => !lease?.listening)) {
-          throw Object.assign(new Error("備份期間 writer lease 已失效"), { code: "DATA_DIR_LEASE_LOST" });
-        }
-      },
-      async release() {
-        if (released) return;
-        released = true;
-        try { await releaseDataDirLease(); }
-        finally { backupSourceLeaseActive = false; }
-      },
-    };
-  } catch (error) {
-    try { await releaseDataDirLease(); }
-    finally { backupSourceLeaseActive = false; }
-    throw error;
-  }
-}
-
-async function releaseDataDirLease() {
-  const leases = [...dbPathLeaseServers].reverse();
-  leases.push(...[...sidecarLeaseServers].reverse());
-  if (backupDirLeaseServer) leases.push(backupDirLeaseServer);
-  if (dataDirLeaseServer) leases.push(dataDirLeaseServer);
-  dbPathLeaseServers = [];
-  sidecarLeaseServers = [];
-  leasedCanonicalDataDir = "";
-  leasedCanonicalBackupDir = "";
-  backupDirLeaseServer = null;
-  dataDirLeaseServer = null;
-  dataDirLeaseRequired = false;
-  dataDirLeaseHealthy = false;
-  const results = await Promise.allSettled(leases.map((lease) => {
-    if (!lease?.listening) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      lease.close((error) => {
-        if (error && error.code !== "ERR_SERVER_NOT_RUNNING") reject(error);
-        else resolve();
-      });
-    });
-  }));
-  const failures = results.filter((result) => result.status === "rejected").map((result) => result.reason);
-  if (failures.length) throw new AggregateError(failures, "writer leases 釋放失敗");
-}
-
 const server = createServer(async (request, response) => {
   try {
     if (!isAllowedHost(request.headers.host)) {
@@ -16649,7 +15844,7 @@ async function performShutdown() {
   if (safeToReleaseLease) {
     const [leaseResult] = await Promise.allSettled([releaseDataDirLease()]);
     if (leaseResult.status === "rejected") failures.push(leaseResult.reason);
-  } else if (dataDirLeaseRequired) {
+  } else if (writerLease.required) {
     failures.push(Object.assign(
       new Error("HTTP 或持久化工作尚未安全停止；DATA_DIR lease 已保留，請勿啟動接手程序。"),
       { code: "DATA_DIR_LEASE_RETAINED" },
@@ -17014,7 +16209,7 @@ function stopCloseScheduler() {
 }
 
 function shutdownServer(_options = {}) {
-  if (backupSourceLeaseActive) return Promise.reject(Object.assign(new Error("備份租約須由備份流程釋放"), { code: "BACKUP_LEASE_CONTEXT" }));
+  if (writerLease.backupActive) return Promise.reject(Object.assign(new Error("備份租約須由備份流程釋放"), { code: "BACKUP_LEASE_CONTEXT" }));
   shutdownRequested = true;
   stopCloseScheduler();
   if (!shutdownPromise) shutdownPromise = performShutdown();
@@ -17111,7 +16306,7 @@ async function performStart(listenPort, listenHost) {
 
 // 可由測試呼叫：綁任意埠（測試用 0＝臨時埠，絕不佔用預設 5174）。預設路徑行為與原本完全相同。
 function startServer(listenPort = port, listenHost = host) {
-  if (backupSourceLeaseActive) return Promise.reject(Object.assign(new Error("備份持鎖期間不可啟動服務"), { code: "BACKUP_LEASE_CONTEXT" }));
+  if (writerLease.backupActive) return Promise.reject(Object.assign(new Error("備份持鎖期間不可啟動服務"), { code: "BACKUP_LEASE_CONTEXT" }));
   try {
     validateStartupSecurity(listenHost);
   } catch (error) {

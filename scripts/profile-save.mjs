@@ -1,4 +1,4 @@
-// 僅在獨立的合成量測程序匯入 server.mjs 時插入時間戳。磁碟上的伺服器與重啟子程序維持原樣。
+// 僅在獨立的合成量測程序匯入 persistence.mjs 時插入時間戳。磁碟上的伺服器與重啟子程序維持原樣。
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSyntheticDb } from './verification-diagnostics.mjs';
 import { backendMeasurement, describeSamples, MEASUREMENT, validateMeasurementOptions } from './verification-measurement.mjs';
 
+const persistenceURL = new URL('../persistence.mjs', import.meta.url).href;
 const serverURL = new URL('../server.mjs', import.meta.url).href;
 const phases = [
   'beforeQueue', 'queue', 'load', 'draftStringify', 'draftParse', 'mutateAndPrepare',
@@ -25,7 +26,7 @@ export function instrumentServer(source, layout) {
     replace(anchor, anchor + ' if (span) span.' + key + ' = performance.now();');
   }
   replace('dbMutationPendingCount += 1;', 'const span = {beforeQueue: performance.now()}; dbMutationPendingCount += 1;');
-  after('const operation = dbMutationQueue\n    .then(async () => {', 'queue');
+  after('const operation = dbMutationQueue\n      .then(async () => {', 'queue');
   after('const liveDb = await loadDb();', 'load');
   after('const baselineText = JSON.stringify(liveDb);', 'draftStringify');
   after('const draft = JSON.parse(baselineText);', 'draftParse');
@@ -39,8 +40,8 @@ export function instrumentServer(source, layout) {
   replace('function writeFileAtomic(path, data) {', 'function writeFileAtomic(path, data, span) {');
   after('const handle = await open(tmpPath, "wx");', 'prepareFile');
   after('await handle.writeFile(data, { encoding: "utf8" });', 'write');
-  after('\n        await handle.sync();', 'sync');
-  after('\n        await handle.close();', 'close');
+  after('\n          await handle.sync();', 'sync');
+  after('\n          await handle.close();', 'close');
   after('await renameAtomicTemp(tmpPath, path);', 'rename');
   after('await syncDirectory(dirname(path));', 'directory');
   replace('Object.assign(liveDb, draft);',
@@ -81,13 +82,16 @@ async function main(args) {
   const hook = registerHooks({
     load(url, context, nextLoad) {
       const result = nextLoad(url, context);
-      if (url !== serverURL) return result;
+      if (url !== serverURL && url !== persistenceURL) return result;
       assert.equal(process.env.NODE_ENV, 'test');
       assert.equal(process.env.PORT, '0');
       assert.equal(process.env.STOCK1_SKIP_LISTEN, '1');
       assert.equal(process.env.DB_PATH, undefined);
       assert.equal(dirname(resolve(process.env.DATA_DIR)), resolve(tmpdir()));
       assert.match(basename(process.env.DATA_DIR), /^stock1-test-/);
+      if (url === serverURL) {
+        return { ...result, source: Buffer.from(result.source).toString('utf8') + '\nexport { drainSpans } from "./persistence.mjs";\n' };
+      }
       return { ...result, source: instrumentServer(Buffer.from(result.source).toString('utf8'), layout) };
     },
   });
