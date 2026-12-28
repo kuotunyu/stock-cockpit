@@ -169,6 +169,8 @@ sequenceDiagram
 
 ## 介面圖集
 
+2026 年 12 月 28 日以 Chromium 擷取。圖中行情、帳號與券商串流均為模擬資料。安裝專案測試相依套件及 Playwright Chromium 後，在專案根目錄執行 `node scripts/capture-readme.mjs` 可重新擷取桌面與手機畫面。
+
 以下畫面以 `e0ad59e` 的程式在 Chromium 擷取，使用合成資料。點圖可看原尺寸。逐筆成交畫面使用模擬券商，未連接個人帳號。
 
 | 盤中選股 | 自選股工作區 |
