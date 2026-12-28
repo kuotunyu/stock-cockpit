@@ -9,6 +9,7 @@ const SHELL = [
   "./index.html",
   "./app.js",
   "./portfolio-risk.js",
+  "./quote-alert-core.js",
   "./styles.css",
   "./lucide.min.js",
   "./manifest.json",

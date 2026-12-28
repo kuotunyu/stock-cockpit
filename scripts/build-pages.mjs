@@ -38,7 +38,7 @@ export async function buildPages(out) {
     "faults.html", "faults.css", "faults.mjs", "fault-engine.mjs"]) {
     await writeFile(join(target, file), await asset("replay/" + file));
   }
-  for (const file of ["broker-stream.mjs", "date-utils.mjs", "styles.css", "portfolio-risk.js", "lucide.min.js", "icon.svg", "fonts/LICENSE-IBM-PLEX.txt",
+  for (const file of ["broker-stream.mjs", "date-utils.mjs", "styles.css", "portfolio-risk.js", "quote-alert-core.js", "lucide.min.js", "icon.svg", "fonts/LICENSE-IBM-PLEX.txt",
     ...["Medium","SemiBold","Bold"].map(weight => "fonts/IBMPlexMono-" + weight + "-Latin1.woff2")]) {
     await writeFile(join(target, file), await asset(file));
   }

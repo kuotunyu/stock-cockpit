@@ -11,6 +11,7 @@
 | [verification-policy.mjs](../../verification-policy.mjs) | 判斷發布範圍、完整性與模型身分 | 在最新草稿內查重、提交、確認可讀 |
 | [verification-evidence.mjs](../../verification-evidence.mjs) | 驗證證據的壓縮、解碼與檢查 | 選擇保存時點、備份與復原 |
 | [portfolio-risk.js](../../portfolio-risk.js) | 讓前後端共用報價證據與風險計算 | 取得部位、計畫與行情，決定介面呈現 |
+| [quote-alert-core.js](../../quote-alert-core.js) | 判斷報價時效、時鐘偏差與價格穿越 | 保存樣本、處理斷線、更新畫面與通知 |
 | [broker-stream.mjs](../../broker-stream.mjs) | 過濾成交、管理單一訂閱與心跳 | 提供連線、授權檢查和資源釋放回呼 |
 
 不同模組需要不同測法。發布分類可直接傳入一組資料；串流具有生命週期，應用可控的連線與時間驗證。[故障實驗室](../../replay/fault-engine.mjs)把記憶體連線接到同一個 `streamTrades`，可以重播重複序號與斷線。這項驗證不涵蓋真實券商連線。
@@ -19,18 +20,18 @@
 
 整批改為前端模組會同時改動腳本載入、全域名稱、測試注入與展示頁。把後端拆成多個獨立服務則需要另外處理跨程序提交、授權和部分失敗。現階段先把規則變成可單測的模組，維持現有部署方式。代價是入口仍然很大，新增功能仍須追蹤共用狀態與初始化順序。
 
-## 下一個候選邊界，尚未實作
+## 第一階段實作
 
-若下一次行情改動又要在前景、背景及重播分別修正穿越判定，可先隔離 [`alertObservation`](../../app.js#L2828)。候選介面接收提醒條件、上一筆樣本、本筆成交、來源及判定時間，回傳下一筆樣本與觸發紀錄。保留清除狀態、網路、通知及畫面更新在呼叫端。
+原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4615-L4622)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4616-L4623)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
 ## 驗證
 
 ```sh
-node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
+node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-alert-core.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
 ```
 
 [全部決策](README.md) · [系統架構](../architecture.md)

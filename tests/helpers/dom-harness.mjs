@@ -92,9 +92,11 @@ export async function createAppWindow({ fetchRoutes = {}, beforeApp } = {}) {
   beforeApp?.(win); // 例如先種 localStorage（app.js 頂層就會讀）
 
   // 以真正的 <script> 元素執行 app.js（classic script 語意）
-  const riskScript = win.document.createElement("script");
-  riskScript.textContent = await readFile(resolve(root, "portfolio-risk.js"), "utf8");
-  win.document.body.appendChild(riskScript);
+  for (const file of ["portfolio-risk.js", "quote-alert-core.js"]) {
+    const dependency = win.document.createElement("script");
+    dependency.textContent = await readFile(resolve(root, file), "utf8");
+    win.document.body.appendChild(dependency);
+  }
   const appSrc = await readFile(resolve(root, "app.js"), "utf8");
   const scriptEl = win.document.createElement("script");
   scriptEl.textContent = appSrc;

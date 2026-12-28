@@ -3,6 +3,8 @@
 // eslint-disable-next-line no-unused-vars -- 瀏覽器測試與舊分頁比對透過 global 讀
 const APP_SHELL_VERSION = "stock1-shell-dev";
 
+const { finiteNumberOrNull, positivePriceOrNull, referencePrice, nonTradePrice, CLOCK_TOLERANCE_MS } = Stock1Quotes;
+
 if (window.location.protocol === "file:") {
   window.location.replace("http://127.0.0.1:5174/");
 }
@@ -942,16 +944,6 @@ function formatNumber(value, maxFractionDigits = 2) {
 }
 
 // Number(null) 會變成 0；行情合併與顯示不能因此捏造「0 元／0 張」。
-function finiteNumberOrNull(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function positivePriceOrNull(value) {
-  const number = finiteNumberOrNull(value);
-  return number !== null && number > 0 ? number : null;
-}
 
 function formatOptionalNumber(value, maxFractionDigits = 2) {
   const number = finiteNumberOrNull(value);
@@ -1456,22 +1448,16 @@ function apiDeadlineMs(path, options = {}) {
 
 // 到價判斷比較的是交易所時間，不能直接相信裝置時鐘。回應的 Date 標頭只有整秒，
 // 加上往返時間得到「伺服器減裝置」的可能範圍，多次回應取交集。範圍含 0 就視為準確，不做多餘校正。
-const CLOCK_TOLERANCE_MS = 2000; // 與 broker-stream.mjs 接受的未來成交一致
-let serverClock = null; // { low, high }
+let serverClock = null;
 
 function observeServerClock(header, sentAt, receivedAt) {
-  const served = Date.parse(header || "");
-  if (!Number.isFinite(served) || receivedAt < sentAt) return;
-  const low = served - receivedAt;
-  const high = served + 1000 - sentAt;
-  const next = serverClock && { low: Math.max(serverClock.low, low), high: Math.min(serverClock.high, high) };
-  // 沒有交集表示某一端的時鐘剛被調整，舊範圍不能再用。
-  serverClock = next && next.low <= next.high ? next : { low, high };
+  serverClock = Stock1Quotes.clockBounds(serverClock, header, sentAt, receivedAt);
 }
 
 function serverClockOffset() {
-  return serverClock ? Math.min(serverClock.high, Math.max(serverClock.low, 0)) : 0;
+  return Stock1Quotes.clockOffset(serverClock);
 }
+
 
 function marketNow() {
   return Date.now() + serverClockOffset();
@@ -2824,22 +2810,6 @@ function alertDirection(alert) {
   return alert.op === "<=" ? "跌到" : "漲到";
 }
 
-// 只在本頁記住上一筆，啟動、換帳號、掉線或資料斷層後重新取樣。
-function alertObservation(alert, stock, stamp, price, now) {
-  const down = alert.op === "<=";
-  const hit = down ? price <= alert.price : price >= alert.price;
-  const source = stock.priceOrigin || stock.sourceKind || "unknown";
-  // 容許的時鐘誤差內，報價可能略晚於 now。伺服器不收觸發早於報價的紀錄。
-  const detail = { triggeredAt: new Date(Math.max(now, stamp.ms)).toISOString(), price, quotedAt: new Date(stamp.ms).toISOString(), source };
-  if (!alert.cross) return hit ? detail : null;
-  const key = JSON.stringify([alert.createdAt, alert.code, alert.op, alert.price, stamp.day, source, stock.source, getSelectedSource()]);
-  const prior = crossSamples.get(alert.id);
-  if (prior?.key === key && stamp.ms <= prior.ms) return null;
-  crossSamples.set(alert.id, { key, ms: stamp.ms, price, observed: now });
-  if (!hit || prior?.key !== key || now - prior.observed > 60000 || stamp.ms - prior.ms > 60000
-    || now - prior.ms > Stock1Risk.QUOTE_TOLERANCE_MS || (down ? prior.price <= alert.price : prior.price >= alert.price)) return null;
-  return { ...detail, fromPrice: prior.price, fromQuotedAt: new Date(prior.ms).toISOString() };
-}
 
 function alertHistory(alert) {
   const history = alert.history || [];
@@ -2882,19 +2852,14 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null
       continue;
     }
     const stock = trade || byCode.get(alert.code);
-    // 成交價要走 positivePriceOrNull：Number(null)===0 會讓「無報價」的檔位通過門檻，
-    // 於是任何跌破提醒都會用「現價 0」立刻誤觸發並自我標記已觸發，真正到價時反而不再提醒。
-    const price = positivePriceOrNull(stock?.price);
-    const stamp = Stock1Risk.quoteStamp(stock?.asOf);
-    const created = Date.parse(alert.createdAt);
-    if (!stock || price === null || stock.priceStale || (!trade && nonTradePrice(stock))
-      || quoteTimeWarning(stamp, now) || !Number.isFinite(created) || stamp.ms < created) {
-      crossSamples.delete(alert.id);
-      continue;
-    }
-    const record = alertObservation(alert, stock, stamp, price, now);
+    const { sample, record } = Stock1Quotes.evaluateAlert({
+      alert, stock, prior: crossSamples.get(alert.id), now,
+      selectedSource: getSelectedSource(), trade: Boolean(trade)
+    });
+    if (sample) crossSamples.set(alert.id, sample);
+    else crossSamples.delete(alert.id);
     if (!record) continue;
-    crossSamples.delete(alert.id);
+    const { price } = record;
     alert.history = [record, ...alertHistory(alert)].slice(0, 10);
     alert.triggeredAt = record.triggeredAt;
     alert.active = false;
@@ -5304,25 +5269,10 @@ function removeSelectedWatchStocks() {
 }
 
 // priceOrigin 保留實際取價欄位。舊版回應沒有此欄時沿用原有來源及時效檢查。
-function referencePrice(quote) {
-  return quote?.priceOrigin === "mis-pz" || quote?.priceOrigin === "mis-oz";
-}
-
-function nonTradePrice(quote) {
-  return Boolean(quote?.quoteMissing || (quote?.priceOrigin && !["mis-z", "broker-last"].includes(quote.priceOrigin))
-    || /^Yahoo/.test(quote?.source || ""));
-}
-
-// 重疊的請求、伺服器重啟或備援來源都可能送來較舊的報價。只比較同一種來源，使用者切換來源時照常更新。
 function olderQuote(stock, quote) {
-  if (positivePriceOrNull(stock.price) === null || positivePriceOrNull(quote.price) === null) return false;
-  const prior = Stock1Risk.quoteStamp(stock.asOf);
-  const next = Stock1Risk.quoteStamp(quote.asOf);
-  if (!prior?.timed || !next || quoteTimeWarning(prior, marketNow()) === "時間異常") return false;
-  if (quote.sourceKind === "daily-close") return stock.sourceKind === "realtime" && next.day < prior.day;
-  return quote.sourceKind === stock.sourceKind && ["realtime", "broker-realtime"].includes(quote.sourceKind)
-    && next.timed && next.ms < prior.ms;
+  return Stock1Quotes.olderQuote(stock, quote, marketNow());
 }
+
 
 function mergeOfficialQuote(stock, quote) {
   if (!stock || !quote || olderQuote(stock, quote)) return;
@@ -6697,13 +6647,7 @@ function refreshSupplementalMarketData({ force = false, liveUpdate = false } = {
 function eligibleAlertQuoteCodes(quotes) {
   const today = getTaiwanClockParts().isoDate;
   return new Set((quotes || [])
-    .filter((quote) => {
-      const asOfDate = Stock1Risk.quoteStamp(quote?.asOf)?.day;
-      return ["realtime", "broker-realtime"].includes(quote?.sourceKind)
-        && !nonTradePrice(quote) && quote?.priceStale !== true
-        && positivePriceOrNull(quote?.price) !== null
-        && asOfDate === today;
-    })
+    .filter((quote) => Stock1Quotes.eligibleSnapshot(quote, today))
     .map((quote) => normalizeStockCodeInput(quote.code))
     .filter(Boolean));
 }
@@ -12485,9 +12429,10 @@ function renderPriceAlertBox(stock) {
 
 // 沿用庫存風險的時間容許值。報價時間較早也可能只是這段時間沒有新成交。
 function quoteTimeWarning(stamp, nowMs) {
-  if (!stamp?.timed) return "時間不明";
-  if (stamp.ms > nowMs + CLOCK_TOLERANCE_MS) return "時間異常";
-  return nowMs - stamp.ms > Stock1Risk.QUOTE_TOLERANCE_MS ? "舊報價" : "";
+  const issue = Stock1Quotes.quoteIssue(stamp, nowMs);
+  if (issue === "ahead") return "時間異常";
+  if (issue === "late") return "舊報價";
+  return issue ? "時間不明" : "";
 }
 
 // 時鐘讓提醒暫停或經過校正時要說出來，否則畫面看起來只像還沒到價。
@@ -12723,7 +12668,7 @@ function startBrokerTape() {
       try { msg = JSON.parse(event.data); } catch { return fail(); }
       if (msg?.kind === "heartbeat" && ready) {
         arm();
-        if (!tape.blocked && tape.last && marketNow() - tape.last > 30000) status.textContent = "已訂閱 · 超過 30 秒無新成交";
+        if (!tape.blocked && tape.last && marketNow() - tape.last > Stock1Quotes.TRADE_MAX_AGE_MS) status.textContent = "已訂閱 · 超過 30 秒無新成交";
         return;
       }
       if (!msg || msg.code !== code) return fail();
@@ -12740,8 +12685,8 @@ function startBrokerTape() {
       const ms = Math.floor(msg.time / 1000);
       const now = marketNow();
       if (ms < tape.last || getTaiwanClockParts(new Date(ms)).isoDate !== getTaiwanClockParts(new Date(now)).isoDate) return;
-      if (ms > now + CLOCK_TOLERANCE_MS) return pause("成交時間比裝置時鐘快");
-      if (now - ms > 30000) return pause("");
+      const issue = Stock1Quotes.timeIssue(ms, now, Stock1Quotes.TRADE_MAX_AGE_MS);
+      if (issue) return pause(issue === "ahead" ? "成交時間比裝置時鐘快" : "");
       arm();
       tape.last = ms;
       tape.blocked = false;

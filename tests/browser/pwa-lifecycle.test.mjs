@@ -10,7 +10,12 @@ test('A 安裝後 B 資產失敗仍可重開 A，重試 B 不清舊分頁計畫�
     const page = await f.newPage();
     await waitForController(page);
     assert.equal(await page.evaluate(() => APP_SHELL_VERSION), 'stock1-shell-test-a');
-    assert.equal(await page.evaluate(async () => (await (await caches.open('stock1-shell-test-a')).keys()).length), 11);
+    const assets = await page.evaluate(async () => {
+      const cache = await caches.open('stock1-shell-test-a');
+      return (await cache.keys()).map(request => new URL(request.url).pathname);
+    });
+    assert.equal(assets.length, 12);
+    assert.ok(assets.includes('/quote-alert-core.js'));
     await page.evaluate(() => { window.__originalController = navigator.serviceWorker.controller; window.__documentToken = 'keep-plan'; });
     await visibleNav(page, 'strategy').click();
     await page.locator('.swing-open').first().click();
@@ -102,6 +107,7 @@ test('離線關閉全部分頁後以 query 重開外殼，行情 API 失敗可�
     });
     assert.equal(asset.ok, true);
     assert.match(asset.text, /Stock1Risk/);
+    assert.equal(await offline.evaluate(() => typeof window.Stock1Quotes?.evaluateAlert), 'function');
     assert.deepEqual(f.externalRequests, []);
     await f.capture('pwa-offline-success');
   } catch (error) { await f.capture('pwa-offline-failure'); throw error; }

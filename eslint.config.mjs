@@ -36,11 +36,11 @@ export default [
     rules: baseRules,
   },
   {
-    files: ["app.js", "portfolio-risk.js", "demo/*.js"],
+    files: ["app.js", "portfolio-risk.js", "quote-alert-core.js", "demo/*.js"],
     languageOptions: {
       ecmaVersion: 2025,
       sourceType: "script",
-      globals: { ...globals.browser, lucide: "readonly", Stock1Risk: "readonly" },
+      globals: { ...globals.browser, lucide: "readonly", Stock1Risk: "readonly", Stock1Quotes: "readonly" },
     },
     rules: baseRules,
   },
