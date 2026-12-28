@@ -4221,10 +4221,7 @@ function renderMissingCorporateActions() {
 
 const holdingsPlanRiskState = { loadAttempted: false, loading: false, error: '', alertPct: null };
 function buildHoldingsPlanRisk(asOf = new Date().toISOString()) {
-  const positions = (tradesState.portfolio?.holdings || []).map(holding => {
-    const markets = new Set(tradesState.records.filter(record => record.code === holding.code && ['TWSE', 'TPEx'].includes(record.market)).map(record => record.market));
-    return { ...holding, exchange: markets.size === 1 ? [...markets][0] : null, marketConflict: markets.size > 1 };
-  });
+  const positions = Stock1Risk.positionsFromLedger(tradesState.portfolio?.holdings || [], tradesState.records);
   const quotes = stocks.map(stock => ({ ...(stock.riskQuote || { code: stock.code, price: null }), industry: stock.industry || null }));
   return Stock1Risk.calculatePortfolioPlanRisk({ positions, plans: tradePlansState.loaded ? tradePlansState.plans : [], quotes,
     capitalBasis: positionSizingState.capital, costPolicy: { basis: 'gross-mark-to-stop' }, asOf, session: marketSessionState.stock });
@@ -7647,15 +7644,13 @@ function saveDiscipline({ monthLossLimit, maxConsecutiveLosses }) {
   }
 }
 function evaluateDiscipline(card = tradesState.scorecard) {
-  if (!card?.overall) return { breaches: [], month: null, streak: 0 };
-  const today = taipeiTodayCompact();
-  const month = (card.months || []).find((item) => item.key === today.slice(0, 6)) || null;
-  const streak = Number(card.overall.currentLossStreak) || 0;
+  const { month, streak, monthLossReached, streakReached } =
+    Stock1Risk.evaluateLossLimits(card, disciplineState, taipeiTodayCompact());
   const breaches = [];
-  if (disciplineState.monthLossLimit > 0 && month && month.realizedPnl <= -disciplineState.monthLossLimit) {
+  if (monthLossReached) {
     breaches.push({ kind: "monthLoss", text: `本月已實現 ${formatMoney(month.realizedPnl, { signed: true })}，已到你設的本月虧損上限 ${formatMoney(disciplineState.monthLossLimit)}：這個月不再開新倉` });
   }
-  if (disciplineState.maxConsecutiveLosses > 0 && streak >= disciplineState.maxConsecutiveLosses) {
+  if (streakReached) {
     breaches.push({ kind: "streak", text: `已連虧 ${streak} 筆，達到你設的停手線 ${disciplineState.maxConsecutiveLosses} 筆：先停一天，回頭看檢討再進場` });
   }
   return { breaches, month, streak };

@@ -40,6 +40,29 @@
     if (!officialClose && !(live && stamp.timed)) return fail('quote-source-unknown');
     return { valid: true, quoteAsOf: quote.asOf, quoteMode: officialClose ? 'close' : 'last-trade', recency: stamp.day === now.day && trading === true && minute > 815 ? 'same-day' : 'unknown' };
   }
+  function positionsFromLedger(holdings, records) {
+    const marketsByCode = new Map();
+    for (const record of records) {
+      if (!market(record.market)) continue;
+      if (!marketsByCode.has(record.code)) marketsByCode.set(record.code, new Set());
+      marketsByCode.get(record.code).add(record.market);
+    }
+    return holdings.map(holding => {
+      const markets = marketsByCode.get(holding.code);
+      return { ...holding, exchange: markets?.size === 1 ? [...markets][0] : null, marketConflict: markets?.size > 1 };
+    });
+  }
+
+  function evaluateLossLimits(card, limits, today) {
+    const month = card?.overall ? (card.months || []).find(item => item.key === today.slice(0, 6)) || null : null;
+    const streak = Number(card?.overall?.currentLossStreak) || 0;
+    return {
+      month, streak,
+      monthLossReached: limits.monthLossLimit > 0 && month !== null && month.realizedPnl <= -limits.monthLossLimit,
+      streakReached: limits.maxConsecutiveLosses > 0 && streak >= limits.maxConsecutiveLosses,
+    };
+  }
+
   function calculatePortfolioPlanRisk({ positions = [], plans = [], quotes = [], capitalBasis, costPolicy, asOf, session, quoteToleranceMs } = {}) {
     const snapshot = quoteStamp(asOf), day = snapshot?.day;
     const grouped = new Map();
@@ -200,5 +223,5 @@
     const shares = low * unitShares;
     return { shares, lots: Math.floor(shares / 1000), unitShares, budget, requiredCash: cash(shares), buyFee: buyFee(shares), initialRiskCash: initialRisk(shares), cashChecked: availableCash !== null, availableCash, costBasis: 'round-trip-0.471pct-plus-buy-fee-excess' };
   }
-  root.Stock1Risk = Object.freeze({ valueHoldings, positionSizeLots, ROUND_TRIP_COST_PCT, calculatePortfolioPlanRisk, calculateNewPositionSize, portfolioQuoteEvidence, quoteStamp, QUOTE_TOLERANCE_MS });
+  root.Stock1Risk = Object.freeze({ positionsFromLedger, evaluateLossLimits, valueHoldings, positionSizeLots, ROUND_TRIP_COST_PCT, calculatePortfolioPlanRisk, calculateNewPositionSize, portfolioQuoteEvidence, quoteStamp, QUOTE_TOLERANCE_MS });
 })(globalThis);

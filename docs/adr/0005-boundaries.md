@@ -27,13 +27,13 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L2771-L2778)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L2492-L2499)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
 ## 第二階段實作
 
-[renderRows](../../app.js#L8919) 在同一個時間點產生整批顯示資料。只有盤中選股頁的背景更新嘗試增量寫入。渲染引擎以股票代號對應舊列，各實例的 WeakMap 只記住自己建立的節點。代號重複或缺少對應快取時，呼叫端使用相同模板整表重畫。
+[renderRows](../../app.js#L8914) 在同一個時間點產生整批顯示資料。只有盤中選股頁的背景更新嘗試增量寫入。渲染引擎以股票代號對應舊列，各實例的 WeakMap 只記住自己建立的節點。代號重複或缺少對應快取時，呼叫端使用相同模板整表重畫。
 
 [行情實驗室](../../demo/lab-model.mjs) 與正式頁面共用最長遞增子序列演算法。實驗室使用精簡列，時間數字不能直接套用到完整頁面。[獨立測試](../../tests/frontend/quote-renderer.test.mjs) 用另一種演算法核對最多七列的排列，並檢查新增列、快取隔離與重複代號。
 
@@ -71,9 +71,18 @@
 
 [可手算的案例](../../tests/backend/portfolio-accounting.test.mjs)以 220,060 元買進 2,000 股，賣出 500 股的淨收入為 64,775 元。結轉成本 55,015 元，已實現損益 9,760 元，剩餘成本 165,045 元。配股及應收股利另行核對。
 
+## 第八階段實作
+
+[交易計畫](../../trade-plans.mjs)的日常保存與備份還原共用[狀態轉換規則](../../trade-plan-policy.mjs)。草稿可以取消或啟用，已啟用的計畫可以移動停損、結案或取消。結案後仍能補寫[成交檢討](../../trade-review.mjs)，但不能回頭修改進場條件。
+
+以[部分成交案例](../../tests/backend/trade-plan-engine.test.mjs)為例，計畫進場價 100 元、停損 95 元、數量 1,000 股。首次啟用的價差風險為 5,000 元。後來只關聯 400 股成交，成交價 100 元，對應的原始風險為 2,000 元。即使把停損移到 101 元，這兩筆歷史數字也不變。當前持股回落至停損價的情境由[風險模組](../../portfolio-risk.js)另外估算。
+
+如果來源成交被刪除或更正，檢討頁保留原始快照並標示失效，現金差額只計入仍有效的分配。缺少股利與公司行動的完整證據時，計畫報酬與淨 R 維持未知。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/trade-plan-engine.test.mjs tests/backend/trade-plan-links.test.mjs tests/backend/trade-plans-portability.test.mjs tests/frontend/discipline-tax.test.mjs
 node --test tests/backend/portfolio-accounting.test.mjs tests/backend/trades-v2.test.mjs tests/backend/portfolio-plan-risk.test.mjs tests/frontend/holdings-render.test.mjs
 node --test tests/backend/strategy-engines.test.mjs tests/backend/technical-back-adjust.test.mjs tests/backend/overnight-engine.test.mjs tests/backend/picks-swing.test.mjs
 node --test tests/backend/quote-providers.test.mjs tests/backend/mis-budget.test.mjs

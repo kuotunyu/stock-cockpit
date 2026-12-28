@@ -174,6 +174,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 重現部分成交、移動停損、成交更正和備份還原
+node --test tests/backend/trade-plan-engine.test.mjs
+
 # 用兩筆買進、一次部分賣出，核對庫存成本、已實現損益與交割款
 node --test tests/backend/portfolio-accounting.test.mjs
 
