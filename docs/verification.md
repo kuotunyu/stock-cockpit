@@ -1,6 +1,6 @@
 # 驗證模型、證據與保存
 
-執行 `node --test tests/backend/forward-verification.test.mjs` 可在不啟動伺服器的情況下，檢查[開盤時間邊界](../forward-verification.mjs#L34)、[發布與重送](../forward-verification.mjs#L591)和[跨月基準期間](../forward-verification.mjs#L116)。
+執行 `node --test tests/backend/forward-verification.test.mjs` 可在不啟動伺服器的情況下，檢查[開盤時間邊界](../forward-verification.mjs#L35)、[發布與重送](../forward-verification.mjs#L592)和[跨月基準期間](../forward-verification.mjs#L117)。
 
 維護者可用 `node scripts/verification-diagnostics.mjs --o08` 執行離線合成診斷：比較相同候選池的 raw／packed／mixed 與 pending、個人計畫，重複量原子保存、同時查詢、摘要、記憶體及 Chromium renderer。先登記機器、資料規模、採樣次數和比較預算；暖樣本至少 50 筆才報描述性 p95，冷啟動個別列示。命令只建立隔離 temp 資料與臨時埠，詳細量測定義及限制見 [測試指南](../tests/README.md)。這些資料不能證明目前 UI 已慢，也不能換算成正式保存年限或 SQLite 遷移理由；超出事前預算時，先提出有明確範圍、資料遷移與回復契約的下一步。
 

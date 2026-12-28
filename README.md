@@ -174,6 +174,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 檢查除權息還原、指標暖機、候選池和同分排序
+node --test tests/backend/strategy-engines.test.mjs
+
 # 離線重現行情亂序、跨日缺價和多人共用查詢額度
 node --test tests/backend/quote-providers.test.mjs tests/backend/mis-budget.test.mjs
 

@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4045-L4052)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4059-L4066)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -57,9 +57,16 @@
 
 伺服器保留憑證讀取、SDK 連線管理與官方收盤資料載入。測試可以另建獨立實例，注入固定時鐘及合成回應，重現亂序和跨日情境。
 
+## 第六階段實作
+
+[價格還原](../../price-adjustments.mjs)透過伺服器傳入的查詢函式讀取公司行動證據。同一輪計算只解析一次，調整價格與標示事件共用同一份結果。[技術分析](../../technical-analysis.mjs)先還原日 K，再彙整週 K 和月 K。例如週一收 100、週二除息後收 90，若還原因子是 0.9，週一的 100 會先調整為 90。先彙整就會把兩種價格基準混在同一根 K 線。
+
+兩套策略共用指標與還原規則，分開決定誰能入選。[隔日沖](../../overnight-strategy.mjs)按分群排名，同分看漲跌幅。[波段雷達](../../swing-strategy.mjs)先篩淨盈虧比，再按場景排名，同分看計畫的毛盈虧比。兩者都不負責網路查詢或寫入正式清單，資料不完整時仍由伺服器檢查發布條件。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/strategy-engines.test.mjs tests/backend/technical-back-adjust.test.mjs tests/backend/overnight-engine.test.mjs tests/backend/picks-swing.test.mjs
 node --test tests/backend/quote-providers.test.mjs tests/backend/mis-budget.test.mjs
 node --test tests/backend/forward-verification.test.mjs tests/backend/verification-publication.test.mjs tests/backend/verification-benchmark-calendar.test.mjs
 node --test tests/backend/persistence-engine.test.mjs tests/backend/atomic-write.test.mjs tests/backend/instance-lock.test.mjs tests/backend/write-confirmation.test.mjs

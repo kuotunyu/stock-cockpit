@@ -1,3 +1,4 @@
+import { CORPORATE_ACTION_RATIO_TOLERANCE } from "./price-adjustments.mjs";
 // 前向驗證只處理輸入資料與呼叫端提供的草稿，不開啟網路、不寫檔。
 import {
   packCaptureOutcomes, readCaptureOutcomes, packCaptureCandidates, hasCaptureCandidates,
@@ -951,7 +952,6 @@ export function createForwardVerification({
   // 收平盤，仍會 low(95) <= stop(95) 記 loss −5%，而投資人同時領到 5 元現金股利）。
   // 這裡用「交易所官方昨收 ÷ 前一根實際收盤」推出調整比率，把 entry/stop/target 一起搬到
   // 事件後的價格尺度；resultPct 仍是還原座標價格觀察，現金持有結果另由 holdingOutcome 計算。
-  const CORPORATE_ACTION_RATIO_TOLERANCE = 0.002; // 0.2%：小於此視為捨入誤差，不動計畫價
 
   // 一個事件日的比率有**三種**結果，呼叫端必須分得開：
   //   quantified=true  ／ ratio 有值  → 算出來了，要把計畫價搬到事件後的尺度
