@@ -24,7 +24,7 @@
 - [1,000 檔同時改價](#一千檔同時改價)　排名固定時，畫面更新 p95 從 **339.2 降至 193.7 ms**。排名反轉時，結果反而慢了 26.9 ms。
 - [自選股儲存](#只改一檔自選股)　背景同時寫入時，壓縮已完成的驗證紀錄讓儲存 p95 從 **2,124.0 降至 107.4 ms**。
 
-[報價與提醒](#行情時效) · [選股驗證](#一次選股的兩份清單) · [效能實驗](#工程設計) · [離線重現](#離線重現) · [架構圖](docs/architecture.md#系統架構) · [部署與維護](docs/operations.md)
+[報價與提醒](#行情時效) · [選股驗證](#一次選股的兩份清單) · [故障復盤](docs/postmortems.md) · [效能實驗](#工程設計) · [離線重現](#離線重現) · [架構圖](docs/architecture.md#系統架構) · [部署與維護](docs/operations.md)
 
 ## 行情時效
 
@@ -100,6 +100,14 @@
 ## 工程設計
 
 前端用原生 JavaScript 與 Canvas，支援桌機、手機和 PWA。後端用 Node.js 原生 HTTP，部署在一台主機，由單一程序負責寫入 JSON。
+
+### Engineering Postmortems｜工程故障復盤
+
+10:00 成交 100 元。45 秒後，舊版 API 卻回傳了 09:40 的 95 元。**第二次請求成功了，報價時間卻倒退了 20 分鐘。**
+
+[備援行情倒退](docs/postmortems.md#fallback) · [跳空未進場卻記成 0%](docs/postmortems.md#gap) · [凌晨才失敗的測試](docs/postmortems.md#midnight) · [自選股儲存延遲](docs/postmortems.md#save)
+
+有完整 Git 歷史和測試依賴時，執行 `node scripts/replay-postmortems.mjs` 就能[重現前三組舊版失敗與修正結果](docs/postmortems.md#reproduce)。
 
 ### 一千檔同時改價
 

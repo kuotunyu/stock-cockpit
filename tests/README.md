@@ -58,6 +58,8 @@ Node 內建 `node --test`＋ `jsdom`（前端 DOM 測試）。使用 **Node 22.2
 
 ## 怎麼跑
 
+[工程故障復盤](../docs/postmortems.md#reproduce)可用 `node scripts/replay-postmortems.mjs` 重現三個歷史缺陷。需要完整 Git 歷史與已安裝的測試依賴。這支工具會在暫存目錄執行指定舊版程式，逐次核對斷言與通過數，獨立於不要求 Git 歷史的 `npm test`。
+
 ```powershell
 npm run lint          # ESLint：只開幾乎一定是 bug 的規則（未使用變數、未定義、finally 裡 return…），無風格規則；CI 也跑
 npm test              # 後端 + 前端（全離線、臨時埠，絕不碰 5174）

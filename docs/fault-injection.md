@@ -1,6 +1,6 @@
 # 金融資料故障實驗室
 
-[開啟實驗室](https://kuotunyu.github.io/stock-cockpit/replay/faults.html) · [返回 Market Replay](market-replay.md)
+[開啟實驗室](https://kuotunyu.github.io/stock-cockpit/replay/faults.html) · [返回 Market Replay](market-replay.md) · [查看備援行情倒退的歷史復盤](postmortems.md#fallback)
 
 ## 先試一秒之差
 
