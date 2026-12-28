@@ -234,3 +234,31 @@ test("整批收盤 fixtures 與正規化端對端一致（stockDayAllRow / tpexD
   assert.equal(p.price, 80.6);
   assert.equal(p.volumeLots, 10200);
 });
+
+test("MIS 價格逐層記錄實際取值欄位，缺價與收盤不混用", () => {
+  for (const [z,pz,oz,origin] of [["105","103","102","mis-z"],["-","103","102","mis-pz"],["-","-","102","mis-oz"],["-","-","-","missing"]]) {
+    const q = mod.normalizeMisQuote(misQuoteRow({code:"2330", z, pz, oz}), null);
+    assert.equal(q.priceOrigin, origin);
+  }
+  const close = mod.normalizeMisQuote(misQuoteRow({code:"2330"}),fallback);
+  assert.equal(close.priceOrigin,"daily-close");
+  assert.equal(close.price, fallback.price);
+});
+
+test("券商新價不搭配先前官方漲幅與量，缺券商價則完整保留備援來源", () => {
+  const q = mod.normalizeFubonQuote({symbol:"2330",date:"20260703",lastPrice:80},fallback);
+  assert.deepEqual([q.priceOrigin,q.change,q.changePct,q.volumeLots,q.high],["broker-last",null,null,null,null]);
+  const ref = mod.normalizeFubonQuote({symbol:"2330",changePercent:9}, {...fallback,sourceKind:"realtime",priceOrigin:"mis-pz"});
+  assert.equal(ref.priceOrigin,"mis-pz");
+  assert.equal(ref.changePct,fallback.changePct);
+});
+
+test("同日缺價保留官方收盤的來源與日期，備援欄不能成為盤中驗證證據", () => {
+  const daily = mod.normalizeDailyTwse({Code:"2330",Date:"1150702",ClosingPrice:"99",Change:"1",TradeVolume:"--"});
+  const row = {c:"2330",d:"20260702",t:"13:32:00",z:"-",o:"98",h:"100",l:"97"};
+  const close = mod.normalizeMisQuote(row,daily);
+  assert.deepEqual([close.asOf,close.source,close.volumeLots],["2026/07/02","TWSE OpenAPI",null]);
+  assert.equal(mod.normalizeMisQuote({...row,pz:"99"},daily).officialIntraday.current,null);
+  assert.equal(mod.normalizeDailyTpex({TradingShares:"0"}).volumeLots,0);
+  assert.equal(mod.normalizeDailyTpex({TradingShares:"-"}).volumeLots,null);
+});

@@ -44,18 +44,18 @@ test("mergeOfficialQuote：白名單全欄位都要複製到 stock（含 priceSt
   assert.deepEqual(s.spark.slice(-1), [101], "現價要接進走勢序列");
 });
 
-test("mergeOfficialQuote：缺漲跌幅→不動 change；價格非數→不動價與 spark；stale 旗標要跟著更新", () => {
+test("mergeOfficialQuote：缺漲跌幅→不動 change；價格非數→保留整筆快照，標記本輪缺價", () => {
   const s = JSON.parse(app.evalIn(`(() => {
     const s = { code: "2330", price: 100, change: 2, changeText: "▲2.00%", signal: "red", spark: [100], strategies: [], groups: [] };
     mergeOfficialQuote(s, { name: "台積電", price: "no-a-number", priceStale: true });
     return JSON.stringify(s);
   })()`));
   assert.equal(s.price, 100, "壞價格不能蓋掉好價格");
-  assert.equal(s.riskQuote.price, null, 'retained display price must not become the latest risk quote');
+  assert.equal(s.riskQuote.price, null, "前次顯示價格不可成為新風險估值");
   assert.deepEqual(s.spark, [100]);
   assert.equal(s.change, 2, "沒給 changePct 就不動漲跌");
-  assert.equal(s.priceStale, true);
-  assert.equal(s.dividend, null, "quote 沒帶 dividend → 明確歸 null（不殘留舊旗標）");
+  assert.equal(s.quoteMissing, true);
+  assert.notEqual(s.priceStale, true, "無有效收盤價不可將前次報價改標收盤");
 });
 
 test("mergeOfficialQuote：null／0 價格與 nullable 指標不得被 Number() 捏造成 0", () => {
@@ -78,7 +78,7 @@ test("mergeOfficialQuote：null／0 價格與 nullable 指標不得被 Number() 
   assert.equal(app.evalIn(`formatSignedPercent(null)`), "--", "missing percent must not become a fake 0.00%");
   assert.equal(app.evalIn(`formatSignedPrice(null)`), "--", "missing change must not become a fake zero");
   assert.match(result.row, /quote-value positive is-stale/);
-  assert.match(result.row, /quote-kind">收盤/);
+  assert.match(result.row, /quote-kind">缺價/);
   assert.match(result.row, />27\.35</);
   assert.match(result.row, /kbar red/);
   assert.match(result.row, /stroke="var\(--red\)"/);
@@ -159,4 +159,36 @@ test("formatTechnicalValue：整數不砍零（2150 不能變 215）；splitMetr
   assert.deepEqual(JSON.parse(run(`JSON.stringify(splitMetricText("漲幅 3.25%"))`)), { label: "漲幅", value: "3.25%" });
   assert.deepEqual(JSON.parse(run(`JSON.stringify(splitMetricText("收紅K"))`)), { label: "收紅K", value: "" });
   assert.deepEqual(JSON.parse(run(`JSON.stringify(splitMetricText("量比5 −1.2"))`)), { label: "量比5", value: "-1.2" }, "全形負號要轉半形");
+});
+
+test("缺價不刷新舊價的時間；後續缺漲跌與量時清空，僅用同筆昨收重算", () => {
+  const results = JSON.parse(app.evalIn(`(() => {
+    const s = { code: "2330", spark: [], strategies: [], groups: [] };
+    const base = ${JSON.stringify(FULL_QUOTE)};
+    mergeOfficialQuote(s, base);
+    mergeOfficialQuote(s, { ...base, price: null, asOf: "2026/07/02 13:31:00" });
+    const stale = [s.price, s.asOf, getQuoteDisplayContext(s).label, quoteRowView(s, "screener").status, s.riskQuote.price];
+    const next = {code:s.code, price:97, sourceKind:"realtime", high:null, low:null, unitLots:0};
+    mergeOfficialQuote(s, next);
+    const row = quoteRowView(s, "screener");
+    const partial = [s.change, row.quoteChange, row.high, row.low, row.unit, row.total, s.priceChange];
+    mergeOfficialQuote(s, {...next, previousClose:100});
+    return JSON.stringify({stale, partial, recovered:[s.priceChange, s.change, s.changeText, s.quoteMissing]});
+  })()`));
+  assert.deepEqual(results.stale, [101, FULL_QUOTE.asOf, "本輪缺價・前次報價", "缺價", null]);
+  assert.deepEqual(results.partial, [null, "--", "--", "--", "0", "--", null]);
+  assert.deepEqual(results.recovered, [-3,-3,"▼3.00%",false]);
+});
+
+test("MIS 備援價標示來源，不產生變價提示、風險估值與到價資格", () => {
+  for (const origin of ["mis-pz","mis-oz"]) {
+    const result = JSON.parse(app.evalIn(`(() => {
+      const q = { ...${JSON.stringify(FULL_QUOTE)}, code:"2330", priceOrigin:"${origin}", asOf:getTaiwanClockParts().isoDate.replaceAll("-","/")+" 10:00:00" };
+      const s = {code:q.code, spark:[98], groups:[], strategies:[]};
+      mergeOfficialQuote(s,q);
+      recordWatchRound([q],Stock1Risk.quoteStamp(q.asOf).ms);
+      return JSON.stringify([s.priceOrigin,quoteRowView(s,"screener").status,eligibleAlertQuoteCodes([q]).size,watchRound.size,s.riskQuote.price,s.spark]);
+    })()`));
+    assert.deepEqual(result, [origin, "參考價", 0, 0, null, [98]]);
+  }
 });

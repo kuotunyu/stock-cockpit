@@ -620,6 +620,7 @@ function stockMatchesTurnoverStrategy(stock, label) {
 }
 
 function stockMatchesStrategy(stock, label) {
+  if (stock.quoteMissing || referencePrice(stock)) return false;
   const meta = getStrategyMeta(label);
   const normalized = meta?.label || label;
   if (strategies.intraday.includes(normalized)) return stockMatchesIntradayStrategy(stock, normalized);
@@ -2800,7 +2801,7 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true } = {}) {
     // 成交價要走 positivePriceOrNull：Number(null)===0 會讓「無報價」的檔位通過門檻，
     // 於是任何跌破提醒都會用「現價 0」立刻誤觸發並自我標記已觸發，真正到價時反而不再提醒。
     const price = positivePriceOrNull(stock?.price);
-    if (!stock || price === null || stock.priceStale) continue;
+    if (!stock || price === null || stock.priceStale || nonTradePrice(stock)) continue;
     const stamp = Stock1Risk.quoteStamp(stock.asOf);
     const created = Date.parse(alert.createdAt);
     if (quoteTimeWarning(stamp, Date.now()) || !Number.isFinite(created) || stamp.ms < created) continue;
@@ -2922,6 +2923,7 @@ async function refreshBackgroundPriceAlerts() {
       if (existing) mergeOfficialQuote(existing, quote);
       else upsertStockFromQuote(quote);
     });
+    markMissingQuotes(batch, payload.quotes, byCode);
     // 刻意不動 dataState：這是「只抓幾檔」的部分更新，寫進去會讓資料可信度面板
     // 把幾檔講成整個市場的即時檔數，也會讓「最後更新時間」蓋掉真正的全市場時間。
     checkPriceAlerts(eligibleAlertQuoteCodes(payload.quotes), { renderNow: false });
@@ -4911,7 +4913,7 @@ function recordWatchRound(quotes, now = Date.now()) {
     for (const q of quotes) {
       const price = positivePriceOrNull(q.price);
       const stamp = Stock1Risk.quoteStamp(q.asOf);
-      if (price === null || q.priceStale || !["realtime", "broker-realtime"].includes(q.sourceKind)
+      if (price === null || q.priceStale || nonTradePrice(q) || !["realtime", "broker-realtime"].includes(q.sourceKind)
           || quoteTimeWarning(stamp, now)) continue;
       const prior = watchRound.get(q.code);
       const comparable = prior && prior.source === q.source && prior.kind === q.sourceKind
@@ -4928,6 +4930,9 @@ function quoteRoundStatus(stock, now, open) {
   const price = positivePriceOrNull(stock.price);
   const stamp = Stock1Risk.quoteStamp(stock.asOf);
   const unavailable = price === null || stock.riskQuote?.price === null;
+  if (referencePrice(stock) && !stock.quoteMissing) return { warning: "參考價" };
+  if (stock.priceOrigin === "yahoo" && !stock.quoteMissing) return { warning: "備援" };
+  if (stock.priceOrigin === "broker-close" && !stock.quoteMissing) return { warning: "收盤" };
   if (!open) return { warning: unavailable ? "缺價" : "" };
   if (networkOffline || awaitingReconnect || quoteMonitor.failures) return { warning: "待更新" };
   if (unavailable) return { warning: "缺價" };
@@ -5062,6 +5067,12 @@ function describeQuoteBatch(phase = getQuoteSessionPhase()) {
   const todayIso = getTaiwanClockParts().isoDate;
   // 收盤後但畫面上多數行情日不是今天（整批尚未更新），或根本沒有可核對的行情日：按最近行情標示，不冒稱今日收盤。
   const effective = phase === "after-close" && latestIso !== todayIso ? "stale-close" : phase;
+  if (dataState.hasOtherFallback && fallback && (effective === "open" || effective === "after-close")) {
+    const noun = effective === "open" ? "即時" : "今日收盤";
+    const summary = noun + " " + realtime + " 檔 / 備援或缺價 " + fallback + " 檔";
+    return { phase, noun, count: realtime, fallback, fallbackNoun: "備援或缺價", verb: effective === "open" ? "更新" : "取得",
+      dateLabel: "", statusCount: summary, sourceMeta: summary, trustDetail: summary, moreDetail: summary };
+  }
   if (effective === "open") {
     return {
       phase, noun: "即時", count: realtime, fallback, fallbackNoun: "收盤價", verb: "更新", dateLabel: "",
@@ -5198,51 +5209,65 @@ function removeSelectedWatchStocks() {
   return selectedCodes.length;
 }
 
+// priceOrigin 保留實際取價欄位。舊版回應沒有此欄時沿用原有來源及時效檢查。
+function referencePrice(quote) {
+  return quote?.priceOrigin === "mis-pz" || quote?.priceOrigin === "mis-oz";
+}
+
+function nonTradePrice(quote) {
+  return Boolean(quote?.quoteMissing || (quote?.priceOrigin && !["mis-z", "broker-last"].includes(quote.priceOrigin))
+    || /^Yahoo/.test(quote?.source || ""));
+}
+
 function mergeOfficialQuote(stock, quote) {
   if (!stock || !quote) return;
-  const latestPrice = positivePriceOrNull(quote.price);
-  // The display can retain an old price, but risk must use price and time from
-  // the same response. A missing price explicitly invalidates this risk snapshot.
-  stock.riskQuote = Object.freeze({ code: stock.code, price: latestPrice, exchange: quote.exchange,
+  const price = positivePriceOrNull(quote.price);
+  const reference = referencePrice(quote);
+  const riskPrice = nonTradePrice(quote) && quote.priceOrigin !== "daily-close" ? null : price;
+  stock.riskQuote = Object.freeze({ code: stock.code, price: riskPrice, exchange: quote.exchange,
     source: quote.source, sourceKind: quote.sourceKind, asOf: quote.asOf, priceStale: quote.priceStale === true, official: true });
-  if (latestPrice !== null) {
-    stock.price = latestPrice;
-    const lastSpark = stock.spark[stock.spark.length - 1];
-    if (lastSpark !== latestPrice) {
-      stock.spark = [...stock.spark.slice(-13), latestPrice];
-    }
+  stock.quoteMissing = price === null;
+  if (price === null && positivePriceOrNull(stock.price) !== null) {
+    // 整筆保留前次快照，絕不能將本輪的時間或來源套在舊價上。
+    return;
+  }
+  stock.price = price;
+  if (price !== null && !reference && stock.spark.at(-1) !== price) {
+    stock.spark = [...stock.spark.slice(-13), price];
   }
   if (quote.name) stock.name = quote.name;
-  const changePct = finiteNumberOrNull(quote.changePct);
-  if (changePct !== null) {
-    stock.change = changePct;
-    stock.changeText = formatSignedPercent(stock.change);
-    stock.signal = signalFromChange(stock.change);
-  }
-  const unitLots = finiteNumberOrNull(quote.unitLots);
-  if (unitLots !== null) {
-    stock.unit = unitLots;
-  }
-  const volumeLots = finiteNumberOrNull(quote.volumeLots);
-  if (volumeLots !== null) {
-    stock.total = volumeLots;
-  }
-  const turnoverPct = finiteNumberOrNull(quote.turnoverPct);
-  if (turnoverPct !== null) {
-    stock.turnover = turnoverPct;
-  }
+  const previous = positivePriceOrNull(quote.previousClose);
+  const delta = price !== null && previous !== null ? price - previous : null;
+  stock.priceChange = price === null ? null : (finiteNumberOrNull(quote.change) ?? delta);
+  stock.change = price === null ? null : finiteNumberOrNull(quote.changePct)
+    ?? (delta !== null ? delta / previous * 100 : null);
+  stock.changeText = formatSignedPercent(stock.change);
+  stock.signal = signalFromChange(stock.change);
+  stock.unit = finiteNumberOrNull(quote.unitLots);
+  stock.total = finiteNumberOrNull(quote.volumeLots);
+  stock.turnover = finiteNumberOrNull(quote.turnoverPct);
   stock.official = true;
   stock.source = quote.source;
   stock.sourceKind = quote.sourceKind;
+  stock.priceOrigin = quote.priceOrigin || null;
   stock.exchange = quote.exchange;
-  stock.asOf = quote.asOf;
-  stock.open = quote.open;
-  stock.high = quote.high;
-  stock.low = quote.low;
-  stock.previousClose = quote.previousClose;
-  stock.priceChange = quote.change;
-  stock.priceStale = quote.priceStale === true; // 即時無成交價、價格退回收盤時為 true
-  stock.dividend = quote.dividend || null; // 除息旗標 {exDate, kind, cash, isToday, daysUntil}（冷啟動首輪可能為 null）
+  stock.asOf = price !== null ? quote.asOf : "";
+  stock.open = positivePriceOrNull(quote.open);
+  stock.high = positivePriceOrNull(quote.high);
+  stock.low = positivePriceOrNull(quote.low);
+  stock.previousClose = previous;
+  stock.corporateActionBaseline = quote.corporateActionBaseline === true;
+  stock.priceStale = quote.priceStale === true;
+  stock.dividend = quote.dividend || null;
+}
+
+// 成功回傳但缺列的個股也須失效。未請求的股票與策略訊號維持原樣。
+function markMissingQuotes(codes, quotes, byCode) {
+  const returned = new Set(quotes.map(q => q.code));
+  for (const code of codes) {
+    const stock = byCode.get(code);
+    if (!returned.has(code) && stock && isQuoteBackedStock(stock)) mergeOfficialQuote(stock, { code });
+  }
 }
 
 function isQuoteBackedStock(stock) {
@@ -5255,6 +5280,7 @@ async function syncOfficialQuotesForCodes(codes) {
   const payload = await fetchApi(`/api/quotes?codes=${encodeURIComponent(cleanCodes.join(","))}&source=official`);
   const quotes = Array.isArray(payload.quotes) ? payload.quotes : [];
   quotes.forEach(upsertStockFromQuote);
+  if (payload.ok && Array.isArray(payload.quotes)) markMissingQuotes(cleanCodes, quotes, new Map(stocks.map(s => [s.code,s])));
   return quotes;
 }
 
@@ -5314,7 +5340,7 @@ function upsertStockFromQuote(quote) {
     const turnoverPct = finiteNumberOrNull(quote.turnoverPct);
     // 只用時間順序確定的三個點（昨收→開盤→現價）當走勢圖起點；
     // 把最高/最低塞進序列會畫出沒發生過的價格路徑。
-    const seedSpark = [previousClose, open, price].filter((value) => value !== null);
+    const seedSpark = [previousClose, open, referencePrice(quote) ? null : price].filter((value) => value !== null);
     stock = {
       code: quote.code,
       name: quote.name || quote.code,
@@ -5333,7 +5359,7 @@ function upsertStockFromQuote(quote) {
       avgVol: null,
       groups: ["watch"],
       strategies: ["官方查詢"],
-      spark: seedSpark.length >= 2 ? seedSpark : price !== null ? [price, price] : [],
+      spark: seedSpark.length >= 2 ? seedSpark : price !== null && !referencePrice(quote) ? [price, price] : [],
     };
     stocks.push(stock);
   }
@@ -6541,7 +6567,7 @@ function eligibleAlertQuoteCodes(quotes) {
     .filter((quote) => {
       const asOfDate = Stock1Risk.quoteStamp(quote?.asOf)?.day;
       return ["realtime", "broker-realtime"].includes(quote?.sourceKind)
-        && quote?.priceStale !== true
+        && !nonTradePrice(quote) && quote?.priceStale !== true
         && positivePriceOrNull(quote?.price) !== null
         && asOfDate === today;
     })
@@ -6590,6 +6616,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
         upsertStockFromQuote(quote);
       }
     });
+    markMissingQuotes(trackedCodes, quotes, byCode);
     recordQuoteRound(monitor, quotes, trackedCodes, elapsed);
     if (monitor === quoteMonitor) recordWatchRound(quotes);
     dataState.mode = payloads[0]?.sourceKey || source;
@@ -6597,6 +6624,7 @@ async function loadMarketData({ notify = false, renderNow = true } = {}) {
     dataState.source = [...new Set(payloads.map((payload) => payload.source).filter(Boolean))].join(" + ") || getSelectedSourceLabel();
     dataState.lastUpdated = formatLocalTime(payloads.map((payload) => payload.generatedAt).filter(Boolean).sort().at(-1));
     dataState.quoteCount = quotes.length;
+    dataState.hasOtherFallback = quotes.some(q => q.priceOrigin && !["daily-close", "mis-z", "broker-last"].includes(q.priceOrigin));
     dataState.realtimeCount = payloads.reduce((sum, payload) => sum + (Number(payload.realtimeCount) || 0), 0);
     dataState.fallbackCount = payloads.reduce((sum, payload) => sum + (Number(payload.fallbackCount) || 0), 0);
     dataState.warnings = [...new Set(payloads.flatMap((payload) => payload.warnings || []).filter(Boolean))];
@@ -6783,6 +6811,9 @@ function upsertStockFromPick(pick) {
   stock.official = true;
   stock.source = pick.source;
   stock.sourceKind = "overnight-signal";
+  stock.quoteMissing = false;
+  stock.priceOrigin = null;
+  stock.corporateActionBaseline = false;
   stock.exchange = pick.exchange;
   stock.asOf = pick.asOf;
   stock.open = null;
@@ -8697,11 +8728,12 @@ function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSess
   const notes = [insight?.delta ? "本輪 " + formatSignedPrice(insight.delta) : "",
     near ? near.direction + " " + formatQuotePrice(near.target) + " 差 " + formatQuotePrice(near.gap) : ""].filter(Boolean);
   const reason = notes.length ? notes.join(" · ") : getStockReason(stock, screen);
-  const sparkValues = (stock.spark || []).map(Number).filter(Number.isFinite);
-  const dayHigh = Number.isFinite(Number(stock.high)) ? Number(stock.high) : (sparkValues.length ? Math.max(...sparkValues) : null);
-  const dayLow = Number.isFinite(Number(stock.low)) ? Number(stock.low) : (sparkValues.length ? Math.min(...sparkValues) : null);
+  const dayHigh = positivePriceOrNull(stock.high);
+  const dayLow = positivePriceOrNull(stock.low);
   const hasAlert = alertsForCode(stock.code).some((alert) => alert.active);
-  const status = stock.priceStale || stock.sourceKind === "daily-close" ? "收盤"
+  const status = stock.quoteMissing ? "缺價" : referencePrice(stock) ? "參考價"
+    : stock.priceOrigin === "yahoo" ? "備援"
+    : stock.priceStale || stock.sourceKind === "daily-close" || stock.priceOrigin === "broker-close" ? "收盤"
     : insight?.warning || (open && ["realtime", "broker-realtime"].includes(stock.sourceKind)
       ? quoteTimeWarning(Stock1Risk.quoteStamp(stock.asOf), now) || (/^Yahoo/.test(stock.source) ? "備援" : "")
       : "");
@@ -8712,13 +8744,13 @@ function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSess
     code: stock.code, name: stock.name, selected: stock.code === state.selectedCode ? "is-selected" : "",
     hasAlert, status, badge: renderSurveillanceBadge(stock.surveillance),
     label, reason, highlighted: Boolean(notes.length), kbarClass: `kbar ${kbarSignal}`,
-    quoteClass: `stock-cell quote-value ${movement} ${stock.priceStale ? "is-stale" : ""}`,
+    quoteClass: `stock-cell quote-value ${movement} ${stock.priceStale || nonTradePrice(stock) ? "is-stale" : ""}`,
     chipClass: `price-chip ${hotChip}`, price: formatQuotePrice(stock.price), quoteChange,
     high: formatOptionalNumber(dayHigh), low: formatOptionalNumber(dayLow),
     volumeClass: `stock-cell metric-stack ${movement}`,
     unit: formatOptionalNumber(stock.unit), total: formatOptionalNumber(stock.total),
     totalClass: stock.total > 5000 ? "flow-pill" : "",
-    turnover: stock.turnover ? `${formatNumber(stock.turnover)}%` : "--",
+    turnover: finiteNumberOrNull(stock.turnover) !== null ? `${formatNumber(stock.turnover)}%` : "--",
     avgVol: stock.avgVol ? formatNumber(stock.avgVol) : "--",
     ratioClass: stock.avgVol >= 1 ? movement : "",
     spark: sparklineGeometry(stock.spark, stock.change),
@@ -9496,7 +9528,7 @@ function drawDetailHistoryChart(context, stock, candles, width, height) {
   const step = (plotRight - left - 8) / Math.max(1, candles.length - 1);
   const candleWidth = Math.max(2, Math.min(8, step * 0.6));
   const prices = candles.flatMap((row) => [row.high, row.low]).filter(Number.isFinite);
-  const currentPrice = Number(stock.price);
+  const currentPrice = referencePrice(stock) ? null : positivePriceOrNull(stock.price);
   if (Number.isFinite(currentPrice)) prices.push(currentPrice);
   const min = Math.min(...prices) * 0.995;
   const max = Math.max(...prices) * 1.005;
@@ -9692,7 +9724,7 @@ function drawChart(stock) {
   context.moveTo(plotRight, lastY);
   context.lineTo(plotRight + 6, lastY);
   context.stroke();
-  drawRightLaneBadge(context, formatNumber(stock.price), plotRight + 8, lastY, {
+  drawRightLaneBadge(context, formatNumber(values.at(-1)), plotRight + 8, lastY, {
     background: "#686d73",
     color: "#ffffff",
     minY: chartTop + 4,
@@ -12265,7 +12297,7 @@ function renderPriceAlertBox(stock) {
       <strong>到價提醒</strong>
       <span class="alert-mode">${!authState.user ? "需登入" : broker ? "手動更新" : phase === "open" ? "前景約 10 秒查詢" : "等候開盤"}</span>
       <button type="button" class="alert-help-toggle" data-alert-help aria-expanded="${detailSheetState.alertHelpOpen ? "true" : "false"}" aria-label="到價提醒怎麼運作">ⓘ</button>
-      <small>${authState.user ? `${runtimeHint}。只採用提醒建立後、時間在兩分鐘內的報價。觸發一次即停。` : "登入後可建立到價提醒；提醒依帳號保存"}</small>
+      <small>${authState.user ? `${runtimeHint}。只採用提醒建立後、時間在兩分鐘內的成交報價。參考價、Yahoo 備援與收盤價不觸發。觸發一次即停。` : "登入後可建立到價提醒；提醒依帳號保存"}</small>
     </div>
     ${rows}
     ${authState.user ? `
@@ -12299,7 +12331,15 @@ function getQuoteDisplayContext(stock, now = new Date()) {
   const staleByDate = Boolean(realtimeSource && quoteDate && quoteDate !== today);
   const warning = realtimeSource && isTaiwanRegularSession(now) ? quoteTimeWarning(stamp, now.getTime()) : "";
   let label;
-  if (noLive) {
+  if (stock?.quoteMissing) {
+    label = positivePriceOrNull(stock.price) === null ? "本輪缺價" : "本輪缺價・前次報價";
+  } else if (referencePrice(stock)) {
+    label = "MIS 參考價" + (warning ? "・" + warning : "");
+  } else if (stock?.priceOrigin === "broker-close") {
+    label = "券商收盤價";
+  } else if (stock?.priceOrigin === "daily-close" && noLive) {
+    label = quoteDate ? `${compactDateLabel(quoteDate)} 收盤` : "最近收盤";
+  } else if (noLive) {
     label = isTaiwanRegularSession(now)
       ? "暫無即時成交・顯示昨收"
       : quoteDate
@@ -12326,7 +12366,7 @@ function getQuoteDisplayContext(stock, now = new Date()) {
       "technical-history": "歷史日K",
     }[sourceKind] || "官方資料";
   }
-  return { label, noLive, staleByDate, stale: noLive || staleByDate || Boolean(warning) || sourceKind === "daily-close" };
+  return { label, noLive, staleByDate, stale: Boolean(nonTradePrice(stock) || noLive || staleByDate || warning || sourceKind === "daily-close") };
 }
 
 function getDetailScreenContext(stock) {
@@ -12469,7 +12509,8 @@ function renderDetail({ preserveDrafts = false } = {}) {
   // 而且就算補上規則也是拿「股價方向」去染總量／週轉／法人合計／殖利率四個不同的東西。
   document.getElementById("detailName").textContent = `${stock.code} ${stock.name}`;
   const exchangeLabel = formatExchangeLabel(stock.exchange);
-  const sourceKindLabel = quoteContext.label;
+  const sourceKindLabel = stock.priceOrigin === "mis-z" && !stock.quoteMissing && quoteContext.label === "盤中即時"
+    ? "MIS 成交" : quoteContext.label;
   const tagsEl = document.getElementById("detailTags");
   // 「最後成交 07/24」已經是判讀過的結論，後面再接一次完整時戳「2026/07/24 13:30:00」
   // 等於同一個日期講兩次，格式還不一致，而且在 430px 的欄寬剛好把副標擠成兩行。
@@ -12486,7 +12527,7 @@ function renderDetail({ preserveDrafts = false } = {}) {
     ? [exchangeLabel, sourceKindLabel, asOfLabel, getDetailScreenContext(stock)].filter(Boolean).join(" ・ ")
     : `${formatStrategyLabel(stock.strategies[0])} ・ ${stock.groups.includes("overnight") ? "隔日沖訊號" : "盤中觀察"} ・ 本機推估`;
   tagsEl.title = stock.official
-    ? `資料來源：${stock.source || "官方"}${asOfText ? ` / ${asOfText}` : ""}`
+    ? `資料來源：${stock.source || "官方"}${stock.priceOrigin ? " (" + stock.priceOrigin + ")" : ""}${asOfText ? ` / ${asOfText}` : ""}`
     : "";
   document.getElementById("detailPrice").textContent = formatQuotePrice(stock.price);
   document.getElementById("detailChange").textContent = !hasChange ? "漲跌 --" : noLive
@@ -12558,10 +12599,10 @@ function renderDetail({ preserveDrafts = false } = {}) {
     && priceNum >= dayLowNum && priceNum <= dayHighNum;
   const intraday = ["realtime", "broker-realtime"].includes(stock.sourceKind);
   const liveRange = intraday && !quoteContext.stale && isTaiwanRegularSession(new Date());
-  if (canFlagPosition && (liveRange || stock.sourceKind === "daily-close")) {
+  if (canFlagPosition && !stock.quoteMissing && (liveRange || stock.sourceKind === "daily-close")) {
     const position = (priceNum - dayLowNum) / (dayHighNum - dayLowNum) * 100;
     range.style.setProperty("--position", position + "%");
-    document.getElementById("rangePrevious").textContent = "昨收 " + formatQuotePrice(stock.previousClose);
+    document.getElementById("rangePrevious").textContent = (stock.corporateActionBaseline ? "除權息基準 " : "昨收 ") + formatQuotePrice(stock.previousClose);
     document.getElementById("rangePosition").textContent = (liveRange ? "區間位置 " : "收盤位置 ") + formatNumber(position, 1) + "%";
     range.title = "最低價為 0%，最高價為 100%";
     range.hidden = false;
@@ -12584,7 +12625,7 @@ function renderDetail({ preserveDrafts = false } = {}) {
       { label: "總量", value: formatOptionalNumber(stock.total), tone: "neutral" },
     ],
     均線: [
-      { label: "昨收", value: formatQuotePrice(stock.previousClose), tone: "neutral" },
+      { label: stock.corporateActionBaseline ? "除權息基準" : "昨收", value: formatQuotePrice(stock.previousClose), tone: "neutral" },
       { label: maTabIsDaily ? "MA5" : "盤中均", value: formatNumber(ma5), tone: maDiffTone(ma5), flag: maFlag(maDiffTone(ma5)) },
       { label: maTabIsDaily && maLongLength >= 20 ? "MA20" : `${maLongLength}筆均`, value: formatNumber(maLong), tone: maDiffTone(maLong), flag: maFlag(maDiffTone(maLong)) },
       // 量比與週轉率的「高低算好算壞」沒有既定門檻，強度判斷留在下方「量價摘要」（那裡已有門檻與說明）。
@@ -15891,7 +15932,7 @@ function recordQuoteRound(monitor, quotes, codes, duration) {
   for (const code of codes) {
     const q = byCode.get(code);
     if (!q || positivePriceOrNull(q.price) === null) missing++;
-    else if (q.priceStale || q.sourceKind === "daily-close") fallback++;
+    else if (q.priceStale || q.sourceKind === "daily-close" || nonTradePrice(q)) fallback++;
     else stamps.push(Stock1Risk.quoteStamp(q.asOf));
   }
   monitor.samples = [...monitor.samples.slice(-19), Math.round(duration)];
@@ -15924,7 +15965,7 @@ function quoteHealthView(monitor, now, open) {
   else if (open && old) warning = "舊報價 " + old + " 檔";
   else if (open && unknown) warning = "時間待確認 " + unknown + " 檔";
   else if (missing) warning = "缺價 " + missing + " 檔";
-  else if (open && fallback && !stamps.length) warning = "僅有收盤備援";
+  else if (open && fallback && !stamps.length) warning = "僅有備援或參考價";
   else if (dataState.error || dataState.degraded) warning = "部分來源異常";
   const median = values => {
     const mid = Math.floor(values.length / 2);

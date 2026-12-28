@@ -109,6 +109,8 @@ test("Yahoo 今日價格帶自己的日期與 OHLC，才可升格 realtime", asy
   const body = await mod.getQuotes(["2317"]);
   const quote = body.quotes[0];
   assert.equal(quote.price, 222);
+  assert.equal(quote.priceOrigin, "yahoo");
+  assert.deepEqual([body.realtimeCount, body.fallbackCount], [0, 1]);
   assert.equal(quote.sourceKind, "realtime");
   assert.equal(quote.priceStale, false);
   assert.equal(quote.rawDate, today);

@@ -3930,6 +3930,7 @@ async function restoreTpexCorporateActionBaselines(byCode, tpexDate, warnings, {
 
 function normalizeDailyTwse(row) {
   const close = parsePositivePrice(row.ClosingPrice);
+  const shares = parseNumber(row.TradeVolume);
   const change = parseNumber(row.Change);
   const previousCloseCandidate = close !== null && change !== null ? close - change : null;
   const previousClose = previousCloseCandidate > 0 ? previousCloseCandidate : null;
@@ -3939,6 +3940,7 @@ function normalizeDailyTwse(row) {
     exchange: "TWSE",
     source: "TWSE OpenAPI",
     sourceKind: "daily-close",
+    priceOrigin: "daily-close",
     asOf: formatDate(row.Date),
     price: close,
     previousClose,
@@ -3948,7 +3950,7 @@ function normalizeDailyTwse(row) {
     change,
     changePct: close !== null && previousClose ? (change / previousClose) * 100 : null,
     unitLots: null,
-    volumeLots: Math.round((parseNumber(row.TradeVolume) || 0) / 1000),
+    volumeLots: shares === null ? null : Math.round(shares / 1000),
     // 官方整批收盤本來就有成交金額，只是以前沒解析 → 補當日 K 時 tradeValue 恆為 null，
     // 導致每一檔（含成交數百億的權值股）都被 buildRiskTags 標成「低流動性」。
     tradeValue: parseNumber(row.TradeValue),
@@ -3959,6 +3961,7 @@ function normalizeDailyTwse(row) {
 
 function normalizeDailyTpex(row) {
   const close = parsePositivePrice(row.Close);
+  const shares = parseNumber(row.TradingShares);
   const change = parseNumber(row.Change);
   const previousCloseCandidate = close !== null && change !== null ? close - change : null;
   const previousClose = previousCloseCandidate > 0 ? previousCloseCandidate : null;
@@ -3968,6 +3971,7 @@ function normalizeDailyTpex(row) {
     exchange: "TPEx",
     source: "TPEx OpenAPI",
     sourceKind: "daily-close",
+    priceOrigin: "daily-close",
     asOf: formatDate(row.Date),
     price: close,
     previousClose,
@@ -3977,7 +3981,7 @@ function normalizeDailyTpex(row) {
     change,
     changePct: close !== null && previousClose ? (change / previousClose) * 100 : null,
     unitLots: null,
-    volumeLots: Math.round((parseNumber(row.TradingShares) || 0) / 1000),
+    volumeLots: shares === null ? null : Math.round(shares / 1000),
     tradeValue: parseNumber(row.TransactionAmount), // 同上：上櫃側的成交金額欄位
     transactions: parseNumber(row.TransactionNumber),
     rawDate: row.Date,
@@ -3993,12 +3997,13 @@ function normalizeMisQuote(row, fallback) {
   // z＝最新成交價、pz/oz＝試撮/參考價。三者皆無代表「目前沒有即時成交價」，
   // 這時只能退回用官方收盤價(fallback.price)當顯示值——但那不是真的現價，也不該算成「0% 平盤」。
   // 標記 priceStale，前端才能誠實顯示「暫無即時成交（顯示收盤價）」而非綠/紅/灰的假漲跌。
-  const livePrice = parsePositivePrice(row.z) ?? parsePositivePrice(row.pz) ?? parsePositivePrice(row.oz);
+  const field = ["z", "pz", "oz"].find(key => parsePositivePrice(row[key]) !== null);
+  const livePrice = field ? parsePositivePrice(row[field]) : null;
   const fallbackPrice = parsePositivePrice(fallback?.price);
   const price = livePrice ?? fallbackPrice;
   const priceStale = livePrice == null && fallbackPrice !== null;
   const previousClose = parsePositivePrice(row.y) ?? parsePositivePrice(daily?.previousClose);
-  const change = price !== null && previousClose !== null ? price - previousClose : daily?.change ?? null;
+  const change = price !== null && previousClose !== null ? price - previousClose : null;
   const exchange = row.ex === "otc" ? "TPEx" : "TWSE";
   const date = formatDate(misDate);
   const time = row.t || row.ot || row["%"] || "";
@@ -4006,11 +4011,11 @@ function normalizeMisQuote(row, fallback) {
   const misHigh = parsePositivePrice(row.h);
   const misLow = parsePositivePrice(row.l);
   const officialIntraday = date && [misOpen, misHigh, misLow].every(Number.isFinite)
-    ? { date, open: misOpen, high: misHigh, low: misLow, current: livePrice }
+    ? { date, open: misOpen, high: misHigh, low: misLow, current: field === "z" ? livePrice : null }
     : null;
-  // 只能顯示舊收盤時，整筆保留收盤交易日，不能冠上本輪 MIS 的時間。
-  if (priceStale && !sameDay) {
-    return { ...fallback, priceStale: true, officialIntraday };
+  // 退回整批收盤時保留其來源和時間，即使同日也不能套用本輪 MIS 的時分。
+  if (priceStale) {
+    return { ...fallback, priceOrigin: "daily-close", priceStale: true, officialIntraday };
   }
   return {
     code: cleanCode(row.c || fallback?.code),
@@ -4018,6 +4023,8 @@ function normalizeMisQuote(row, fallback) {
     exchange,
     source: "TWSE MIS",
     sourceKind: "realtime",
+    priceOrigin: field ? `mis-${field}` : "missing",
+    corporateActionBaseline: Boolean(daily?.corporateActionBaseline && previousClose === daily.previousClose),
     asOf: `${date}${time ? ` ${time}` : ""}`.trim(),
     price,
     priceStale,
@@ -4026,7 +4033,7 @@ function normalizeMisQuote(row, fallback) {
     high: misHigh ?? parsePositivePrice(daily?.high),
     low: misLow ?? parsePositivePrice(daily?.low),
     change,
-    changePct: change !== null && previousClose ? (change / previousClose) * 100 : daily?.changePct ?? null,
+    changePct: change !== null && previousClose ? (change / previousClose) * 100 : null,
     unitLots: parseNumber(row.s),
     volumeLots: parseNumber(row.v) ?? daily?.volumeLots ?? null,
     transactions: daily?.transactions ?? null,
@@ -4051,19 +4058,23 @@ function formatFubonTime(value) {
 }
 
 function normalizeFubonQuote(row, fallback) {
-  const brokerPrice = parsePositivePrice(row.lastPrice) ?? parsePositivePrice(row.closePrice);
+  const last = parsePositivePrice(row.lastPrice);
+  const brokerPrice = last ?? parsePositivePrice(row.closePrice);
   const fallbackPrice = parsePositivePrice(fallback?.price);
   const usesFallback = brokerPrice === null && fallbackPrice !== null;
   const price = brokerPrice ?? fallbackPrice;
-  const change = brokerPrice !== null ? parseNumber(row.change) ?? fallback?.change ?? null : fallback?.change ?? null;
+  // 有券商價時，只能使用同筆的漲跌與量，官方備援可能屬於另一個交易日。
+  const reportedChange = parseNumber(row.change);
+  const brokerPrevious = parsePositivePrice(row.previousClose);
+  const change = brokerPrice !== null ? reportedChange ?? (brokerPrevious ? brokerPrice - brokerPrevious : null) : fallback?.change ?? null;
   const previousClose = brokerPrice !== null
-    ? parsePositivePrice(row.previousClose) ?? (change !== null ? parsePositivePrice(brokerPrice - change) : parsePositivePrice(fallback?.previousClose))
+    ? brokerPrevious ?? (change !== null ? parsePositivePrice(brokerPrice - change) : null)
     : parsePositivePrice(fallback?.previousClose);
   const exchange = row.exchange === "OTC" || row.market === "OTC" ? "TPEx" : "TWSE";
   const tradeVolume = parseNumber(row.total?.tradeVolume ?? row.tradeVolume);
   // 富邦 market-data 的 tradeVolume 單位是張；不可用數值大小猜股/張，否則 100000→100000、100001→100 會斷崖。
-  const volumeLots = tradeVolume ?? fallback?.volumeLots ?? null;
-  const date = formatDate(brokerPrice !== null ? row.date || fallback?.rawDate : fallback?.rawDate);
+  const volumeLots = brokerPrice !== null ? tradeVolume : fallback?.volumeLots ?? null;
+  const date = formatDate(brokerPrice !== null ? row.date : fallback?.rawDate);
   const time = brokerPrice !== null ? formatFubonTime(row.lastUpdated || row.closeTime || row.total?.time) : "";
   return {
     code: cleanCode(row.symbol || fallback?.code),
@@ -4071,19 +4082,21 @@ function normalizeFubonQuote(row, fallback) {
     exchange,
     source: brokerPrice !== null ? "Fubon Neo market data" : fallback?.source || "Official daily close fallback",
     sourceKind: brokerPrice !== null ? "broker-realtime" : fallback?.sourceKind || "daily-close",
+    priceOrigin: brokerPrice !== null ? (last !== null ? "broker-last" : "broker-close") : usesFallback ? fallback.priceOrigin || "daily-close" : "missing",
+    corporateActionBaseline: Boolean(usesFallback && fallback.corporateActionBaseline),
     asOf: brokerPrice !== null ? `${date}${time ? ` ${time}` : ""}`.trim() : fallback?.asOf || date,
     price,
     priceStale: brokerPrice !== null ? false : usesFallback ? fallback?.priceStale ?? true : false,
     previousClose,
-    open: parsePositivePrice(row.openPrice) ?? parsePositivePrice(fallback?.open),
-    high: parsePositivePrice(row.highPrice) ?? parsePositivePrice(fallback?.high),
-    low: parsePositivePrice(row.lowPrice) ?? parsePositivePrice(fallback?.low),
+    open: brokerPrice !== null ? parsePositivePrice(row.openPrice) : parsePositivePrice(fallback?.open),
+    high: brokerPrice !== null ? parsePositivePrice(row.highPrice) : parsePositivePrice(fallback?.high),
+    low: brokerPrice !== null ? parsePositivePrice(row.lowPrice) : parsePositivePrice(fallback?.low),
     change,
-    changePct: parseNumber(row.changePercent) ?? (change !== null && previousClose ? (change / previousClose) * 100 : fallback?.changePct ?? null),
-    unitLots: parseNumber(row.lastSize) ?? fallback?.unitLots ?? null,
+    changePct: brokerPrice !== null ? parseNumber(row.changePercent) ?? (change !== null && previousClose ? (change / previousClose) * 100 : null) : fallback?.changePct ?? null,
+    unitLots: brokerPrice !== null ? parseNumber(row.lastSize) : fallback?.unitLots ?? null,
     volumeLots,
-    transactions: parseNumber(row.total?.transaction) ?? fallback?.transactions ?? null,
-    rawDate: brokerPrice !== null ? row.date || fallback?.rawDate : fallback?.rawDate,
+    transactions: brokerPrice !== null ? parseNumber(row.total?.transaction) : fallback?.transactions ?? null,
+    rawDate: brokerPrice !== null ? row.date : fallback?.rawDate,
   };
 }
 
@@ -7527,7 +7540,7 @@ async function getSurveillanceBoard(dateCompact) {
         const referenceQuote = reference.byCode.get(code);
         const referenceDay = toCompactDate(referenceQuote?.rawDate || referenceQuote?.asOf);
         if (
-          !realtime || realtime.priceStale || !Number.isFinite(Number(realtime.price)) ||
+          !realtime || realtime.priceOrigin !== "mis-z" || !Number.isFinite(realtime.price) ||
           !realtimeDay || realtimeDay > today || (referenceDay && realtimeDay < referenceDay)
         ) continue;
         const fields = surveillanceQuoteFields(realtime, code);
@@ -7918,7 +7931,7 @@ async function getQuotes(codes) {
     // 這一輪因 MIS 預算沒去問的代號不轉嫁給 Yahoo（那只是把被限流的風險搬到另一個上游，而且 Yahoo 慢 20 分鐘）；下一輪就會補上。
     if (misThrottledCodes.has(code)) return false;
     const q = realtimeQuotes.get(code);
-    return !q || q.priceStale;
+    return !q || q.priceStale || q.price === null;
   });
   if (staleCodes.length) {
     await mapLimit(staleCodes, 4, async (code) => {
@@ -7952,6 +7965,8 @@ async function getQuotes(codes) {
         name: base.name || ref?.name || "",
         source: "Yahoo Finance 即時",
         sourceKind: "realtime",
+        priceOrigin: "yahoo",
+        corporateActionBaseline: Boolean(baseIsSameDay && base.corporateActionBaseline),
         asOf: y.asOf,
         rawDate: y.rawDate,
         price: y.price,
@@ -8004,11 +8019,9 @@ async function getQuotes(codes) {
     requestedCodes: normalizedCodes,
     quoteCount: quotes.length,
     source: realtimeQuotes.size ? "TWSE MIS + official daily close fallback" : "Official daily close fallback",
-    // priceStale=true 代表即時源沒有有效成交價、已退回官方收盤——那不是「即時」。
-    // 舊寫法用 realtimeQuotes.size 會把它們算進即時，資料可信度指標顯示「即時 N 檔／收盤備援 0 檔」
-    // 且判定為良好，但畫面上其實有數十檔掛著「收盤」在顯示昨收。券商路徑本來就用這個語意判斷。
-    realtimeCount: quotes.filter((quote) => quote.sourceKind === "realtime" && quote.priceStale !== true).length,
-    fallbackCount: quotes.filter((quote) => !(quote.sourceKind === "realtime" && quote.priceStale !== true)).length,
+    // 只計入 MIS 成交欄，參考價、收盤、Yahoo 與缺價另計。
+    realtimeCount: quotes.filter(quote => quote.priceOrigin === "mis-z").length,
+    fallbackCount: quotes.filter(quote => quote.priceOrigin !== "mis-z").length,
     realtimeError,
     referenceCounts: reference.counts,
     missingCodes: normalizedCodes.filter((code) => !quotes.some((quote) => quote.code === code)),
@@ -8201,8 +8214,8 @@ async function getConfiguredBrokerQuotes(codes, auth) {
       requestedCodes,
       quoteCount: quotes.length,
       source: "Fubon Neo market data",
-      realtimeCount: quotes.filter((quote) => quote.sourceKind === "broker-realtime" && quote.priceStale !== true).length,
-      fallbackCount: quotes.filter((quote) => quote.sourceKind !== "broker-realtime" || quote.priceStale === true).length,
+      realtimeCount: quotes.filter(quote => quote.priceOrigin === "broker-last").length,
+      fallbackCount: quotes.filter(quote => quote.priceOrigin !== "broker-last").length,
       warnings: unique([...(officialReference?.warnings || []), ...warnings]),
       broker: safeBrokerCredentialStatus(credentials, saved),
       notes: [
