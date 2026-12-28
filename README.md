@@ -6,6 +6,8 @@
 
 我為自己和朋友做的台股看盤工具。盤中看 K 線、追蹤逐筆成交，盤後驗證選股結果。
 
+**Contributors**　[kuotunyu](https://github.com/kuotunyu/stock-cockpit/commit/e77ec65a011bfee7d338b0c096128a8b86c267fb) 主導開發與維護 · [Codex](https://github.com/kuotunyu/stock-cockpit/commit/2be92d4861b45fbc4b3329f94344a9b11176a0fa) 協助截圖驗收自動化 · [Claude](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) 協助拆分日期模組
+
 **[直接操作原版看盤室](https://kuotunyu.github.io/stock-cockpit/replay/)** · [千檔實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html) · [選股重播](https://kuotunyu.github.io/stock-cockpit/#replay) · [30 秒影片](https://kuotunyu.github.io/stock-cockpit/#video) · [本機啟動](#快速開始)
 
 試試 [金融資料故障實驗室](https://kuotunyu.github.io/stock-cockpit/replay/faults.html#late)，把逐筆延遲從 31 秒調回 30 秒，對照兩次提醒的差別。[判定邏輯與測試](docs/fault-injection.md)
