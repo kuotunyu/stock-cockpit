@@ -8,6 +8,8 @@
 
 **[直接操作原版看盤室](https://kuotunyu.github.io/stock-cockpit/replay/)** · [千檔實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html) · [選股重播](https://kuotunyu.github.io/stock-cockpit/#replay) · [30 秒影片](https://kuotunyu.github.io/stock-cockpit/#video) · [本機啟動](#快速開始)
 
+試試 [金融資料故障實驗室](https://kuotunyu.github.io/stock-cockpit/replay/faults.html#late)，把逐筆延遲從 31 秒調回 30 秒，對照兩次提醒的差別。[判定邏輯與測試](docs/fault-injection.md)
+
 免登入體驗 [Market Replay](docs/market-replay.md)。選「斷線重連」，看台積電跳過提醒價後，為什麼要等下一次穿越才響。全程使用合成行情。
 
 <picture>

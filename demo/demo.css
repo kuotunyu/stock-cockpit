@@ -90,3 +90,5 @@ footer { margin: 38px 0 22px; padding: 22px 0; border-top: 1px solid var(--line)
 
 .intro .terminal-link { display:inline-flex; align-items:center; min-height:44px; padding:0 14px; margin-top:14px; background:#ffcd76; color:#12212c; font-size:14px; font-weight:750; text-decoration:none; border-radius:8px }
 .intro .terminal-link:hover { background:#ffe2ab }
+
+.intro .fault-entry {display:inline-flex; align-items:center; min-height:44px; font-size:15px; padding:0 12px; text-decoration:underline; text-underline-offset:4px}

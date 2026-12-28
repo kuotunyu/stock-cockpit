@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>金融資料故障實驗室 · Stock Cockpit</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="faults.css">
+  <script type="module" src="faults.mjs"></script>
+</head>
+<body>
+  <header><a href="./">‹　Market Replay</a><span>合成行情　/　台北時間</span></header>
+  <main>
+    <div class="kicker">STOCK COCKPIT　 /　 FAULT INJECTION LAB</div>
+    <h1>行情出錯，提醒還可靠嗎？</h1>
+    <p>台積電 2330 從 1,210 漲到 1,225。改變資料抵達的方式，觀察向上穿越 1,220 的提醒何時觸發。</p>
+    <div class="layout">
+      <section class="panel pick">
+        <h2>注入故障</h2>
+        <div id="cases" role="group" aria-label="故障類型"></div>
+        <div id="tuning" hidden>
+          <label for="amount"><span id="parameter"></span><output id="value"></output></label>
+          <input type="range" id="amount" step="1">
+          <label id="sync"><input type="checkbox" checked id="correct"> 使用伺服器時間校正</label>
+        </div>
+        <p id="guide"></p>
+      </section>
+      <section class="panel result">
+        <div class="title"><h2 id="name">載入判定程式中</h2><span id="source"></span></div>
+        <div class="comparison">
+          <div>正常組首次觸發<b id="normal">—</b></div>
+          <div>故障組首次觸發<b id="actual">—</b></div>
+          <div>觸發時間差<b id="diff">—</b></div>
+        </div>
+        <div id="chart" aria-hidden="true"></div>
+        <div class="legend"><span>收到的價格</span><span>採用的價格</span><span>提醒價</span></div>
+        <div id="steps" role="group" aria-label="選擇事件"></div>
+        <div class="actions">
+          <button id="reset">還原</button><button id="prev">上一筆</button><button id="next">下一筆</button>
+          <button id="play">逐筆播放</button>
+        </div>
+        <div class="snapshot">
+          <div class="title"><h3 id="state"></h3><span id="count"></span></div>
+          <p id="reason" role="status">正在準備合成資料…</p>
+          <dl>
+            <div><dt>成交時間</dt><dd id="event"></dd></div>
+            <div><dt>收到時間</dt><dd id="received"></dd></div>
+            <div><dt>收到價格</dt><dd id="price"></dd></div>
+            <div><dt>採用價格</dt><dd id="shown"></dd></div>
+            <div><dt>裝置時間</dt><dd id="device"></dd></div>
+            <div><dt>判定時間</dt><dd id="decision"></dd></div>
+            <div><dt>穿越基準</dt><dd id="baseline"></dd></div>
+            <div><dt>本筆觸發</dt><dd id="fired"></dd></div>
+          </dl>
+          <details><summary>查看輸入封包與判定結果</summary><pre></pre></details>
+        </div>
+      </section>
+    </div>
+    <footer>僅在此頁模擬 5 筆事件，時間軸按事件順序等距排列，觸發時間採用該筆的收到時間。快照和券商逐筆各自判定，不連接真實帳號。<a href="./">返回原版看盤室 →</a></footer>
+  </main>
+  <iframe hidden src="terminal.html?screen=watchlist&amp;faults" title="隔離行情判定環境"></iframe>
+</body>
+</html>

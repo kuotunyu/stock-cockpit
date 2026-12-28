@@ -54,3 +54,9 @@ form:has(input[type=password]) {display:none!important}
   .transport {flex:1}
   .transport label {font-size:0;gap:0}
 }
+
+.player .fault-link {display:flex; align-items:center; min-height:44px; font-size:14px; white-space:nowrap; font-weight:650}
+@media(max-width:380px){.player strong{font-size:12px}.player time{font-size:15px;letter-spacing:0}.player .fault-link{font-size:13px}.bar{gap:2px}.home{min-width:16px}}
+@media(max-width:1080px) and (min-height:501px){.bar{flex-wrap:wrap;justify-content:space-between}.transport{flex:0 0 100%}}
+
+@media(max-width:359px){.player .fault-link{font-size:0}.player .fault-link::after{content:"實驗";font-size:13px}.player select{padding:0}.player button{padding:0 5px}}

@@ -149,4 +149,8 @@ window.advance = async (next,seek,paint) => {
     count:dataState.quoteCount,closed:time===END};
 };
 
-if (parent!==window) parent.dispatchEvent(new Event("replay-ready"));
+if (new URLSearchParams(location.search).has("faults")) {
+  const { createExperiment } = await import("./fault-engine.mjs");
+  window.experiment = createExperiment(seconds=>{ time = seconds; },preset);
+  if (parent!==window) parent.dispatchEvent(new Event("experiment-ready"));
+} else if (parent!==window) parent.dispatchEvent(new Event("replay-ready"));
