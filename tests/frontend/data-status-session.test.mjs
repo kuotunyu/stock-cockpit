@@ -293,7 +293,7 @@ test("報價年齡、查詢耗時與失聯各自判定，收盤備援、缺價�
   const result = json(`(() => {
     const monitor = newQuoteMonitor("official");
     const now = Date.parse("2026-09-07T02:04:00Z");
-    const quotes = ["10:04:00", "10:02:00", "10:01:59", "10:04:01", "", "10:03:00"].map((t, i) =>
+    const quotes = ["10:04:00", "10:02:00", "10:01:59", "10:04:03", "", "10:03:00"].map((t, i) =>
       ({ code: String(i), price: 100, asOf: t ? "2026/09/07 " + t : "2026/09/07", priceStale: i === 5 }));
     for (let i = 0; i <= 20; i++) recordQuoteRound(monitor, quotes, ["0","1","2","3","4","5","6"], i * 10);
     monitor.received = now;

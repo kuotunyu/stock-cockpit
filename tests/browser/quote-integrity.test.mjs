@@ -23,6 +23,8 @@ test("前景報價缺列、缺值、參考價、成交恢復時，列表與明�
       await page.evaluate(() => loadMarketData());
     };
     await page.evaluate(() => {
+      // fixture 的起始報價是 10:00:00，較舊的回應會被忽略，因此先把起點移到本案報價之前。
+      stocks.find(s => s.code === "2330").asOf = "2026/09/07 09:59:00";
       priceAlertsState.alerts = [{id:"x",code:"2330",op:">=",price:1225,active:true,createdAt:"2026-09-07T01:58:00Z"}];
       playAlertBeep = () => false;
       notifyPriceAlert = () => {};

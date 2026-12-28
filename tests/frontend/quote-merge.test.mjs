@@ -192,3 +192,36 @@ test("MIS 備援價標示來源，不產生變價提示、風險估值與到價�
     assert.deepEqual(result, [origin, "參考價", 0, 0, null, [98]]);
   }
 });
+
+test("同一來源的報價時間不得倒退：較舊的回應整筆忽略，切換來源與今日收盤仍可更新", () => {
+  const run = (first, second) => JSON.parse(app.evalIn(`(() => {
+    const day = getTaiwanClockParts().isoDate.replaceAll("-", "/");
+    const old = new Date(Date.now() - 86400000 * 3);
+    const at = q => ({ ...${JSON.stringify(FULL_QUOTE)}, priceOrigin: "mis-z", ...q,
+      asOf: q.asOf.replace("今日", day).replace("前日", getTaiwanClockParts(old).isoDate.replaceAll("-", "/")) });
+    const s = { code: "2330", spark: [], strategies: [], groups: [] };
+    mergeOfficialQuote(s, at(${JSON.stringify(first)}));
+    const before = JSON.stringify(s);
+    mergeOfficialQuote(s, at(${JSON.stringify(second)}));
+    return JSON.stringify({ price: s.price, same: before === JSON.stringify(s), risk: s.riskQuote.price });
+  })()`));
+  const trade = { price: 100, asOf: "今日 00:00:10" };
+  assert.deepEqual(run(trade, { price: 95, asOf: "今日 00:00:09", priceOrigin: "yahoo", source: "Yahoo Finance 即時" }),
+    { price: 100, same: true, risk: 100 });
+  assert.deepEqual(run(trade, { price: 95, asOf: "前日", sourceKind: "daily-close", priceOrigin: "daily-close", priceStale: true }),
+    { price: 100, same: true, risk: 100 }, "前一交易日收盤不能蓋掉今日成交");
+  assert.equal(run(trade, { price: 101, asOf: "今日 00:00:10" }).price, 101, "同一秒可更正");
+  assert.equal(run(trade, { price: 102, asOf: "今日", sourceKind: "daily-close", priceOrigin: "daily-close", priceStale: true }).price, 102);
+  assert.equal(run(trade, { price: 98, asOf: "今日 00:00:09", sourceKind: "broker-realtime", priceOrigin: "broker-last" }).price, 98, "使用者切換來源");
+});
+
+test("先前報價帶有錯誤的未來時間時，不能擋住後續正常報價", () => {
+  const price = app.evalIn(`(() => {
+    const at = ms => new Date(Date.now() + ms).toISOString();
+    const s = { code: "2330", spark: [], strategies: [], groups: [] };
+    mergeOfficialQuote(s, { ...${JSON.stringify(FULL_QUOTE)}, price: 999, asOf: at(600000) });
+    mergeOfficialQuote(s, { ...${JSON.stringify(FULL_QUOTE)}, price: 100, asOf: at(-1000) });
+    return s.price;
+  })()`);
+  assert.equal(price, 100);
+});

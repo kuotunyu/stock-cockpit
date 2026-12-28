@@ -9305,6 +9305,7 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 }
 .alert-form select { flex: none; width: 114px; }
 .cross-hint { color: var(--muted-2); line-height: 1.5; }
+.alert-clock { margin: 0; color: var(--warn-text); font-size: var(--fs-note); line-height: 1.5; }
 @media (max-width: 380px) { .alert-form button[type="submit"] { padding-inline: 9px; } }
 .alert-form input { flex: 1; min-width: 0; }
 .alert-form button {

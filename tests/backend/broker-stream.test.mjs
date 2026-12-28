@@ -50,6 +50,35 @@ test("僅訂閱成交，確認前不送值，過濾重複及逆序，session 失
   assert.equal(released, 1);
 });
 
+test("成交時間與主機時鐘不符時通知瀏覽器，同一原因只送一次，恢復後可再通知", async t => {
+  const socket = new EventEmitter();
+  const response = new EventEmitter();
+  const frames = [];
+  response.write = s => frames.push(JSON.parse(s.slice(6)));
+  response.end = () => {};
+  socket.connect = async () => {};
+  socket.disconnect = () => {};
+  socket.subscribe = () => {};
+  t.after(streamTrades({ socket, response, code, valid: () => true, release: () => {} }));
+  await Promise.resolve();
+  // 固定在台北白天，「落後 40 秒」才不會剛好跨日。
+  const now = Date.parse("2026-09-07T10:00:00+08:00");
+  t.mock.method(Date, "now", () => now);
+  const send = m => socket.emit("message", JSON.stringify(m));
+  send({ event: "subscribed", data: { channel: "trades", symbol: code } });
+  send(message({ time: (now + 5000) * 1000 }, now));
+  send(message({ time: (now + 6000) * 1000 }, now));
+  send(message({ time: (now - 40000) * 1000 }, now));
+  send(message({ serial: 5 }, now));
+  send(message({ serial: 6, time: (now + 5000) * 1000 }, now));
+  // 試撮、別檔與其他交易日不是時鐘問題。
+  send(message({ time: (now + 5000) * 1000, serial: 7, isTrial: true }, now));
+  send(message({ time: (now + 5000) * 1000, serial: 8, symbol: "2317" }, now));
+  send(message({ time: (now + 86400000) * 1000, serial: 9 }, now));
+  assert.deepEqual(frames.map(x => x.reason || x.kind), ["ready", "ahead", "late", "trade", "ahead"]);
+  assert.ok(frames.every(x => x.kind === "heartbeat" || x.code === code));
+});
+
 test("行情入口要求登入、同源與已建立的本人券商連線", async t => {
   const srv = await bootServer({ routes: [] });
   t.after(srv.close);

@@ -1454,6 +1454,29 @@ function apiDeadlineMs(path, options = {}) {
   return 90000;
 }
 
+// 到價判斷比較的是交易所時間，不能直接相信裝置時鐘。回應的 Date 標頭只有整秒，
+// 加上往返時間得到「伺服器減裝置」的可能範圍，多次回應取交集。範圍含 0 就視為準確，不做多餘校正。
+const CLOCK_TOLERANCE_MS = 2000; // 與 broker-stream.mjs 接受的未來成交一致
+let serverClock = null; // { low, high }
+
+function observeServerClock(header, sentAt, receivedAt) {
+  const served = Date.parse(header || "");
+  if (!Number.isFinite(served) || receivedAt < sentAt) return;
+  const low = served - receivedAt;
+  const high = served + 1000 - sentAt;
+  const next = serverClock && { low: Math.max(serverClock.low, low), high: Math.min(serverClock.high, high) };
+  // 沒有交集表示某一端的時鐘剛被調整，舊範圍不能再用。
+  serverClock = next && next.low <= next.high ? next : { low, high };
+}
+
+function serverClockOffset() {
+  return serverClock ? Math.min(serverClock.high, Math.max(serverClock.low, 0)) : 0;
+}
+
+function marketNow() {
+  return Date.now() + serverClockOffset();
+}
+
 async function fetchApi(path, options = {}) {
   const { timeoutMs = apiDeadlineMs(path, options), signal: callerSignal, ...requestOptions } = options;
   const writing = !['GET', 'HEAD'].includes(String(options.method || 'GET').toUpperCase());
@@ -1484,6 +1507,7 @@ async function fetchApi(path, options = {}) {
       for (let index = 0; index < candidates.length; index += 1) {
         if (controller.signal.aborted) return stopped;
         try {
+          const sentAt = Date.now();
           const response = await fetch(candidates[index], {
             cache: 'no-store', credentials: 'include', ...requestOptions,
             signal: controller.signal,
@@ -1493,6 +1517,7 @@ async function fetchApi(path, options = {}) {
             },
           });
           responseStatus = response.status;
+          observeServerClock(response.headers?.get?.('date'), sentAt, Date.now());
           if (!response.ok) {
             let payload = {};
             try { payload = await response.json(); } catch { /* Preserve explicit HTTP rejection. */ }
@@ -2747,7 +2772,7 @@ function addPriceAlert(code, op, price, { silent = false, note = "", cross = fal
     price: value,
     note: String(note || "").slice(0, 60),
     active: true,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(marketNow()).toISOString(),
     triggeredAt: "",
     ...(cross ? { cross: true } : {}),
   });
@@ -2804,7 +2829,8 @@ function alertObservation(alert, stock, stamp, price, now) {
   const down = alert.op === "<=";
   const hit = down ? price <= alert.price : price >= alert.price;
   const source = stock.priceOrigin || stock.sourceKind || "unknown";
-  const detail = { triggeredAt: new Date(now).toISOString(), price, quotedAt: new Date(stamp.ms).toISOString(), source };
+  // 容許的時鐘誤差內，報價可能略晚於 now。伺服器不收觸發早於報價的紀錄。
+  const detail = { triggeredAt: new Date(Math.max(now, stamp.ms)).toISOString(), price, quotedAt: new Date(stamp.ms).toISOString(), source };
   if (!alert.cross) return hit ? detail : null;
   const key = JSON.stringify([alert.createdAt, alert.code, alert.op, alert.price, stamp.day, source, stock.source, getSelectedSource()]);
   const prior = crossSamples.get(alert.id);
@@ -2827,7 +2853,7 @@ function rearmAlert(id) {
   const history = alertHistory(alert);
   if (history.length) alert.history = history;
   alert.active = true;
-  alert.createdAt = new Date(Date.now()).toISOString();
+  alert.createdAt = new Date(marketNow()).toISOString();
   alert.triggeredAt = "";
   crossSamples.delete(id);
   scheduleAlertSync();
@@ -2841,7 +2867,7 @@ function rearmAlert(id) {
 // priceStale（無即時成交、顯示昨收）的檔位跳過，避免用昨收誤觸發。
 function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null } = {}) {
   if (!priceAlertsState.alerts.length || networkOffline) { crossSamples.clear(); return 0; }
-  const now = Date.now();
+  const now = marketNow();
   const eligible = eligibleCodes
     ? new Set([...eligibleCodes].map((code) => normalizeStockCodeInput(code)).filter(Boolean))
     : null;
@@ -4974,7 +5000,7 @@ function getTrackedQuoteCodes() {
 // 僅比較同一帳號、同一來源的相鄰前景查詢。走勢圖會省略重複價，不能拿來推算本輪變化。
 let watchRound = new Map();
 let watchSignalKey = "";
-function recordWatchRound(quotes, now = Date.now()) {
+function recordWatchRound(quotes, now = marketNow()) {
   const next = new Map();
   if (isTaiwanMarketSession(new Date(now))) {
     for (const q of quotes) {
@@ -5023,7 +5049,7 @@ function watchInsight(stock, now, open) {
 }
 
 function watchSignals(stocksInList) {
-  const now = new Date();
+  const now = new Date(marketNow());
   const open = isTaiwanMarketSession(now);
   return new Map(stocksInList.map(stock => [stock.code, watchInsight(stock, now.getTime(), open)]));
 }
@@ -5287,8 +5313,19 @@ function nonTradePrice(quote) {
     || /^Yahoo/.test(quote?.source || ""));
 }
 
+// 重疊的請求、伺服器重啟或備援來源都可能送來較舊的報價。只比較同一種來源，使用者切換來源時照常更新。
+function olderQuote(stock, quote) {
+  if (positivePriceOrNull(stock.price) === null || positivePriceOrNull(quote.price) === null) return false;
+  const prior = Stock1Risk.quoteStamp(stock.asOf);
+  const next = Stock1Risk.quoteStamp(quote.asOf);
+  if (!prior?.timed || !next || quoteTimeWarning(prior, marketNow()) === "時間異常") return false;
+  if (quote.sourceKind === "daily-close") return stock.sourceKind === "realtime" && next.day < prior.day;
+  return quote.sourceKind === stock.sourceKind && ["realtime", "broker-realtime"].includes(quote.sourceKind)
+    && next.timed && next.ms < prior.ms;
+}
+
 function mergeOfficialQuote(stock, quote) {
-  if (!stock || !quote) return;
+  if (!stock || !quote || olderQuote(stock, quote)) return;
   const price = positivePriceOrNull(quote.price);
   const reference = referencePrice(quote);
   const riskPrice = nonTradePrice(quote) && quote.priceOrigin !== "daily-close" ? null : price;
@@ -6683,7 +6720,7 @@ function planLiveQuotes(trackedCodes) {
   add(state.selectedCode);
   const byCode = new Map(stocks.map(stock => [stock.code, stock]));
   const active = priceAlertsState.alerts.filter(alert => alert.active && !alert.triggeredAt);
-  const now = Date.now();
+  const now = marketNow();
   for (const alert of active) {
     const stock = byCode.get(alert.code);
     if (stock && !quoteRoundStatus(stock, now, true).warning && pendingDistance(alert, stock.price)?.near) add(alert.code);
@@ -12416,6 +12453,7 @@ function renderPriceAlertBox(stock) {
       ? `頁面顯示於前景時每 10 秒用最新即時價判斷${backgroundNote}`
       : `頁面顯示於前景時每 10 秒用最新行情判斷（目前非盤中，只有${quotePriceNoun(phase)}，不會有新成交）${backgroundNote}`
     : "券商模式不自動輪詢，快照須手動更新。開啟富邦逐筆後，前景依本檔新成交判斷，斷線後穿越重新取樣";
+  const clockNote = authState.user ? alertClockNote(stock) : "";
   box.innerHTML = `
     <div class="alert-head">
       <strong>到價提醒</strong>
@@ -12423,6 +12461,7 @@ function renderPriceAlertBox(stock) {
       <button type="button" class="alert-help-toggle" data-alert-help aria-expanded="${detailSheetState.alertHelpOpen ? "true" : "false"}" aria-label="到價提醒怎麼運作">ⓘ</button>
       <small>${authState.user ? `${runtimeHint}。只採用提醒建立後、時間在兩分鐘內的成交報價。參考價、Yahoo 備援與收盤價不觸發。觸發一次即停。` : "登入後可建立到價提醒；提醒依帳號保存"}</small>
     </div>
+    ${clockNote ? `<p class="alert-clock">${escapeHtml(clockNote)}</p>` : ""}
     ${rows}
     ${authState.user ? `
       <form class="alert-form" data-alert-form data-alert-code="${escapeHtml(stock.code)}">
@@ -12447,11 +12486,24 @@ function renderPriceAlertBox(stock) {
 // 沿用庫存風險的時間容許值。報價時間較早也可能只是這段時間沒有新成交。
 function quoteTimeWarning(stamp, nowMs) {
   if (!stamp?.timed) return "時間不明";
-  if (stamp.ms > nowMs) return "時間異常";
+  if (stamp.ms > nowMs + CLOCK_TOLERANCE_MS) return "時間異常";
   return nowMs - stamp.ms > Stock1Risk.QUOTE_TOLERANCE_MS ? "舊報價" : "";
 }
 
-function getQuoteDisplayContext(stock, now = new Date()) {
+// 時鐘讓提醒暫停或經過校正時要說出來，否則畫面看起來只像還沒到價。
+function alertClockNote(stock) {
+  const stamp = Stock1Risk.quoteStamp(stock?.asOf);
+  if (["realtime", "broker-realtime"].includes(stock?.sourceKind) && stamp?.timed
+      && stamp.ms > marketNow() + CLOCK_TOLERANCE_MS) {
+    return `報價時間比${serverClock ? "" : "裝置或"}主機時鐘快，這檔提醒暫停。請校正電腦時間`;
+  }
+  const offset = serverClockOffset();
+  if (Math.abs(offset) <= CLOCK_TOLERANCE_MS) return "";
+  const seconds = Math.round(Math.abs(offset) / 1000);
+  return `裝置時鐘${offset > 0 ? "慢" : "快"}約 ${seconds < 120 ? `${seconds} 秒` : `${Math.round(seconds / 60)} 分鐘`}，提醒已改用伺服器時間判斷`;
+}
+
+function getQuoteDisplayContext(stock, now = new Date(marketNow())) {
   const noLive = stock?.priceStale === true;
   const sourceKind = stock?.sourceKind || "";
   const stamp = Stock1Risk.quoteStamp(stock?.asOf);
@@ -12654,6 +12706,14 @@ function startBrokerTape() {
       clearTimeout(tape.timer);
       tape.timer = setTimeout(fail, 25000);
     };
+    // 連線正常但時間對不上，必須和「沒有新成交」分開顯示。
+    const pause = slowClock => {
+      arm();
+      tape.blocked = true;
+      clearTapeSamples(code);
+      status.textContent = slowClock ? slowClock + "，提醒暫停 · 請校正電腦時鐘"
+        : "收到的成交已落後超過 30 秒，不用於提醒 · 請確認時鐘與連線";
+    };
     arm();
     feed.onerror = fail;
     feed.onmessage = event => {
@@ -12663,7 +12723,7 @@ function startBrokerTape() {
       try { msg = JSON.parse(event.data); } catch { return fail(); }
       if (msg?.kind === "heartbeat" && ready) {
         arm();
-        if (tape.last && Date.now() - tape.last > 30000) status.textContent = "已訂閱 · 超過 30 秒無新成交";
+        if (!tape.blocked && tape.last && marketNow() - tape.last > 30000) status.textContent = "已訂閱 · 超過 30 秒無新成交";
         return;
       }
       if (!msg || msg.code !== code) return fail();
@@ -12673,12 +12733,18 @@ function startBrokerTape() {
         status.textContent = "已訂閱 " + code + " · 等待新成交";
         return;
       }
+      if (msg.kind === "rejected" && ready) {
+        return pause(msg.reason === "late" ? "" : "主機時鐘偏慢");
+      }
       if (!ready || msg.kind !== "trade" || !Number.isSafeInteger(msg.time) || !Number.isFinite(msg.price) || msg.price <= 0) return;
       const ms = Math.floor(msg.time / 1000);
-      const now = Date.now();
-      if (ms < tape.last || ms > now || now - ms > 30000 || getTaiwanClockParts(new Date(ms)).isoDate !== getTaiwanClockParts().isoDate) return;
+      const now = marketNow();
+      if (ms < tape.last || getTaiwanClockParts(new Date(ms)).isoDate !== getTaiwanClockParts(new Date(now)).isoDate) return;
+      if (ms > now + CLOCK_TOLERANCE_MS) return pause("成交時間比裝置時鐘快");
+      if (now - ms > 30000) return pause("");
       arm();
       tape.last = ms;
+      tape.blocked = false;
       status.textContent = code + " · 串流中，依成交判斷提醒";
       document.getElementById("streamTrade").hidden = false;
       document.getElementById("streamPrice").textContent = formatQuotePrice(msg.price);
@@ -16229,9 +16295,10 @@ function quoteHealthView(monitor, now, open) {
   const { stamps, fallback, missing, received, failures, pending, samples } = monitor;
   const ages = [];
   let unknown = 0, old = 0;
+  const marketAt = now + serverClockOffset(); // now 與收發時刻都是裝置時間，只有報價需要校正
   for (const stamp of stamps) {
-    if (!stamp?.timed || stamp.ms > now) { unknown++; continue; }
-    const age = now - stamp.ms;
+    if (!stamp?.timed || stamp.ms > marketAt + CLOCK_TOLERANCE_MS) { unknown++; continue; }
+    const age = Math.max(0, marketAt - stamp.ms);
     if (age > Stock1Risk.QUOTE_TOLERANCE_MS) old++;
     ages.push(age);
   }

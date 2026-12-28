@@ -6732,6 +6732,7 @@ async function fetchYahooQuoteForSuffix(code, suffix) {
           low: parsePositivePrice(meta.regularMarketDayLow),
           marketState: meta.marketState || "",
           rawDate: marketDate,
+          at: marketTime * 1000,
           asOf: marketDate
             ? `${compactToSlashDate(marketDate)} ${toTaipeiTime(marketTime * 1000)}`
             : "",
@@ -7796,6 +7797,7 @@ const misBudget = misTestDefaults
   : { capacity: 3, refillMs: 2500, tokens: 3, updatedAt: 0 };
 const misRowPolicy = misTestDefaults ? { ttlMs: 0, staleMaxMs: 0 } : { ttlMs: 10 * 1000, staleMaxMs: 5 * 60 * 1000 };
 const misRowCache = new Map(); // code → { row | null, requestedAt, fetchedAt }
+const misLastTrades = new Map(); // code → { row, at }，當日報價時間最新的一筆成交（z）
 let misQueue = Promise.resolve();
 
 // 純函式（budget 可注入）：拿得到 token 才准打 MIS。
@@ -7815,6 +7817,7 @@ function configureMisBudgetForTest({ capacity = Infinity, refillMs = 2500, ttlMs
   Object.assign(misBudget, { capacity, refillMs, tokens: capacity, updatedAt: 0 });
   Object.assign(misRowPolicy, { ttlMs, staleMaxMs });
   misRowCache.clear();
+  misLastTrades.clear();
 }
 
 function misChannelsFor(code, reference) {
@@ -7830,7 +7833,47 @@ async function requestMisBatch(channels) {
   const url = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(channels.join("|"))}&json=1&delay=0&_=${timestamp}`;
   // 排隊的請求會等前一個：MIS 平常一秒內回，給 8 秒就夠，避免一個卡住的連線把整條隊伍拖 20 秒。
   const payload = await fetchJson(url, { timeoutMs: 8000, headers: { referer: "https://mis.twse.com.tw/stock/index.jsp" } });
-  return Array.isArray(payload.msgArray) ? payload.msgArray : [];
+  // 查無代號時 rtcode 仍是 0000。錯誤包若當成「全部沒有報價」，會洗掉整批快取又轉打 Yahoo。
+  if (!Array.isArray(payload?.msgArray) || (payload.rtcode !== undefined && String(payload.rtcode) !== "0000")) {
+    throw new Error("證交所即時行情回應異常");
+  }
+  return payload.msgArray;
+}
+
+// 時間不完整回 null，不拿收到時間代替報價時間。
+function misRowTime(row) {
+  const day = toCompactDate(row?.d || row?.["^"] || "");
+  const time = String(row?.t || row?.ot || row?.["%"] || "");
+  if (!isValidCompactCalendarDate(day) || !/^\d{2}:\d{2}:\d{2}$/.test(time)) return null;
+  const at = Date.parse(`${compactToIsoDate(day)}T${time}+08:00`);
+  return Number.isFinite(at) ? at : null;
+}
+
+// MIS 常在兩筆成交之間回 z="-"，也可能漏列或由較舊的節點回應。保留當日最後成交，避免價格退回更早的備援。
+function rememberMisTrade(code, row) {
+  const at = misRowTime(row);
+  // 未來時間（含本機時鐘偏慢）不能留下，否則會擋住之後的正常成交。
+  if (at === null || at > Date.now() + 120_000 || parsePositivePrice(row.z) === null) return;
+  if (at < (misLastTrades.get(code)?.at ?? -Infinity)) return;
+  misLastTrades.delete(code);
+  misLastTrades.set(code, { row, at });
+  if (misLastTrades.size > MIS_ROW_CACHE_MAX) misLastTrades.delete(misLastTrades.keys().next().value);
+}
+
+// 本輪的列與保留的成交擇一，整列採用，不拼接欄位。參考價必須比成交新才會取代它。
+function latestMisRow(code, row, daily) {
+  const kept = misLastTrades.get(code);
+  if (!kept || kept.row === row) return row;
+  if (toTaipeiCompactDate(kept.at) !== toTaipeiCompactDate()) {
+    misLastTrades.delete(code);
+    return row;
+  }
+  const priced = ["z", "pz", "oz"].some(key => parsePositivePrice(row?.[key]) !== null);
+  const at = misRowTime(row);
+  if (priced && at !== null && (at > kept.at || (at === kept.at && parsePositivePrice(row.z) !== null))) return row;
+  // 當日官方收盤已公布就以收盤為準。
+  if (!priced && toCompactDate(daily?.rawDate || daily?.asOf || "") === toTaipeiCompactDate()) return row;
+  return kept.row;
 }
 
 function setMisRow(code, row, requestedAt, fetchedAt) {
@@ -7891,7 +7934,9 @@ async function fetchMisQuotesNow(codes, reference, priorityCount) {
         if (code) byCode.set(code, row);
       }
       for (const code of batch.codes) {
-        setMisRow(code, byCode.get(code) || null, requestedAt, fetchedAt);
+        const row = byCode.get(code) || null;
+        setMisRow(code, row, requestedAt, fetchedAt);
+        rememberMisTrade(code, row);
         fetchedNow.add(code);
       }
     } catch (batchError) {
@@ -7902,21 +7947,23 @@ async function fetchMisQuotesNow(codes, reference, priorityCount) {
 
   const finishedAt = Date.now();
   const rows = [];
+  const heldRows = new Map(); // 改用保留成交的代號 → 本輪原始列（可能沒有）
   let staleServed = 0;
   for (const code of requested) {
     const hit = misRowCache.get(code);
-    if (!hit?.row) continue;
-    const age = finishedAt - hit.fetchedAt;
-    if (fetchedNow.has(code) || (age < misRowPolicy.ttlMs && !throttledCodes.has(code) && !failedCodes.has(code))) rows.push(hit.row);
-    else if ((throttledCodes.has(code) || failedCodes.has(code)) && age < misRowPolicy.staleMaxMs) {
-      rows.push(hit.row);
-      staleServed += 1;
-    }
+    const age = hit ? finishedAt - hit.fetchedAt : Infinity;
+    const missed = throttledCodes.has(code) || failedCodes.has(code);
+    const current = fetchedNow.has(code) || age < (missed ? misRowPolicy.staleMaxMs : misRowPolicy.ttlMs) ? hit?.row || null : null;
+    const row = latestMisRow(code, current, reference.byCode.get(code));
+    if (!row) continue;
+    if (row !== current) heldRows.set(code, current);
+    if (missed) staleServed += 1;
+    rows.push(row);
   }
-  return { rows, throttledCodes, staleServed, error: error ? (error.message || String(error)) : null };
+  return { rows, heldRows, throttledCodes, staleServed, error: error ? (error.message || String(error)) : null };
 }
 
-// 回 { rows, throttledCodes, staleServed, error }；排隊執行，永不因上一個請求失敗而卡住隊伍。
+// 回 { rows, heldRows, throttledCodes, staleServed, error }；排隊執行，永不因上一個請求失敗而卡住隊伍。
 function fetchMisQuotesBudgeted(codes, reference, priorityCount = 0) {
   const run = misQueue.then(() => fetchMisQuotesNow(codes, reference, priorityCount));
   misQueue = run.catch(() => {});
@@ -7948,12 +7995,14 @@ async function getQuotes(codes, priority = 0) {
 
   let realtimeRows = [];
   let realtimeError;
+  let heldRows = new Map();
   let misThrottledCodes = new Set();
   let misStaleServed = 0;
   try {
     const mis = await fetchMisQuotesBudgeted(normalizedCodes, reference, priorityCount);
     realtimeRows = mis.rows;
     realtimeError = mis.error;
+    heldRows = mis.heldRows;
     misThrottledCodes = mis.throttledCodes;
     misStaleServed = mis.staleServed;
   } catch (error) {
@@ -7976,15 +8025,18 @@ async function getQuotes(codes, priority = 0) {
     // 這一輪因 MIS 預算沒去問的代號不轉嫁給 Yahoo（那只是把被限流的風險搬到另一個上游，而且 Yahoo 慢 20 分鐘）；下一輪就會補上。
     if (misThrottledCodes.has(code)) return false;
     const q = realtimeQuotes.get(code);
-    return !q || q.priceStale || q.price === null;
+    // 沿用保留成交時仍查備援：MIS 長時間缺價，Yahoo 可能已有較新的成交。
+    return !q || q.priceStale || q.price === null || heldRows.has(code);
   });
   if (staleCodes.length) {
     await mapLimit(staleCodes, 4, async (code) => {
       const ref = fallbackQuotes.get(code);
       const y = await fetchYahooQuote(code, ref?.exchange);
       if (!y || !Number.isFinite(y.price) || y.rawDate !== toTaipeiCompactDate()) return;
-      // 回到原始 MIS 列，避免把顯示用的舊收盤混入 Yahoo 的當日報價。
-      const row = misRowsByCode.get(code);
+      const held = heldRows.has(code);
+      if (held && y.at <= misRowTime(misRowsByCode.get(code))) return;
+      // 回到本輪原始 MIS 列，避免把顯示用的舊收盤或保留的成交混入 Yahoo 的當日報價。
+      const row = held ? heldRows.get(code) : misRowsByCode.get(code);
       const todayClose = toCompactDate(ref?.rawDate || ref?.asOf || "") === y.rawDate ? ref : null;
       const base = row && toCompactDate(row.d || row["^"] || "") === y.rawDate
         ? normalizeMisQuote(row, todayClose)
