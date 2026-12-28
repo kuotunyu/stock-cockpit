@@ -8,6 +8,9 @@ const WallDate = Date;
 window.Date = class extends WallDate {
   constructor(...args) { super(...(args.length ? args : [now()])); }
   static now() { return now(); }
+  toLocaleString(locale,options) {
+    return super.toLocaleString(locale,{timeZone:"Asia/Taipei",...options});
+  }
 };
 function memory() {
   const map = new Map();

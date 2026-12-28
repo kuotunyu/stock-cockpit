@@ -35,6 +35,7 @@ for (const engine of engines) for (const width of [390,1440]) {
     const frame = page.frames()[1];
     const first = frame.locator('#watchRows .stock-row[data-code="2330"]');
     await first.waitFor();
+    assert.match(await frame.locator("body").innerText(),/09:59:40/);
     assert.equal(await frame.locator("#watchRows .stock-row").count(),8);
     assert.match(await first.innerText(),/1210/);
     for (const context of [page,frame]) assert.equal(await context.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -88,9 +89,10 @@ for (const engine of engines) for (const width of [390,1440]) {
     await at("13:30:00");
     assert.equal(await page.locator("#play").innerText(),"重播");
     assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
-    await press("#reset");
+    await Promise.all([page.waitForEvent("framenavigated",{predicate:f=>f===page.mainFrame()}),press("#reset")]);
     await page.waitForSelector("#play:enabled");
     await at("09:59:40");
+    await page.frames()[1].locator("#watchRows .stock-row").first().waitFor();
     assert.equal(await page.frames()[1].evaluate(()=>tradesState.records.length),0);
     assert.deepEqual(errors,[]);
   });
