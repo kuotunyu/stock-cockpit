@@ -18,7 +18,7 @@ const baseRules = {
 };
 
 export default [
-  { ignores: ["node_modules/**", "lucide.min.js", ".data/**", ".data-preview/**", ".agents/**", ".claude/**", "fonts/**"] },
+  { ignores: ["test-results/**", "node_modules/**", "lucide.min.js", ".data/**", ".data-preview/**", ".agents/**", ".claude/**", "fonts/**"] },
   {
     files: ["server.mjs", "verification-evidence.mjs", "verification-policy.mjs", "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "scripts/**/*.mjs", "tests/**/*.mjs", "eslint.config.mjs"],
     languageOptions: { ecmaVersion: 2025, sourceType: "module", globals: { ...globals.node } },
@@ -31,7 +31,7 @@ export default [
     rules: { "no-undef": "off" },
   },
   {
-    files: ["demo/*.mjs"],
+    files: ["demo/*.mjs", "replay/*.mjs"],
     languageOptions: { ecmaVersion: 2025, sourceType: "module", globals: { ...globals.browser } },
     rules: baseRules,
   },

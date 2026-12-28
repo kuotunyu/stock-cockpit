@@ -4,6 +4,7 @@ node_modules/
 .data/
 .data-preview/
 test-results/browser/
+test-results/pages/
 log/
 .env
 *.pfx

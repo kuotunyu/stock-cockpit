@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { chromium, webkit } from "playwright";
+import { buildPages } from "../../scripts/build-pages.mjs";
+
+const engines = process.env.STOCK1_QUOTE_WEBKIT==="1" ? [chromium,webkit] : [chromium];
+for (const engine of engines) for (const width of [390,1440]) {
+  test(`Market Replay · ${engine.name()} ${width}px · 原版看盤、事件軌跡與隔離`, async t => {
+    const dir = await mkdtemp(join(tmpdir(),"stock-replay-"));
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+    const out = join(dir,"pages");
+    await buildPages(out);
+    const browser = await engine.launch();
+    t.after(()=>browser.close());
+    const mobile = width<500;
+    const page = await browser.newPage({viewport:{width,height:mobile?844:900},hasTouch:mobile,isMobile:mobile,
+      reducedMotion:"reduce",timezoneId:"America/New_York"});
+    page.setDefaultTimeout(6500);
+    const errors = [];
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.route("**/*",route=>{
+      const url = new URL(route.request().url());
+      if (url.origin!=="https://example.invalid" || !url.pathname.startsWith("/stock/replay/")) {
+        errors.push(url.href);
+        return route.abort();
+      }
+      const file = url.pathname.slice(7);
+      return route.fulfill({path:join(out,file.endsWith("/")?file+"index.html":file)});
+    });
+    await page.goto("https://example.invalid/stock/replay/");
+    await page.waitForSelector("#play:enabled");
+    const frame = page.frames()[1];
+    const first = frame.locator('#watchRows .stock-row[data-code="2330"]');
+    await first.waitFor();
+    assert.match(await first.innerText(),/1210/);
+    for (const context of [page,frame]) assert.equal(await context.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    const press = selector=>mobile ? page.tap(selector) : page.click(selector);
+    const alert = ()=>frame.evaluate(()=>priceAlertsState.alerts.find(a=>a.id==="replay-cross"));
+    const at = text=>page.waitForFunction(text=>document.querySelector("#clock").textContent===text,text);
+    for (let i=0;i<4;i++) await press("#step");
+    await at("10:00:00");
+    assert.equal((await alert()).history[0].fromPrice,1215);
+    await page.selectOption("#scene","10790");
+    await press("#play");
+    for (let i=0;i<10;i++) await press("#step");
+    await at("12:00:40");
+    assert.equal((await alert()).history.length,0);
+    await press("#log");
+    assert.match(await page.locator("tbody").innerText(),/重建基準/);
+    await press("dialog button");
+    await page.selectOption("#speed","120");
+    await press("#play");
+    await page.waitForFunction(()=>document.querySelector("#hint").textContent.includes("12:01:40"));
+    await press("#play");
+    assert.equal((await alert()).history.length,1);
+    await page.locator("#seek").press("Home");
+    await at("09:00:00");
+    assert.match(await first.innerText(),/1200/);
+    assert.equal((await alert()).history.length,0);
+    await frame.click("#watchAdd");
+    await frame.fill("#searchInput","2382");
+    await frame.click('.search-result[data-code="2382"]');
+    await frame.locator('#watchRows .stock-row[data-code="2382"]').waitFor();
+    await frame.click('[data-watch-list=hold]');
+    const form=frame.locator("#holdingsPanel form").filter({has:frame.locator("[name=code]")}).first();
+    for (const [name,value] of Object.entries({code:"2330",price:"1210",shares:"100"})) {
+      await form.locator("input[name="+name+"]").fill(value);
+    }
+    await form.locator("[name=instrumentType]").selectOption("stock");
+    await form.getByText("記一筆",{exact:true}).click();
+    await frame.waitForFunction(()=>tradesState.portfolio?.holdings[0]?.cost===121000);
+    await frame.click('.nav-action[data-screen=technical]:visible');
+    await frame.click('[data-analysis-period=week]:visible');
+    await frame.waitForFunction(()=>technicalState.data?.period==="week" && technicalState.data.candles.length>60);
+    await frame.click("#technicalZoomOpen");
+    await frame.locator("#technicalZoomModal").waitFor();
+    await page.selectOption("#scene","16170");
+    await at("13:30:00");
+    assert.equal(await page.locator("#play").innerText(),"重播");
+    assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+    await press("#reset");
+    await page.waitForSelector("#play:enabled");
+    await at("09:59:40");
+    assert.equal(await page.frames()[1].evaluate(()=>tradesState.records.length),0);
+    assert.deepEqual(errors,[]);
+  });
+}

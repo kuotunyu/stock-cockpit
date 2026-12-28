@@ -1,0 +1,56 @@
+/* Terminal-only restrictions. Keep the rest of the app stylesheet unchanged. */
+#holdingsPanel:not([hidden])::before {content:"模擬帳本 · 僅計手填費稅，重設即清除"; display:block; padding:8px; font-size:13px; color:#ffcb73}
+#sourcePill, #loginGate, [data-source-option=broker], [data-broker-settings-form], [data-action=logout],
+[data-setting=source], [data-setting=brokerGuide], [data-setting=backup], [data-setting=system],
+[data-setting=account], [data-setting=mobile], [data-action=enable-alert-notifications],
+form:has(input[type=password]) {display:none!important}
+
+.player { margin:0; background:#191d21; color:#edf3f6; font:14px system-ui,sans-serif; color-scheme:dark; height:100vh; height:100dvh; display:flex; flex-direction:column }
+.player * { box-sizing:border-box }
+.player header { background:linear-gradient(110deg,#111e29,#172a36); border-bottom:1px solid #365060; padding:8px clamp(10px,2vw,40px) }
+.bar,.transport,.transport label,.home { display:flex; align-items:center; gap:8px }
+.player a { color:#84e7d9; text-decoration:none }
+.home { font-size:24px; min-height:40px; padding-right:6px }
+.home span { font:700 16px system-ui; color:white }
+.player strong { color:#83e8d5; font-size:13px; white-space:nowrap }
+.player time { font:600 20px monospace; letter-spacing:1px; margin:0 6px }
+.player button,.player select { font:600 14px system-ui; height:40px; padding:0 12px; color:inherit; background:#243a48; border:1px solid #415666; cursor:pointer; border-radius:8px }
+.player select {padding:0 4px}
+.player button:hover,.player select:hover { border-color:#81e7da }
+#play { background:#ffcb73; border-color:#ffcb73; color:#1f262c }
+.transport { flex:1; min-width:0 }
+.transport label { min-width:0; flex:1; color:#b2c5cd; font:13px monospace }
+#seek { flex:1; min-width:0; width:100%; height:36px; accent-color:#6dddd0; cursor:pointer; margin:0 }
+#hint { margin:3px 0 0; color:#b8d3db; font-size:13px }
+#hint.fault { color:#ffcb73 }
+.player iframe { background:#1f2123; border:none; width:100%; flex:1; min-height:0 }
+.player dialog { background:#192b36; color:inherit; border:1px solid #455867; border-radius:16px; width:min(500px,96vw); padding:18px; line-height:1.6 }
+.player dialog::backdrop {background:#050c13b8}
+.player dialog form {float:right}
+.player h2 {font-size:18px;margin:4px 0 16px}
+.player table {width:100%; text-align:left; font:13px monospace; border-collapse:collapse}
+.player :is(td,th) {border-bottom:1px solid #39505d; padding:5px 0}
+.player th {color:#83e8d5}
+@media(max-width:1000px) {
+  .bar { flex-wrap:wrap; gap:4px; justify-content:space-between }
+  .transport { flex:0 0 100%; gap:5px }
+  .player header { padding:4px 9px 6px }
+  .player button {padding:0 9px}
+  .player time {margin:0; font-size:18px}
+  .home {padding:0; min-width:26px;justify-content:center}
+}
+@media(max-width:580px) {
+  .home span {display:none}
+  .transport label {font-size:0;gap:0}
+  .player button {padding:0 7px}
+  .player dialog {font-size:13px;padding:12px}
+  .player table {font-size:12px}
+  .player :is(button,select){font-size:13px}
+  #hint {font-size:12px}
+}
+@media(max-height:500px) and (min-width:581px) {
+  .home span,.player strong {display:none}
+  .bar {flex-wrap:nowrap}
+  .transport {flex:1}
+  .transport label {font-size:0;gap:0}
+}

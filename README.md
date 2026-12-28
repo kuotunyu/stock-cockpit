@@ -6,7 +6,9 @@
 
 我為自己和朋友做的台股看盤工具。盤中看 K 線、追蹤逐筆成交，盤後驗證選股結果。
 
-**[千檔實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)** · [選股重播](https://kuotunyu.github.io/stock-cockpit/#replay) · [30 秒影片](https://kuotunyu.github.io/stock-cockpit/#video) · [本機啟動](#快速開始)
+**[直接操作原版看盤室](https://kuotunyu.github.io/stock-cockpit/replay/)** · [千檔實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html) · [選股重播](https://kuotunyu.github.io/stock-cockpit/#replay) · [30 秒影片](https://kuotunyu.github.io/stock-cockpit/#video) · [本機啟動](#快速開始)
+
+免登入體驗 [Market Replay](docs/market-replay.md)。選「斷線重連」，看台積電跳過提醒價後，為什麼要等下一次穿越才響。全程使用合成行情。
 
 <picture>
   <source media="(max-width: 580px)" srcset="docs/assets/mobile-chart.png">

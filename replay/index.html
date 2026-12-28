@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Replay · 盤勢雷達</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="controls.css">
+  <script type="module" src="controls.mjs"></script>
+</head>
+<body class="player">
+  <header>
+    <div class="bar">
+      <a class="home" href="../" aria-label="返回展示首頁">‹ <span>Market Replay</span></a>
+      <strong>合成行情</strong>
+      <time id="clock">09:59:40</time>
+      <select aria-label="跳到情境" id="scene">
+        <option value="" disabled>選擇情境</option>
+        <option value="0">開盤</option>
+        <option value="3580" selected>向上突破</option>
+        <option value="7190">盤中急跌</option>
+        <option value="10790">斷線重連</option>
+        <option value="16170">收盤回顧</option>
+      </select>
+      <button id="log">紀錄</button>
+      <div class="transport">
+        <button id="play" disabled>載入</button>
+        <button id="step" aria-label="下一筆，前進五秒">+5s</button>
+        <select id="speed" aria-label="播放速度">
+          <option value="1">1×</option><option value="5" selected>5×</option><option value="30">30×</option><option value="120">120×</option>
+        </select>
+        <label>09:00<input aria-label="盤中時間" type="range" id="seek" min="0" max="16200" step="5" value="3580">13:30</label>
+        <button id="reset" title="清除操作並重新開始">重設</button>
+      </div>
+    </div>
+    <p id="hint">正在載入原版看盤室…</p>
+  </header>
+  <iframe title="盤勢雷達原版看盤室" src="terminal.html?screen=watchlist"></iframe>
+  <dialog aria-labelledby="title">
+    <form method="dialog"><button>關閉</button></form>
+    <h2 id="title">2330 事件紀錄</h2>
+    <p>2026/09/07 台北時間 · 每 5 秒一筆合成報價。穿越提醒需連續觀察兩筆成交，斷線後重新建立基準。</p>
+    <table><thead><tr><th>重播時間</th><th>成交時間</th><th>價格</th><th>提醒狀態</th></tr></thead><tbody></tbody></table>
+    <p>僅列最近 12 筆。跳轉會重置示範提醒與事件紀錄，保留手動操作。重設或重新載入會清除全部操作。自選、筆記及模擬帳本只在此頁有效，請勿輸入真實資料。</p>
+    <a href="../#replay">另看選股更正與發布順序實驗 →</a>
+  </dialog>
+</body>
+</html>
