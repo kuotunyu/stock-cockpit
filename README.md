@@ -24,7 +24,7 @@
 - [1,000 檔同時改價](#一千檔同時改價)　排名固定時，畫面更新 p95 從 **339.2 降至 193.7 ms**。排名反轉時，結果反而慢了 26.9 ms。
 - [自選股儲存](#只改一檔自選股)　背景同時寫入時，壓縮已完成的驗證紀錄讓儲存 p95 從 **2,124.0 降至 107.4 ms**。
 
-[報價與提醒](#行情時效) · [選股驗證](#一次選股的兩份清單) · [故障復盤](docs/postmortems.md) · [效能實驗](#工程設計) · [離線重現](#離線重現) · [架構圖](docs/architecture.md#系統架構) · [部署與維護](docs/operations.md)
+[報價與提醒](#行情時效) · [選股驗證](#一次選股的兩份清單) · [故障復盤](docs/postmortems.md) · [效能實驗](#工程設計) · [離線重現](#離線重現) · [架構決策](docs/adr/README.md) · [架構圖](docs/architecture.md#系統架構) · [部署與維護](docs/operations.md)
 
 ## 行情時效
 
@@ -100,6 +100,8 @@
 ## 工程設計
 
 前端用原生 JavaScript 與 Canvas，支援桌機、手機和 PWA。後端用 Node.js 原生 HTTP，部署在一台主機，由單一程序負責寫入 JSON。
+
+**[架構決策紀錄](docs/adr/README.md)**　[儲存後斷線，能再按一次嗎？](docs/adr/0003-write-outcomes.md) · [什麼時候值得改用 SQLite？](docs/adr/0002-storage.md) · [大型程式從哪裡拆？](docs/adr/0005-boundaries.md)
 
 ### Engineering Postmortems｜工程故障復盤
 

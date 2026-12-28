@@ -1,0 +1,36 @@
+# ADR 0005　先抽離可獨立驗證的規則，保留原有入口
+
+**逐步採用**　／　模組邊界與交付
+
+`server.mjs` 和 `app.js` 仍是兩個大型入口。前者協調 HTTP、外部資料、排程與提交，後者協調畫面狀態、事件和渲染。直接按檔案長度切段，可能讓同一份可變狀態分散到更多地方。優先挑出輸入、輸出與副作用可以說清楚的部分。
+
+## 已經拆出的邊界
+
+| 模組 | 它負責 | 呼叫端仍負責 |
+| --- | --- | --- |
+| [verification-policy.mjs](../../verification-policy.mjs) | 判斷發布範圍、完整性與模型身分 | 在最新草稿內查重、提交、確認可讀 |
+| [verification-evidence.mjs](../../verification-evidence.mjs) | 驗證證據的壓縮、解碼與檢查 | 選擇保存時點、備份與復原 |
+| [portfolio-risk.js](../../portfolio-risk.js) | 讓前後端共用報價證據與風險計算 | 取得部位、計畫與行情，決定介面呈現 |
+| [broker-stream.mjs](../../broker-stream.mjs) | 過濾成交、管理單一訂閱與心跳 | 提供連線、授權檢查和資源釋放回呼 |
+
+不同模組需要不同測法。發布分類可直接傳入一組資料；串流具有生命週期，應用可控的連線與時間驗證。[故障實驗室](../../replay/fault-engine.mjs)把記憶體連線接到同一個 `streamTrades`，可以重播重複序號與斷線。這項驗證不涵蓋真實券商連線。
+
+## 為何暫時保留兩個入口
+
+整批改為前端模組會同時改動腳本載入、全域名稱、測試注入與展示頁。把後端拆成多個獨立服務則需要另外處理跨程序提交、授權和部分失敗。現階段先把規則變成可單測的模組，維持現有部署方式。代價是入口仍然很大，新增功能仍須追蹤共用狀態與初始化順序。
+
+## 下一個候選邊界，尚未實作
+
+若下一次行情改動又要在前景、背景及重播分別修正穿越判定，可先隔離 [`alertObservation`](../../app.js#L2828)。候選介面接收提醒條件、上一筆樣本、本筆成交、來源及判定時間，回傳下一筆樣本與觸發紀錄。保留清除狀態、網路、通知及畫面更新在呼叫端。
+
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L4615-L4622)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+
+[日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
+
+## 驗證
+
+```sh
+node --test --test-concurrency=2 tests/backend/verification-evidence-codec.test.mjs tests/backend/verification-model-version.test.mjs tests/frontend/quote-merge.test.mjs tests/frontend/price-alerts.test.mjs tests/browser/faults.test.mjs
+```
+
+[全部決策](README.md) · [系統架構](../architecture.md)

@@ -11,7 +11,7 @@
 | [03　凌晨才失敗的測試](#midnight) | 同一測試 10:00 通過，02:00 失敗 | 對齊交易日與測試時鐘 |
 | [04　自選股儲存延遲](#save) | 50 輪合計有 66.5% 耗時發生在輪到自己寫入之前 | 拆分請求時間，保留樣本順序 |
 
-[直接重跑三組歷史對照](#reproduce) · [互動式故障實驗室](https://kuotunyu.github.io/stock-cockpit/replay/faults.html)
+[直接重跑三組歷史對照](#reproduce) · [架構決策紀錄](adr/README.md) · [互動式故障實驗室](https://kuotunyu.github.io/stock-cockpit/replay/faults.html)
 
 前三篇取自已提交的程式與測試，輸入均為合成資料。第四篇來自本機壓測。這些證據能確認程式行為，無法推算曾有多少使用者遇到問題、交易損失或服務停機時間。
 
