@@ -1,65 +1,79 @@
 # Stock Cockpit｜盤勢雷達
 
 [![CI](https://github.com/kuotunyu/stock-cockpit/actions/workflows/ci.yml/badge.svg)](https://github.com/kuotunyu/stock-cockpit/actions/workflows/ci.yml)
-![Node.js 22/24](https://img.shields.io/badge/Node.js-22%20%7C%2024-339933?logo=nodedotjs&logoColor=white)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Reliability](https://github.com/kuotunyu/stock-cockpit/actions/workflows/reliability.yml/badge.svg)](https://github.com/kuotunyu/stock-cockpit/actions/workflows/reliability.yml)
+[![MIT](https://img.shields.io/badge/License-MIT-526176)](LICENSE)
 
-我為自己和朋友寫了這套台股看盤工具。盤中看自選股和 K 線、記錄交易，收盤後保存選股清單，用後續行情驗證。
+我為自己和朋友做的台股看盤工具。盤中看 K 線、追蹤逐筆成交，盤後驗證選股結果。
 
-**[30 秒操作影片](https://kuotunyu.github.io/stock-cockpit/#video)** · [選股發布重播](https://kuotunyu.github.io/stock-cockpit/) · [行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)
+**[千檔實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)** · [選股重播](https://kuotunyu.github.io/stock-cockpit/#replay) · [30 秒影片](https://kuotunyu.github.io/stock-cockpit/#video) · [本機啟動](#快速開始)
 
-展示免登入，畫面與效能實驗都用合成資料。要看實際行情，請先[在本機啟動](#快速開始)。
+<picture>
+  <source media="(max-width: 580px)" srcset="docs/assets/mobile-chart.png">
+  <img src="docs/assets/overview.png" width="100%" alt="技術分析工作區，主圖同步顯示日 K、均線和成交量，個股明細另列最新報價與提醒">
+</picture>
 
-- **[資料更正](#一次選股的兩份清單)**　重算後多選了一檔，該算進成績嗎？系統另存更正，成績單仍追蹤首次正式發布的清單。
-- **[前端渲染](#一千檔同時改價)**　1,000 檔同時改價、排名固定時，更新 p95 從 **339.2 降到 193.7 ms**。排名反轉時沒有穩定改善。
-- **[後端儲存](#只改一檔自選股)**　在背景同時寫入的測試中，無損壓縮驗證證據讓自選股儲存 p95 從 **2,124.0 降到 107.4 ms**。
+*線上展示免登入，使用合成行情。9 月 4 日收盤 1,190 元，9 月 7 日盤中 1,210 元。手機可橫滑逐根查價。*
 
-![隔日沖桌面版，左側為功能導覽，中間是收盤後的三組訊號，右側為選定股票的盤中報價與日 K 線](docs/assets/overview.png)
+**兩個可重現的效能實驗**　以下時間取第 95 百分位（p95），反映較慢的那批操作。
 
-*合成資料示範。中間是 9 月 4 日收盤後的選股依據，右側是 9 月 7 日的模擬報價。兩個時間點分開顯示。*
+- [1,000 檔同時改價](#一千檔同時改價)　排名固定時，畫面更新 p95 從 **339.2 降至 193.7 ms**。排名反轉時，結果反而慢了 26.9 ms。
+- [自選股儲存](#只改一檔自選股)　背景同時寫入時，壓縮已完成的驗證紀錄讓儲存 p95 從 **2,124.0 降至 107.4 ms**。
 
-<details>
-<summary>手機畫面 · 隔日沖總覽與技術分析</summary>
-
-| 收盤後先看三組訊號 | 切到技術分析，查看日 K、成交量與 MACD |
-|:---:|:---:|
-| <img src="docs/assets/mobile-overview.png" width="300" alt="手機上的隔日沖總覽，訊號卡依序排列，下方有五個導覽分頁"> | <img src="docs/assets/mobile-chart.png" width="300" alt="手機技術分析頁的日 K、均線、成交量與 MACD 圖"> |
-
-兩張圖都用同一組合成資料，在 Chromium 的 430 px 寬視窗擷取。
-
-</details>
-
-[行情時效](#行情時效) · [工程設計](#工程設計) · [離線重現](#離線重現) · [架構與時序圖](docs/architecture.md) · [使用與維護](docs/operations.md)
-
-在本機版「技術分析」選一檔自選股，用滑鼠、左右鍵或手機橫滑逐根看開高低收、成交量和 MACD。按「最新」回到最後一根，按「設提醒」可開啟同檔股票的到價表單。
+[報價與提醒](#行情時效) · [選股驗證](#一次選股的兩份清單) · [效能實驗](#工程設計) · [離線重現](#離線重現) · [架構圖](docs/architecture.md#系統架構) · [部署與維護](docs/operations.md)
 
 ## 行情時效
 
-選「官方資料」時，盤中前景分頁約每 10 秒查一次已追蹤的股票。上方時間代表這批資料何時產生。**想知道某一檔的報價時間，請看個股明細。** [盤中實測與更新限制](docs/quote-latency.md)說明為什麼查詢成功仍可能沒有新成交。
+**同一檔股票，為什麼有兩個價格？** 中間的模擬成交已到 1,215 元，下方快照仍是 1,210 元。分開顯示，避免把新成交價和舊快照的高低點拼在一起。點圖可看原尺寸。
 
-選「券商資料」時，登入並在「更多 → 富邦 API」完成個人設定，取得券商快照後，在個股明細按 **開啟串流**。前景可監看一檔富邦逐筆成交和到價提醒，切到背景或更換個股會停止。下方快照與行情列表仍需手動更新。[訂閱方式、重連與限制](docs/quote-latency.md#富邦逐筆成交)
+<p align="center">
+  <a href="docs/assets/screen-mobile.png"><img src="docs/assets/screen-mobile.png" width="31%" alt="自選股，依漲跌、變價與報價狀態篩選"></a>
+  <a href="docs/assets/mobile-stream.png"><img src="docs/assets/mobile-stream.png" width="31%" alt="富邦逐筆成交 1,215 元，與稍早的 1,210 元快照分開顯示"></a>
+  <a href="docs/assets/mobile-alerts.png"><img src="docs/assets/mobile-alerts.png" width="31%" alt="提醒中心列出等待中、接近目標及已觸發的提醒"></a>
+</p>
 
-盤中選股和自選股用短暫紅框或綠框標出相較上一輪上漲或下跌的價格。「更多 → 提醒中心」可以查看等待中、接近目標與已觸發的提醒，並試聽音效和測試已授權的桌面通知。
+- **官方行情**　盤中前景約每 10 秒查詢完整清單，最多 25 檔優先重查。背景只查待觸發提醒，最快每 30 秒一次。
+- **富邦快照**　手動重新整理列表、個股明細和持股估值。
+- **富邦逐筆**　每個帳號可在前景訂閱一檔，依成交判斷提醒。切換個股或進入背景即停止。
 
-點頂欄的行情時間，打開「行情連線與延遲」。面板分開顯示查詢耗時、上次收到回應的時間，以及盤中個股報價距今多久。
+點頂欄的時間可查看查詢耗時。想知道某一檔的價格有多新，請看**個股報價時間**。缺價時保留原時間並標示缺價，盤中超過兩分鐘會標示舊報價。
 
-提醒有兩種判斷方式。假設目標價是 100 元，第一筆有效報價已是 101 元，「漲到」會觸發，「向上穿越」則要先觀察到低於 100 元的價格，再看到 100 元以上的報價。向下穿越方向相反。到「更多 → 提醒中心」可查觸發價格、來源與時間，並重新啟用。每條提醒保留最近 10 次紀錄，輪詢間的短暫穿越可能無法捕捉。
+### 斷線後的第一筆，算穿越嗎？
 
-本輪缺價時，畫面保留前次價格和原報價時間，並標示「缺價」。盤中超過兩分鐘的個股報價會標示為「舊報價」。若只收到 MIS 參考價、Yahoo 備援或收盤價，提醒會等到下一筆有效成交報價。到價判斷還要求報價在當日、未早於提醒建立時間且距今兩分鐘內。[查看來源、快取與提醒限制](docs/architecture.md#盤中報價的時間)
+假設目標價是 100 元。重新連線後收到 101 元，「漲到」可以觸發，「向上穿越」還得等到兩筆連續的有效成交。圖中要等到 **10:00:07**，才有足夠證據。
+
+![向上穿越的四筆成交。斷線前 99 元，重連後 101 元重新取樣，再從 99 元升到 101 元才觸發提醒。](docs/assets/alert-crossing.svg)
+
+「更多 → 提醒中心」保留每條提醒最近 10 次的時間、成交價與來源。參考價、收盤價和 Yahoo 備援不觸發提醒。斷線期間不補播，輪詢間短暫穿越也可能漏掉。
+
+<details>
+<summary>開啟富邦逐筆與查看驗收範圍</summary>
+
+登入後到「更多 → 富邦 API 教學與設定」，完成個人設定並測試連線。切到「券商資料」，等快照更新後，在個股明細按「開啟串流」。
+
+後端透過 WebSocket 訂閱富邦成交，瀏覽器以同源 EventSource 接收。測試使用模擬 SDK，涵蓋訂閱、斷線重取樣與登出關閉。真實券商帳號授權和盤中延遲仍待驗收。
+
+[盤中取樣與訂閱限制](docs/quote-latency.md) · [成交過濾](broker-stream.mjs) · [串流整合測試](tests/browser/broker-wire.test.mjs) · [提醒測試](tests/browser/broker-stream.test.mjs)
+
+</details>
+
+[完整介面圖集](docs/architecture.md#介面圖集) · [行情時間與價格來源](docs/architecture.md#盤中報價的時間) · [盤中延遲實測](docs/quote-latency.md)
 
 ## 一次選股的兩份清單
 
-假設同一天的波段策略跑了兩次。第二次多選了一檔，連第一檔的計畫價也變了。成績單該用哪一份？
+週五收盤後，策略選出 2330，計畫進場價 100 元。上游資料補齊後重算，進場價變成 200 元，還多選了 1101。**週一的成績單應該追蹤哪一份？**
 
-試著[交換兩份清單的發布順序](https://kuotunyu.github.io/stock-cockpit/#replay)，對照每次送入的內容與最後留下的計畫。展示頁重播兩組預先算好的結果，[自動化測試](tests/backend/demo-replay.test.mjs)會用後端的發布函式逐步核對。
+[交換 A 與 B 的發布順序](https://kuotunyu.github.io/stock-cockpit/#replay)，看看哪些股票留在成績單。下表是先送 A、再送 B、最後重送 A 的合成案例。
 
-| 同一交易日、同一選股版本 | 收到的結果 | 系統如何處理 |
+| 收到的清單 | 系統動作 | 成績單追蹤 |
 | --- | --- | --- |
-| 首次完整掃描 | 2330，計畫進場價 100 元 | 正式發布，保存原始計畫與訊號 ID |
-| 上游補齊資料後重算 | 2330 改為 200 元，新增 1101 | 另存更正，原始清單仍只有 2330，進場價仍是 100 元 |
-| 再次送入第一份資料 | 2330，計畫進場價 100 元 | 沿用原發布紀錄，沒有多算一次 |
+| A　2330，100 元 | 首次正式發布，保存訊號 ID | 2330，100 元 |
+| B　2330，200 元，另加 1101 | 另存更正供日後查核 | 2330，100 元 |
+| A　重送最初的內容 | 沿用原紀錄，避免重複計算 | 2330，100 元 |
 
-這是[可重跑的合成案例](tests/backend/verification-publication.test.mjs#L21-L33)。正式發布還要符合固定掃描範圍與資料品質條件。資料齊全但選出零檔，算一次成功採集。來源全數失敗時，系統會留下暫定結果，不能把那天算成零檔。
+同一交易日、同一策略版本，以首次符合範圍與品質條件的完整清單為準。資料齊全但選出零檔，仍算成功採集。來源全數失敗時只留下暫定結果。
+
+[逐步核對展示與後端](tests/backend/demo-replay.test.mjs) · [發布測試](tests/backend/verification-publication.test.mjs#L21-L33) · [隔日沖總覽](docs/assets/screen-overnight.png)
 
 <details>
 <summary>如果週五的清單到週一開盤前後才寫完，能用開盤價驗證嗎？</summary>
@@ -81,27 +95,29 @@
 
 ## 工程設計
 
-前端用原生 JavaScript 和 Canvas 繪圖，支援桌機與手機，可安裝為 PWA。後端用 Node.js 原生 HTTP，少數帳號共用一台主機，資料由單一程序寫入 JSON。
+前端用原生 JavaScript 與 Canvas，支援桌機、手機和 PWA。後端用 Node.js 原生 HTTP，部署在一台主機，由單一程序負責寫入 JSON。
 
 ### 一千檔同時改價
 
-[開啟行情更新實驗室](https://kuotunyu.github.io/stock-cockpit/lab.html)，選「排名輪換」。每一檔的名次都變了，但只要把領先的一組移到最後，另外 889 列就不必搬動。程式用[最長遞增子序列](app.js#L9019)找出能保留相對順序的列，再原地更新價量與走勢圖。
+全部股票都換了名次，仍有 **889 列可以留在原地**。當第一組移到最後，其餘八組的相對順序不變。程式用[最長遞增子序列](app.js#L9019)找出這些列，只搬動剩下 111 列。
+
+[![一千檔更新 p95。排名固定從 339.2 降到 193.7 毫秒，輪換從 306.1 降到 212.0 毫秒，反轉從 295.8 增至 322.7 毫秒。](docs/assets/rank-flow.svg)](https://kuotunyu.github.io/stock-cockpit/lab.html)
+
+每條線代表一組同漲跌幅的股票。下方數字比較重建整列與原地更新的 p95 耗時，單位為毫秒。排名反轉時要搬動 875 列，這次量到的結果反而慢了 26.9 毫秒。
+
+**[在你的瀏覽器跑一次](https://kuotunyu.github.io/stock-cockpit/lab.html)** · [完整報告與反轉複測](docs/quote-bulk.md) · [1,700 筆原始樣本](docs/benchmarks/quote-bulk-18d30aa.json) · [逐列驗證](tests/frontend/quote-bulk.test.mjs)
+
+<details>
+<summary>查看實驗室畫面、量測方法與前三輪實驗</summary>
 
 <a href="https://kuotunyu.github.io/stock-cockpit/lab.html">
   <picture>
     <source media="(max-width: 580px)" srcset="docs/assets/quote-lab-mobile.png">
-    <img src="docs/assets/quote-lab.png" alt="1,000 檔輪換只需搬動 111 列。桌機報告 p95 從 306.1 降到 212.0 毫秒。點圖開啟實驗室。">
+    <img src="docs/assets/quote-lab.png" alt="行情更新實驗室的排名輪換情境，可切換 260 檔或 1,000 檔並在本機重播">
   </picture>
 </a>
 
-切到「排名反轉」，需要搬動的列增至 **875**。即使 JavaScript 更早完成，等到第二次畫面回呼的時間也沒有穩定縮短。
-
-桌機報告在 Chromium 跑完整選股頁，每組 50 次，p95 取由快到慢第 48 筆。實驗室的「在此裝置實測」用精簡清單，各量 3 次取中位數。兩者都不含網路延遲，無法用來推算行情有多新。
-
-[更新演算法與反轉複測](docs/quote-bulk.md) · [1,700 筆原始樣本](docs/benchmarks/quote-bulk-18d30aa.json) · [逐列驗證](tests/frontend/quote-bulk.test.mjs)
-
-<details>
-<summary>從初次渲染到增量更新的三輪實驗</summary>
+桌機報告在 Chromium 測完整選股頁，每組 50 次，p95 取由快到慢第 48 筆。實驗室用精簡清單各測 3 次，取中位數。兩者都不含網路延遲。
 
 前三輪實驗記錄了[延後整列繪製的列高問題](docs/quote-render.md)、[保留畫面外走勢圖的取捨](docs/quote-optimization.md)，以及[只改一檔時如何沿用其餘 999 列](docs/quote-updates.md)。
 
@@ -109,13 +125,19 @@
 
 ### 只改一檔自選股
 
-自選股與選股證據共用主檔。每次儲存都得等前面的寫入完成，再複製、序列化並寫回整份資料。幾週前的驗證紀錄也會影響今天的等待時間。
+自選股和歷史驗證證據存在同一個主檔。每次儲存都要等前面的寫入完成，再複製、序列化並寫回整份資料。幾週前的選股紀錄也會影響今天按下儲存後要等多久。
 
-用相同程式和 20 個完成日的合成資料，比較兩種保存格式。把已完成的證據無損壓縮後，主檔從 **95.35 縮到 4.64 MiB**。有背景寫入時，自選股儲存 p95 從 2,124.0 降到 107.4 ms。資料刻意重複，計時不含首次壓縮，實際效果取決於資料內容與硬體。
+| 20 個完成日的合成資料 | 原始格式 | 無損壓縮後 |
+| --- | ---: | ---: |
+| 主檔大小 | 95.35 MiB | **4.64 MiB** |
+| 背景同時寫入時，儲存自選股的 p95 | 2,124.0 ms | **107.4 ms** |
+
+兩組使用相同程式與資料。樣本刻意重複，計時不含首次壓縮，實際效果取決於資料內容與硬體。
 
 [儲存實驗與原始樣本](docs/performance.md) · [寫入耗時分解](docs/save-cost.md) · [證據壓縮實作](verification-evidence.mjs)
 
-### 寫入失敗或連線中斷
+<details>
+<summary>寫檔失敗、斷線與重複送出如何處理</summary>
 
 | 可能發生的狀況 | 如何處理 | 可重現的測試 |
 | --- | --- | --- |
@@ -125,6 +147,8 @@
 | PWA 更新到一半斷線 | 保留可用的舊版介面。行情 API 不從離線快取讀取 | [Chromium 離線重開](tests/browser/pwa-lifecycle.test.mjs) |
 
 [系統架構與交易時序](docs/architecture.md) · [選股與帳本規則](docs/architecture.md#策略驗證與選股引擎) · [驗證模型與證據保存](docs/verification.md)
+
+</details>
 
 ## 離線重現
 
@@ -157,6 +181,8 @@ node --test tests/backend/verification-review-template.test.mjs
 
 ## 快速開始
 
+[![Node.js 22 / 24](https://img.shields.io/badge/Node.js-22%20%7C%2024-34775B)](package.json)
+
 建議使用 **Node.js 24.15.0 以上的 24.x**，或 22.22.2 以上的 22.x。這兩個版本範圍可執行完整的開發測試。只執行 App 的最低版本見 [package.json](package.json)。
 
 ```sh
@@ -184,7 +210,7 @@ npm run test:browser
 
 `npm test` 在臨時目錄執行後端和前端 DOM 測試。瀏覽器套件另外檢查鍵盤操作、手機畫面、輪詢中的表單與離線重開。
 
-要連線檢查官方來源和 Yahoo 的欄位，可另跑 `npm run test:live`。網路失敗會跳過該項，請查看跳過數。[CI](.github/workflows/ci.yml) 在主分支推送、標籤與 PR 時檢查離線套件，[Reliability](.github/workflows/reliability.yml) 每日另跑日期測試與上游檢查。詳細命令、隔離規則與覆蓋率限制見[測試指南](tests/README.md)。
+要連線檢查官方來源和 Yahoo 的欄位，可另跑 `npm run test:live`。請一併查看失敗和跳過的項目。[CI](.github/workflows/ci.yml) 在主分支推送、標籤與 PR 時檢查離線套件，[Reliability](.github/workflows/reliability.yml) 每日另跑日期測試與上游檢查。詳細命令、隔離規則與覆蓋率限制見[測試指南](tests/README.md)。
 
 </details>
 
@@ -204,7 +230,7 @@ npm run test:browser
 | **個人資料** | `/api/watchlists`、`/api/alerts`、`/api/trades`、`/api/trade-plans`、`/api/personal-data/*` | 自選股、到價提醒、交易帳本、個人交易計畫、個人備份匯出與預覽／確認復原 |
 | **券商與備註** | `/api/broker/settings`、`/api/broker/test`、`/api/broker/stream`、`/api/notes`、`/api/notes/recent` | 登入後管理券商行情設定或新增共享備註；近期共享備註可公開讀取 |
 
-完整端點清單由 `node scripts/api-routes.mjs --write` 從 `server.mjs` 的路由表產生（`tests/backend/api-routes.test.mjs` 釘住不漂移）；方法欄以外的請求一律 405，「需登入」未登入回 401，「需管理者」非管理者回 403：
+下表由 [路由表產生器](scripts/api-routes.mjs) 產生，[測試](tests/backend/api-routes.test.mjs) 核對內容。方法不符回傳 `405`，未登入回傳 `401`，管理權限不足回傳 `403`。
 
 <!-- api-routes:start -->
 | 方法 | 路徑 | 登入 |

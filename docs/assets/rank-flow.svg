@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="354" viewBox="0 0 900 354" role="img" aria-labelledby="title desc">
+<title id="title">一千檔的排名變動與更新時間</title>
+<desc id="desc">線條代表排名群組。原序搬動零列，輪換搬動 111 列，反轉搬動 875 列。下方比較完整頁面更新的 p95。</desc>
+<style>
+text{font:500 19px "Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif;fill:#eaf0f7}
+.k{font:600 15px ui-monospace,Consolas,monospace;letter-spacing:1.8px;fill:#9bafc3}
+.h{font-weight:700;font-size:24px}
+.n{font:600 22px ui-monospace,Consolas,monospace}
+.teal{fill:#63e7cc}.amber{fill:#ffbc54}.muted{fill:#a4b5c5}
+@media(prefers-reduced-motion:reduce){.pulse{display:none}}
+</style>
+<rect width="900" height="354" rx="18" fill="#101820"/>
+<text x="30" y="34" class="k">02 / DOM   ·   1,000 ROWS</text>
+<text x="870" y="34" class="k" text-anchor="end">CHROMIUM   /   P95   ·   ms</text>
+<path d="M30 53H870 M300 72V328 M600 72V328" stroke="#30404e"/>
+<g transform="translate(0 0)">
+<text x="150" y="94" text-anchor="middle" class="h">排名固定</text>
+<path d="M44 216 C135 216 165 216 256 216" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="216" r="3" fill="#63e7cc"/><circle cx="256" cy="216" r="3" fill="#63e7cc"/>
+<path d="M44 204 C135 204 165 204 256 204" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="204" r="3" fill="#63e7cc"/><circle cx="256" cy="204" r="3" fill="#63e7cc"/>
+<path d="M44 192 C135 192 165 192 256 192" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="192" r="3" fill="#63e7cc"/><circle cx="256" cy="192" r="3" fill="#63e7cc"/>
+<path d="M44 180 C135 180 165 180 256 180" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="180" r="3" fill="#63e7cc"/><circle cx="256" cy="180" r="3" fill="#63e7cc"/>
+<path d="M44 168 C135 168 165 168 256 168" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="168" r="3" fill="#63e7cc"/><circle cx="256" cy="168" r="3" fill="#63e7cc"/>
+<circle class="pulse" r="4" fill="#fff"><animateMotion path="M44 168 C135 168 165 168 256 168" dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"/></circle>
+<path d="M44 156 C135 156 165 156 256 156" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="156" r="3" fill="#63e7cc"/><circle cx="256" cy="156" r="3" fill="#63e7cc"/>
+<path d="M44 144 C135 144 165 144 256 144" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="144" r="3" fill="#63e7cc"/><circle cx="256" cy="144" r="3" fill="#63e7cc"/>
+<path d="M44 132 C135 132 165 132 256 132" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="132" r="3" fill="#63e7cc"/><circle cx="256" cy="132" r="3" fill="#63e7cc"/>
+<path d="M44 120 C135 120 165 120 256 120" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="120" r="3" fill="#63e7cc"/><circle cx="256" cy="120" r="3" fill="#63e7cc"/>
+<circle class="pulse" r="4" fill="#fff"><animateMotion path="M44 120 C135 120 165 120 256 120" dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"/></circle>
+<text x="150" y="256" text-anchor="middle" class="muted">搬動 0 列</text>
+<text x="150" y="300" text-anchor="middle" class="n">339.2 → <tspan class="teal">193.7</tspan></text>
+<text x="150" y="330" text-anchor="middle" class="teal">縮短 42.9%</text>
+</g>
+<g transform="translate(300 0)">
+<text x="150" y="94" text-anchor="middle" class="h">排名輪換</text>
+<path d="M44 216 C135 216 165 204 256 204" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="216" r="3" fill="#63e7cc"/><circle cx="256" cy="204" r="3" fill="#63e7cc"/>
+<path d="M44 204 C135 204 165 192 256 192" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="204" r="3" fill="#63e7cc"/><circle cx="256" cy="192" r="3" fill="#63e7cc"/>
+<path d="M44 192 C135 192 165 180 256 180" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="192" r="3" fill="#63e7cc"/><circle cx="256" cy="180" r="3" fill="#63e7cc"/>
+<path d="M44 180 C135 180 165 168 256 168" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="180" r="3" fill="#63e7cc"/><circle cx="256" cy="168" r="3" fill="#63e7cc"/>
+<path d="M44 168 C135 168 165 156 256 156" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="168" r="3" fill="#63e7cc"/><circle cx="256" cy="156" r="3" fill="#63e7cc"/>
+<circle class="pulse" r="4" fill="#fff"><animateMotion path="M44 168 C135 168 165 156 256 156" dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"/></circle>
+<path d="M44 156 C135 156 165 144 256 144" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="156" r="3" fill="#63e7cc"/><circle cx="256" cy="144" r="3" fill="#63e7cc"/>
+<path d="M44 144 C135 144 165 132 256 132" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="144" r="3" fill="#63e7cc"/><circle cx="256" cy="132" r="3" fill="#63e7cc"/>
+<path d="M44 132 C135 132 165 120 256 120" stroke="#63e7cc" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="132" r="3" fill="#63e7cc"/><circle cx="256" cy="120" r="3" fill="#63e7cc"/>
+<path d="M44 120 C135 120 165 216 256 216" stroke="#ffbc54" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="120" r="3" fill="#ffbc54"/><circle cx="256" cy="216" r="3" fill="#ffbc54"/>
+<circle class="pulse" r="4" fill="#fff"><animateMotion path="M44 120 C135 120 165 216 256 216" dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"/></circle>
+<text x="150" y="256" text-anchor="middle" class="muted">搬動 111 列</text>
+<text x="150" y="300" text-anchor="middle" class="n">306.1 → <tspan class="teal">212.0</tspan></text>
+<text x="150" y="330" text-anchor="middle" class="teal">縮短 30.7%</text>
+</g>
+<g transform="translate(600 0)">
+<text x="150" y="94" text-anchor="middle" class="h">排名反轉</text>
+<path d="M44 204 C135 204 165 120 256 120" stroke="#ffbc54" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="204" r="3" fill="#ffbc54"/><circle cx="256" cy="120" r="3" fill="#ffbc54"/>
+<path d="M44 192 C135 192 165 132 256 132" stroke="#ffbc54" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="192" r="3" fill="#ffbc54"/><circle cx="256" cy="132" r="3" fill="#ffbc54"/>
+<path d="M44 180 C135 180 165 144 256 144" stroke="#ffbc54" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="180" r="3" fill="#ffbc54"/><circle cx="256" cy="144" r="3" fill="#ffbc54"/>
+<path d="M44 168 C135 168 165 156 256 156" stroke="#ffbc54" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="168" r="3" fill="#ffbc54"/><circle cx="256" cy="156" r="3" fill="#ffbc54"/>
+<circle class="pulse" r="4" fill="#fff"><animateMotion path="M44 168 C135 168 165 156 256 156" dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"/></circle>
+<path d="M44 156 C135 156 165 168 256 168" stroke="#63e7cc" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="156" r="3" fill="#63e7cc"/><circle cx="256" cy="168" r="3" fill="#63e7cc"/>
+<path d="M44 144 C135 144 165 180 256 180" stroke="#ffbc54" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="144" r="3" fill="#ffbc54"/><circle cx="256" cy="180" r="3" fill="#ffbc54"/>
+<path d="M44 132 C135 132 165 192 256 192" stroke="#ffbc54" opacity="0.52" stroke-width="2.4" fill="none"/><circle cx="44" cy="132" r="3" fill="#ffbc54"/><circle cx="256" cy="192" r="3" fill="#ffbc54"/>
+<path d="M44 120 C135 120 165 204 256 204" stroke="#ffbc54" opacity="0.9" stroke-width="2.4" fill="none"/><circle cx="44" cy="120" r="3" fill="#ffbc54"/><circle cx="256" cy="204" r="3" fill="#ffbc54"/>
+<circle class="pulse" r="4" fill="#fff"><animateMotion path="M44 120 C135 120 165 204 256 204" dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"/></circle>
+<text x="150" y="256" text-anchor="middle" class="muted">搬動 875 列</text>
+<text x="150" y="300" text-anchor="middle" class="n">295.8 → <tspan class="amber">322.7</tspan></text>
+<text x="150" y="330" text-anchor="middle" class="amber">增加 9.1%</text>
+</g>
+</svg>

@@ -165,8 +165,18 @@ sequenceDiagram
 - **歷史修正與來源保留**：可新增、修正或刪除交易。經濟內容未變時保留原費稅；修改成交日期、價格、股數等內容時，估算金額由後端重算。
 - **目前邊界**：沒有自動當沖配對、先賣後買或多券商帳戶費率引擎；有欄位不代表已自動驗證資格。
 
-## 早期介面紀錄
+## 介面圖集
 
-以下保留 2026 年 7 月 24 日的畫面，現在的桌面與手機介面見[首頁](../README.md)。隔日沖截圖記錄了兩個市場收盤資料不同步時的提示，畫面數值僅供示意。
+以下畫面以 `e0ad59e` 的程式在 Chromium 擷取，使用合成資料。點圖可看原尺寸。逐筆成交畫面使用模擬券商，未連接個人帳號。
 
-[隔日沖](assets/screen-overnight.png) · [策略雷達](assets/screen-strategy.png) · [技術分析](assets/screen-technical.png) · [處置看板](assets/screen-surveillance.png) · [盤中選股](assets/screen-screener.png) · [舊版手機導覽](assets/screen-mobile.png)
+| 盤中選股 | 自選股工作區 |
+| --- | --- |
+| [![盤中選股](assets/screen-screener.png)](assets/screen-screener.png) | [![自選股](assets/screen-watchlist.png)](assets/screen-watchlist.png) |
+| **技術分析與逐根查價** | **隔日沖總覽** |
+| [![技術分析](assets/screen-technical.png)](assets/screen-technical.png) | [![隔日沖總覽](assets/screen-overnight.png)](assets/screen-overnight.png) |
+| **策略雷達** | **處置看板** |
+| [![策略雷達](assets/screen-strategy.png)](assets/screen-strategy.png) | [![處置看板](assets/screen-surveillance.png)](assets/screen-surveillance.png) |
+
+### 手機版
+
+[隔日沖總覽](assets/mobile-overview.png) · [自選股](assets/screen-mobile.png) · [技術分析](assets/mobile-chart.png) · [富邦逐筆](assets/mobile-stream.png) · [提醒中心](assets/mobile-alerts.png)

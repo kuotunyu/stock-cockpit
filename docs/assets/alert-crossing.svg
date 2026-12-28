@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="345" viewBox="0 0 900 345" role="img" aria-labelledby="title desc">
+<title id="title">斷線時如何判斷向上穿越</title>
+<desc id="desc">目標價為 100 元。斷線前的 99 元與重連後的 101 元不能配成穿越。再次從 99 元升到 101 元才觸發。</desc>
+<style>
+text{font:500 19px "Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif;fill:#eaf0f7}
+.k{font:600 15px ui-monospace,Consolas,monospace;letter-spacing:1.8px;fill:#9bafc3}
+.h{font-weight:700;font-size:24px}
+.n{font:600 22px ui-monospace,Consolas,monospace}
+.teal{fill:#63e7cc}.amber{fill:#ffbc54}.muted{fill:#a4b5c5}
+@media(prefers-reduced-motion:reduce){.pulse{display:none}}
+</style>
+<rect width="900" height="345" rx="18" fill="#101820"/>
+<defs>
+<pattern id="gap" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0V9" stroke="#607183" stroke-width="2" opacity=".45"/></pattern>
+<linearGradient id="fade" x2="0" y2="1"><stop stop-color="#63e7cc" stop-opacity=".24"/><stop offset="1" stop-color="#63e7cc" stop-opacity="0"/></linearGradient>
+</defs>
+<text x="30" y="34" class="k">01 / TRADES   ·   2330</text>
+<text x="870" y="34" class="k" text-anchor="end">SYNTHETIC   /   TWD</text>
+<path d="M30 53H870" stroke="#30404e"/>
+<rect x="227" y="72" width="95" height="207" fill="url(#gap)" rx="6"/>
+<g text-anchor="middle">
+<text x="135" y="98" class="muted">最後一筆</text>
+<text x="275" y="98" class="amber">斷線</text>
+<text x="403" y="98" class="h">重新取樣</text>
+<text x="596" y="98" class="muted">低於目標</text>
+<text x="788" y="98" class="h teal">穿越觸發</text>
+<path d="M403 147L596 251L788 147V280H403Z" fill="url(#fade)"/>
+<path d="M88 199H868" stroke="#ffbc54" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="53" y="206" class="n amber">100</text>
+<path d="M85 268L135 251" stroke="#94a9bf" stroke-width="3"/>
+<path d="M403 147L596 251L788 147" stroke="#63e7cc" stroke-width="4" fill="none"/>
+<circle cx="788" cy="147" r="17" stroke="#63e7cc" fill="none" opacity=".5"/>
+<circle cx="788" cy="147" r="9" fill="#63e7cc" class="pulse"><animate attributeName="r" values="9;31" dur="2s" repeatCount="indefinite"/><animate attributeName="opacity" values=".45;0" dur="2s" repeatCount="indefinite"/></circle>
+<g fill="#101820" stroke-width="4" stroke="#63e7cc"><circle cx="135" cy="251" r="6" stroke="#94a9bf"/><circle cx="403" cy="147" r="6"/><circle cx="596" cy="251" r="6"/><circle cx="788" cy="147" r="7"/></g>
+<text x="135" y="235" class="n">99</text><text x="403" y="130" class="n">101</text><text x="596" y="233" class="n">99</text><text x="788" y="130" class="n teal">101</text>
+<text x="135" y="316" class="muted">09:59:50</text>
+<text x="403" y="316" class="muted">10:00:00</text>
+<text x="596" y="316" class="muted">10:00:04</text>
+<text x="788" y="316" class="teal">10:00:07</text>
+</g>
+</svg>
