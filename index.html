@@ -191,7 +191,7 @@
             <button data-watch-list="2" type="button">自選股清單 2</button>
             <button data-watch-list="3" type="button">自選股清單 3</button>
             <button data-watch-list="hold" type="button">庫存損益</button>
-            <button type="button" class="watch-secondary-action watch-plan" data-trade-plan-open="list" aria-haspopup="dialog">我的交易計畫</button>
+            <button type="button" class="watch-secondary-action watch-plan" data-trade-plan-open="list" aria-haspopup="dialog"><span class="watch-plan-prefix">我的</span>交易計畫</button>
             <button class="ghost-button" id="watchAdd" type="button">
               <i data-lucide="plus"></i>
               <span>加入</span>
@@ -199,6 +199,10 @@
             <button class="ghost-button watch-edit-button" id="watchEdit" type="button" aria-pressed="false">
               <i data-lucide="list-minus"></i>
               <span>管理</span>
+            </button>
+            <button class="ghost-button" id="watchDensity" type="button" aria-label="精簡／完整自選股列表" aria-pressed="true" aria-controls="watchRows" title="切換精簡或完整價量">
+              <i data-lucide="rows-3"></i>
+              <span>精簡</span>
             </button>
           </div>
           <div class="holdings-panel" id="holdingsPanel" hidden></div>
@@ -234,7 +238,7 @@
                 <button data-sort="stage" type="button" title="依最高價排序"><em>最高</em><span>最低</span></button>
                 <button class="is-sorted" data-sort="flow" type="button" title="依總量排序"><span>單量</span><em>總量</em></button>
                 <button data-sort="turnover" type="button" title="依週轉率排序"><em>週轉率</em><span>量比5</span></button>
-                <span>即時走勢</span>
+                <span><span class="watch-normal-heading">即時走勢</span><span class="watch-compact-heading" title="依各檔最近觀測價縮放，橫軸為觀測順序">觀測走勢</span></span>
                 <span class="watch-action-head">操作</span>
               </div>
               <div id="watchRows"></div>

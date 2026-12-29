@@ -46,6 +46,12 @@ for (const engine of engines) for (const width of [390,1440]) {
       window.siteStorageAccesses, localStorage.getItem("stock1.theme.v1")]);
     const initial = page.frames()[1];
     assert.deepEqual(await appearance(initial),["graphite",0,null]);
+    const density = target=>target.evaluate(()=>[document.documentElement.dataset.watchDensity,
+      window.siteStorageAccesses,localStorage.getItem("stock1.watchDensity.v1")]);
+    assert.deepEqual(await density(initial),["compact",0,null]);
+    if (mobile) await initial.tap("#watchDensity");
+    else await initial.click("#watchDensity");
+    assert.deepEqual(await density(initial),["detailed",0,null]);
     if (mobile) await initial.tap("#themeToggle");
     else await initial.click("#themeToggle");
     assert.deepEqual(await appearance(initial),["classic",0,null]);
@@ -53,6 +59,7 @@ for (const engine of engines) for (const width of [390,1440]) {
     await page.waitForSelector("#play:enabled");
     const frame = page.frames()[1];
     assert.deepEqual(await appearance(frame),["graphite",0,null]);
+    assert.deepEqual(await density(frame),["compact",0,null]);
     const first = frame.locator('#watchRows .stock-row[data-code="2330"]');
     await first.waitFor();
     assert.match(await frame.locator("body").innerText(),/09:59:40/);
@@ -98,7 +105,9 @@ for (const engine of engines) for (const width of [390,1440]) {
       await form.locator("input[name="+name+"]").fill(value);
     }
     await form.locator("[name=instrumentType]").selectOption("stock");
-    await form.getByText("記一筆",{exact:true}).click();
+    const record = form.getByText("記一筆",{exact:true});
+    if (mobile) await record.tap();
+    else await record.click();
     await frame.waitForFunction(()=>tradesState.portfolio?.holdings[0]?.cost===121000);
     await frame.click('.nav-action[data-screen=technical]:visible');
     await frame.click('[data-analysis-period=week]:visible');

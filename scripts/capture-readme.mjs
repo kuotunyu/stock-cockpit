@@ -35,6 +35,11 @@ async function verifyScreen(page, name) {
     assert.equal(last.date, previous.replaceAll("-", "/"));
     assert.equal(last.close, 1190);
   }
+  if (name === "screen-mobile" || name === "screen-watchlist") {
+    assert.equal(await page.locator("#watchDensity").getAttribute("aria-pressed"), "true");
+    assert.ok(await page.locator("#watchRows .watch-trace").first().isVisible());
+    assert.match(await page.locator("#watchScope").innerText(), /8\/8/);
+  }
   if (name === "mobile-stream") {
     assert.match(await page.locator("#detailPanel").innerText(), /09:59:55/);
     assert.equal(await page.locator("#detailPrice").innerText(), "1210");
@@ -165,7 +170,7 @@ async function capture(mobile) {
         data: JSON.stringify({ kind, code: "2330", price: 1215, size: 2, time: Date.now() * 1000 })
       });
     });
-    await page.getByText("1215", { exact: true }).first().waitFor();
+    await page.locator("#streamPrice").filter({ hasText: /^1215$/ }).waitFor();
     await shot("mobile-stream");
   }
   await page.setViewportSize(mobile ? viewport : { width: 1160, height: 704 });

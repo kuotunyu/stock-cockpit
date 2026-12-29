@@ -93,7 +93,7 @@ test("外觀偏好無法讀寫時仍可在本頁切換", { timeout: 60000 }, asy
       for (const method of ["getItem", "setItem"]) {
         const original = Storage.prototype[method];
         Storage.prototype[method] = function (name, ...args) {
-          if (name !== k) return original.call(this, name, ...args);
+          if (name !== k && name !== "stock1.watchDensity.v1") return original.call(this, name, ...args);
           window.themeAttempts.push(method);
           throw new DOMException("Storage unavailable", "SecurityError");
         };
@@ -102,6 +102,12 @@ test("外觀偏好無法讀寫時仍可在本頁切換", { timeout: 60000 }, asy
     await page.reload();
     await page.waitForFunction(() => quoteMonitor.received && !marketDataController);
     await checkTheme(page, "graphite");
+    await visibleNav(page, "watchlist").click();
+    const density = page.locator("#watchDensity");
+    assert.equal(await density.getAttribute("aria-pressed"), "true");
+    await density.click();
+    assert.equal(await density.getAttribute("aria-pressed"), "false");
+    assert.match(await page.locator("#toastStack").textContent(), /完整價量，僅本頁有效/);
     await page.locator("#themeToggle").click();
     await checkTheme(page, "classic");
     assert.match(await page.locator("#toastStack").textContent(), /僅本頁有效/);

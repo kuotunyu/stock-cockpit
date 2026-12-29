@@ -29,9 +29,18 @@ test("自選工作區保留排序、篩選、焦點和管理安全，清單與�
     const filter = key => page.locator('#watchBrief [data-watch-filter="' + key + '"]');
     const rows = page.locator('#watchRows .stock-row');
     const codes = () => rows.evaluateAll(list => list.map(row => row.dataset.code));
+    const scope = page.locator("#watchScope");
+    await scope.press("Enter");
+    await page.evaluate(() => renderLiveDataUpdate());
+    assert.ok(await scope.evaluate(s => s.parentElement.open && document.activeElement === s));
+    await scope.press("Enter");
     await filter("review").click();
+    assert.match(await scope.innerText(), /0\/1/);
+    assert.equal(await scope.locator("svg").count(), 0);
     assert.deepEqual(await codes(), ["6488"]);
     await filter("near").click();
+    assert.match(await scope.innerText(), /1\/1/);
+    assert.equal(await scope.locator("svg rect").count(), 3);
     assert.deepEqual(await codes(), ["2330"]);
     assert.match(await rows.textContent(), /漲到 1220 差 10/);
     await filter("moved").press("Enter");

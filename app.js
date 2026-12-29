@@ -8909,10 +8909,51 @@ function sparkline({ width, height, d, color }) {
   `;
 }
 
+// spark 可從昨收、開盤起算，後續只追加變價，沒有每點的時間和來源。
+// 等距代表先後順序；不補點、不跨缺值連線，也不把圖中央當成昨收。
+function watchObservationPrices(points) {
+  if (!Array.isArray(points)) return [];
+  for (const price of points) {
+    if (!Number.isFinite(price) || price <= 0) return [];
+  }
+  return points;
+}
+
+// 清單也可能先收到隔日沖訊號。訊號價和推算漲跌幅不算本輪行情。
+function hasWatchTrade(stock) {
+  return (stock.sourceKind === "realtime" || stock.sourceKind === "broker-realtime")
+    && !nonTradePrice(stock) && !stock.priceStale && positivePriceOrNull(stock.price) !== null;
+}
+
+function watchTrend(stock, points, status) {
+  const closed = status === "收盤" && (stock.sourceKind === "daily-close" || stock.priceOrigin === "broker-close");
+  const unavailable = !closed && (status || !hasWatchTrade(stock));
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  // 只取得單一價格時 upsertStockFromQuote 會放 [price, price]，不能據此推斷橫盤。
+  if (unavailable || points.length < 2 || points.at(-1) !== positivePriceOrNull(stock.price) ||
+      (points.length === 2 && min === max)) {
+    return '<span class="watch-trend is-empty" title="缺少可比較的觀察價" aria-hidden="true">—</span>';
+  }
+  const direction = closed || min === max ? 0 : signedDirection(stock.change);
+  const ink = direction > 0 ? "var(--red)" : direction < 0 ? "var(--green)" : "var(--muted)";
+  const y = price => min === max ? "17" : (29 - (price - min) / (max - min) * 24).toFixed(1);
+  const line = points.map((price, i) =>
+    `${i ? "L" : "M"}${(4 + 88 * i / (points.length - 1)).toFixed(1)} ${y(price)}`).join(" ");
+  const label = `${closed ? "收盤" : "近期"}觀察價 ${formatQuotePrice(points[0])} 至 ${formatQuotePrice(points.at(-1))}，依序排列，非等時取樣`;
+  return `<span class="watch-trend" title="可能含推算昨收、開盤及不同來源的價格，按先後排列，非等時取樣">
+    <svg class="watch-trace" viewBox="0 0 96 34" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(label)}">
+      <path d="${line} V33 H4 Z" fill="${ink}" fill-opacity="0.1"></path>
+      <path d="${line}" fill="none" stroke="${ink}" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
+      <circle cx="92" cy="${y(points.at(-1))}" r="2.5" fill="${ink}"></circle>
+    </svg>
+  </span>`;
+}
+
 // 理由欄只放「別的欄位沒有」的資訊：漲跌幅、量比旁邊欄位都看得到，
 // 塞數字進來只會重複又被截斷。
-function getStockReason(stock, screen = state.screen) {
-  const trend = recentTrendPercent(stock.spark || []);
+function getStockReason(stock, screen = state.screen, points = stock.spark) {
+  const trend = recentTrendPercent(points || []);
   const avgVol = Number(stock.avgVol) || 0;
 
   if (screen === "watchlist") {
@@ -8980,7 +9021,8 @@ function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSess
   const near = insight?.nearest;
   const notes = [insight?.delta ? "本輪 " + formatSignedPrice(insight.delta) : "",
     near ? near.direction + " " + formatQuotePrice(near.target) + " 差 " + formatQuotePrice(near.gap) : ""].filter(Boolean);
-  const reason = notes.length ? notes.join(" · ") : getStockReason(stock, screen);
+  const points = screen === "watchlist" ? watchObservationPrices(stock.spark) : stock.spark;
+  const reason = notes.length ? notes.join(" · ") : getStockReason(stock, screen, points);
   const dayHigh = positivePriceOrNull(stock.high);
   const dayLow = positivePriceOrNull(stock.low);
   const hasAlert = alertsForCode(stock.code).some((alert) => alert.active);
@@ -8992,6 +9034,8 @@ function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSess
       : "");
   const label = ["查看", stock.name, stock.code, hasAlert && "🔔", reason,
     stock.surveillance?.label, surveillanceShortNote(stock.surveillance?.kind), status].filter(Boolean).join(" ");
+  const spark = sparklineGeometry(points, stock.change);
+  if (screen === "watchlist") spark.trend = watchTrend(stock, points, status);
 
   return {
     code: stock.code, name: stock.name, selected: stock.code === state.selectedCode ? "is-selected" : "",
@@ -9006,7 +9050,7 @@ function quoteRowView(stock, screen, now = Date.now(), open = isTaiwanMarketSess
     turnover: finiteNumberOrNull(stock.turnover) !== null ? `${formatNumber(stock.turnover)}%` : "--",
     avgVol: stock.avgVol ? formatNumber(stock.avgVol) : "--",
     ratioClass: stock.avgVol >= 1 ? movement : "",
-    spark: sparklineGeometry(stock.spark, stock.change),
+    spark,
   };
 }
 
@@ -9046,7 +9090,7 @@ function rowTemplate(stock, screen = state.screen, view = quoteRowView(stock, sc
       <span>${view.turnover}</span>
       <span class="${view.ratioClass}">${view.avgVol}</span>
     </span>
-    <span role="cell" class="stock-cell spark-cell">${sparkline(view.spark)}</span>
+    <span role="cell" class="stock-cell spark-cell">${sparkline(view.spark)}${watch ? view.spark.trend : ""}</span>
   `;
 
   const editing = watch && state.watchEditMode;
@@ -13862,6 +13906,7 @@ function renderWatchTabs() {
   document.querySelectorAll(".watch-tabs button[data-watch-list]").forEach((button) => {
     const listKey = button.dataset.watchList;
     button.classList.toggle("is-active", listKey === state.watchList);
+    button.setAttribute("aria-pressed", String(listKey === state.watchList));
     if (listKey === "hold") {
       button.innerHTML = "<span>庫存損益</span>";
       return;
@@ -13893,6 +13938,42 @@ function syncTabAccessibility() {
   });
 }
 
+// 精簡模式只統計畫面中的可比報價，缺值與待查不得算作平盤。
+function watchBreadth(visible, signals) {
+  let up = 0, flat = 0, down = 0, sum = 0;
+  for (const stock of visible) {
+    const signal = signals.get(stock.code);
+    if (!signal || signal.warning || !hasWatchTrade(stock) || !Number.isFinite(stock.change)) continue;
+    if (stock.change > 0) up++;
+    else if (stock.change < 0) down++;
+    else flat++;
+    sum += stock.change;
+  }
+  const count = up + flat + down;
+  return { up, flat, down, count, average: count ? sum / count : null };
+}
+
+function renderWatchBreadth(visible, signals) {
+  const { up, flat, down, count, average } = watchBreadth(visible, signals);
+  const note = "只統計目前顯示、漲跌幅已知且無報價警示的股票";
+  const expanded = el.watchBrief?.querySelector(".watch-breadth")?.open;
+  return `<details class="watch-breadth"${expanded ? " open" : ""}>
+  <summary id="watchScope" title="查看統計範圍與走勢說明">
+    <span class="watch-sample" aria-label="${note}，共 ${count} 檔，顯示 ${visible.length} 檔">可比 <b>${count}/${visible.length}</b></span>
+    ${count ? `<svg viewBox="0 0 ${count} 4" preserveAspectRatio="none" aria-hidden="true">
+      <rect width="${up}" height="4" fill="var(--red)"></rect>
+      <rect x="${up}" width="${flat}" height="4" fill="var(--muted)"></rect>
+      <rect x="${up + flat}" width="${down}" height="4" fill="var(--green)"></rect>
+    </svg>
+    <span class="positive">漲 <b>${up}</b></span><span>平 <b>${flat}</b></span><span class="negative">跌 <b>${down}</b></span>
+    <span class="watch-mean">平均 <b class="${toneFromNet(average)}">${formatSignedPercent(average)}</b></span>`
+    : `<span>${visible.length ? "目前沒有可比較的漲跌幅" : "目前沒有顯示中的股票"}</span>`}
+  </summary>
+  <p>可比檔數／顯示檔數。漲平跌與平均只計算目前畫面中有漲跌幅的有效成交，排除待查、參考價、備援、選股訊號及收盤快照。下方篩選按鈕統計整份已載入清單。</p>
+  <p>觀測走勢按各檔價格範圍縮放，可能含推算昨收、開盤和不同來源的變價。橫軸代表先後順序，時間間隔不固定。資料不足時顯示「—」。</p>
+  </details>`;
+}
+
 function renderWatchBrief(signals) {
   if (!el.watchBrief) return;
   watchSignalKey = JSON.stringify([...signals]);
@@ -13916,10 +13997,11 @@ function renderWatchBrief(signals) {
       <span>平均 <b class="${toneFromNet(stats.avgChange)}">${total ? formatSignedPercent(stats.avgChange) : "—"}</b></span>
       ${strongest ? `<span title="${escapeHtml(strongest.name)}">最高 ${escapeHtml(strongest.code)} <b class="${toneFromNet(strongest.change)}">${formatSignedPercent(strongest.change)}</b></span>` : ""}
     </div>
+    ${renderWatchBreadth(stats.visibleStocks, signals)}
     <div class="watch-quick-filters" role="group" aria-label="自選股快速篩選">
       ${filters.map(([key,count]) => `
         <button class="segment ${state.watchFilter === key ? "is-active" : ""}" data-watch-filter="${key}" type="button" aria-pressed="${state.watchFilter === key}">
-          ${getWatchFilterLabel(key)}<span class="segment-count">${count}</span>
+          ${getWatchFilterLabel(key)}<span class="segment-count${count ? "" : " is-zero"}">${count}</span>
         </button>`).join("")}
     </div>
     ${hints[state.watchFilter] ? `<p class="watch-brief-hint">${hints[state.watchFilter]}</p>` : ""}
@@ -13994,7 +14076,9 @@ function syncMobileSortControls(screenEl) {
         const label = (/依(.+?)排序/.exec(button.getAttribute("title") || "")?.[1]) || button.textContent.replace(/\s+/g, " ").trim();
         return `<option value="${escapeHtml(button.dataset.sort)}">${escapeHtml(label)}</option>`;
       }).join("");
-      control.innerHTML = `<label>排序 <select data-mobile-sort aria-label="排序欄位">${options}</select></label><button type="button" data-mobile-sort-dir aria-label="切換排序方向"></button>`;
+      const trend = screenEl.dataset.screenPanel === "watchlist"
+        ? '<span class="watch-compact-heading">觀測走勢</span>' : "";
+      control.innerHTML = `${trend}<label>排序 <select data-mobile-sort aria-label="排序欄位">${options}</select></label><button type="button" data-mobile-sort-dir aria-label="切換排序方向"></button>`;
       scroller.parentNode.insertBefore(control, scroller);
     }
     const select = control.querySelector("[data-mobile-sort]");
@@ -15661,6 +15745,12 @@ function watchCanvasDpr() {
 initCanvasResizeObserver();
 watchCanvasDpr();
 window.addEventListener("resize", () => scheduleCanvasRedraw("detail", "technical", "zoom"));
+
+// 切換密度只換排版，保留行情列與目前的鍵盤焦點。
+document.addEventListener("stock1:watch-density", event => {
+  const compact = document.documentElement.dataset.watchDensity === "compact";
+  showToast((compact ? "已切換至精簡列表" : "已展開完整價量") + (event.detail.temporary ? "，僅本頁有效" : ""));
+});
 
 // 外觀切換只需重畫像素，保留目前畫面、表單草稿與行情訂閱。
 document.addEventListener("stock1:appearance", event => {

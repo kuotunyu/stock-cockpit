@@ -143,7 +143,11 @@ test('T11 quote buttons reopen after Escape and retain identity through real pol
     assert.equal(await before.evaluate(node=>node.isConnected),false);
     await close();
    }
-   await button.locator('xpath=ancestor::*[@role="row"]').locator('.stock-cell:not(.spark-cell)').last().click();/* M2：走勢圖格在手機藏起來，整列點擊改點最後一個看得見的格 */await page.locator('#detailPanel.is-open').waitFor({state:'visible'});await close();
+   // 盤中選股末欄為量比，精簡自選的手機版改用走勢格。兩者都必須能從股名以外開啟明細。
+   const cell = row.locator(screen === 'watchlist' ? '.spark-cell' : '.metric-stack').last();
+   assert.ok(await cell.isVisible());
+   await cell.click();
+   await page.locator('#detailPanel.is-open').waitFor({state:'visible'});await close();
   }
  }catch(e){await f.captureFailure('t11-fix1-quote-focus');throw e;}finally{await f.close();}
 });
