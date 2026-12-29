@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 
 const cases = [[1, 0], [25, 0], [100, 0], [101, 0], [101, 180], [300, 180]];
 
-export function* plan(repeats) {
+export function* plan(repeats, incremental = false) {
   assert.ok(Number.isSafeInteger(repeats) && repeats > 0);
-  const modes = ["whole", "preview"];
+  const modes = incremental ? ["incremental"] : ["whole", "preview"];
   for (const [size, lag] of cases) {
     for (let i = -1; i < repeats; i++) {
       for (const mode of i % 2 ? [...modes].reverse() : modes) {
@@ -29,6 +29,20 @@ export function validate(row) {
     assert.ok(sent >= 0 && sent <= received && received <= complete);
   });
   assert.equal(row.error, failure);
+  if (mode === "incremental") {
+    assert.equal(row.checks, batches.length);
+    assert.equal(row.preview, null);
+    assert.equal(row.fired, Number(trade));
+    assert.equal(row.history, row.fired);
+    assert.equal(row.finalPrice, ["old", "missing"].includes(fault) ? "1210" : "1230");
+    assert.equal(row.failedCount, failure ? 1 : 0);
+    if (trade) {
+      assert.ok(applied !== null && applied >= batches[0].received);
+      assert.ok(decision !== null && applied <= decision && decision <= dom && dom <= complete);
+      assert.ok(frame !== null && frame >= dom);
+    }
+    return;
+  }
   assert.equal(row.checks, Number(!failure));
   assert.equal(row.fired, Number(!failure && trade));
   assert.equal(row.history, row.fired);
@@ -55,7 +69,7 @@ export function validate(row) {
 export function summarize(rows) {
   const results = [];
   for (const [size, lag] of cases) {
-    for (const mode of ["whole", "preview"]) {
+    for (const mode of ["whole", "preview", "incremental"].filter(m => rows.some(row => row.mode === m))) {
       const group = rows.filter(r => r.mode === mode && r.size === size && r.lag === lag && r.fault === "none" && r.iteration >= 0);
       assert.ok(group.length);
       const summary = { size, lag, mode, n: group.length };

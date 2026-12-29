@@ -1,8 +1,9 @@
 /* global autoRefreshInFlight:writable, watchLists, state, stocks, priceAlertsState, crossSamples,
    window,
    fetchApi:writable, mergeOfficialQuote:writable, checkPriceAlerts:writable, getTrackedQuoteCodes:writable,
-   getSelectedStock:writable, quoteMonitor, marketDataController, loadMarketData, renderLiveDataUpdate,
+   getSelectedStock:writable, quoteMonitor, marketDataController, loadMarketData, renderLiveDataUpdate:writable,
    renderDetail, eligibleAlertQuoteCodes, dataState, document, requestAnimationFrame, olderQuote */
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { webkit, chromium } from "playwright";
@@ -23,7 +24,7 @@ async function measure({ size, mode }) {
   priceAlertsState.alerts = [{ id: "test", code: "2330", op: ">=", price: 1225, active: true,
     createdAt: "2026-09-07T01:58:00Z" }];
   const codes = ["2330", ...Array.from({ length: size - 1 }, (_, i) => String(3000 + i))];
-  const original = { fetchApi, mergeOfficialQuote, checkPriceAlerts, getTrackedQuoteCodes, getSelectedStock };
+  const original = { fetchApi, mergeOfficialQuote, checkPriceAlerts, getTrackedQuoteCodes, getSelectedStock, renderLiveDataUpdate };
   getTrackedQuoteCodes = () => codes;
   const result = { batches: [], applied: null, preview: null, dom: null, frame: null,
     decision: null, checks: 0, fired: 0, complete: null };
@@ -79,31 +80,40 @@ async function measure({ size, mode }) {
       const fired = original.checkPriceAlerts(...args);
       result.checks++;
       result.fired += fired;
-      result.decision = elapsed();
+      if (mode !== "incremental" || !args[1]?.scope || args[1].scope.has("2330")) result.decision = elapsed();
       return fired;
+    };
+    renderLiveDataUpdate = () => {
+      original.renderLiveDataUpdate();
+      observe();
     };
     start = performance.now();
     await loadMarketData({ renderNow: false, live: true });
     renderLiveDataUpdate();
-    observe();
     result.complete = elapsed();
     await painted;
     result.error = Boolean(dataState.error);
+    result.failedCount = quoteMonitor.failedCount ?? 0;
     result.finalPrice = price.textContent;
     result.history = priceAlertsState.alerts[0].history?.length || 0;
     return result;
   } finally {
-    ({ fetchApi, mergeOfficialQuote, checkPriceAlerts, getTrackedQuoteCodes, getSelectedStock } = original);
+    ({ fetchApi, mergeOfficialQuote, checkPriceAlerts, getTrackedQuoteCodes, getSelectedStock, renderLiveDataUpdate } = original);
   }
 }
 
-export async function runExperiment({ engine = "chromium", width = 1440, repeats = 20 } = {}) {
+export async function runExperiment({ engine = "chromium", width = 1440, repeats = 20, historical = false } = {}) {
   const fixture = await createBrowserFixture({ scenario: "populated", browserType: engine === "webkit" ? webkit : chromium });
   const { page, context, browser } = fixture;
   try {
     await context.tracing.stop();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    if (historical) {
+      const body = execFileSync("git", ["show", "8a29b20:app.js"], { maxBuffer: 3_000_000 });
+      await page.route("**/app.js*", route => route.fulfill({ body, contentType: "text/javascript" }));
+      await page.reload();
+    }
     await page.waitForFunction(() => quoteMonitor.received && !marketDataController && !autoRefreshInFlight);
     await page.evaluate(() => {
       autoRefreshInFlight = true;
@@ -133,7 +143,7 @@ export async function runExperiment({ engine = "chromium", width = 1440, repeats
       await route.fulfill({ json: { ok: true, sourceKey: "official", quotes, generatedAt: FIXED_NOW } });
     });
     const samples = [];
-    for (scenario of plan(repeats)) {
+    for (scenario of plan(repeats, !historical)) {
       const row = { ...scenario, ...await page.evaluate(measure, scenario) };
       try { validate(row); } catch (cause) { throw new Error(JSON.stringify(row), { cause }); }
       samples.push(row);

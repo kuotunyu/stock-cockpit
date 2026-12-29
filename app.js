@@ -2835,7 +2835,7 @@ function rearmAlert(id) {
 
 // 每次報價更新後跑：現價越過目標 → toast＋音效，標記已觸發（一次性，不重複吵）。
 // priceStale（無即時成交、顯示昨收）的檔位跳過，避免用昨收誤觸發。
-function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null } = {}) {
+function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null, scope = null } = {}) {
   if (!priceAlertsState.alerts.length || networkOffline) { crossSamples.clear(); return 0; }
   const now = marketNow();
   const eligible = eligibleCodes
@@ -2845,6 +2845,7 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null
   let fired = 0;
   for (const alert of priceAlertsState.alerts) {
     if (!alert.active || alert.triggeredAt) continue;
+    if (scope && !scope.has(alert.code)) continue;
     if (trade ? alert.code !== trade.code : brokerTape?.code === alert.code) continue;
     // 行情 loader 會傳入「本輪確實取得即時價」的代號；API 漏回某檔時不可沿用全域舊價誤觸。
     if (eligible && !eligible.has(normalizeStockCodeInput(alert.code))) {
@@ -4938,8 +4939,10 @@ function getTrackedQuoteCodes() {
 // 僅比較同一帳號、同一來源的相鄰前景查詢。走勢圖會省略重複價，不能拿來推算本輪變化。
 let watchRound = new Map();
 let watchSignalKey = "";
-function recordWatchRound(quotes, now = marketNow()) {
-  const next = new Map();
+function recordWatchRound(quotes, now = marketNow(), scope = null) {
+  const next = scope ? new Map(watchRound) : new Map();
+  if (scope) for (const code of scope) next.delete(code);
+  pulseScope = scope;
   if (isTaiwanMarketSession(new Date(now))) {
     for (const q of quotes) {
       const price = positivePriceOrNull(q.price);
@@ -5443,7 +5446,11 @@ function renderDataStatus() {
     // 使用者實際看到的是「官方行情 ・ 即時 0 檔 ・ 10:12:33 更新」：時間戳停在最後一次成功，
     // 「即時 0 檔」讀起來像今天比較冷清，tooltip 還寫著「盤中每 10 秒自動更新」。
     // 筆電睡一下醒來、不小心關掉跑 npm start 的視窗都會踩到，而且每 10 秒重算一次同一句謊。
-    if (dataState.failedSince) {
+    if (quoteMonitor.progress) {
+      const { finished, total, failed } = quoteMonitor.progress;
+      refreshStatus.textContent = `已回應 ${finished}/${total} 批` + (failed ? ` ・ 失敗 ${failed} 檔` : "");
+      refreshStatus.title = "各批分開更新，請核對個股報價時間。";
+    } else if (dataState.failedSince) {
       const frozen = dataState.lastUpdated
         ? `畫面停在 ${dataState.lastUpdated} 的價格`
         : "尚未取得任何行情";
@@ -6251,6 +6258,7 @@ function renderMobileSettingsPanel() {
 
 // 只在畫面收到新一輪資料時提示一次。漲跌幅仍代表全日，底色方向只比較前一輪。
 let pulseRound = null;
+let pulseScope = null;
 let roundReceivedAt = 0;
 function pulseChangedQuotes() {
   if (pulseRound === watchRound) return;
@@ -6260,6 +6268,7 @@ function pulseChangedQuotes() {
   const rows = state.screen === "screener" ? el.screenerRows : state.screen === "watchlist" && state.watchList !== "hold" ? el.watchRows : null;
   if (!rows) return;
   for (const row of rows.children) {
+    if (pulseScope && !pulseScope.has(row.dataset.code)) continue;
     const delta = watchRound.get(row.dataset.code)?.delta;
     if (!delta) continue;
     const chip = row.querySelector(".price-chip");
@@ -6651,14 +6660,55 @@ function planLiveQuotes(trackedCodes) {
   return { codes: [...ordered], priority };
 }
 
+// 每一批只處理自己請求的股票。失敗或缺列會保留舊價並中斷該檔的穿越基準。
+function commitOfficialBatch(batch, quotes) {
+  const scope = new Set(batch);
+  const byCode = new Map(stocks.map(stock => [stock.code, stock]));
+  const accepted = [];
+  const seen = new Set();
+  for (const quote of quotes) {
+    if (!scope.has(quote?.code) || seen.has(quote.code)) continue;
+    seen.add(quote.code);
+    const stock = byCode.get(quote.code);
+    if (stock && olderQuote(stock, quote)) {
+      // 保留較新的價格與穿越樣本，不拿既有價格代替倒序封包判定提醒。
+      scope.delete(quote.code);
+      continue;
+    }
+    if (stock) mergeOfficialQuote(stock, quote);
+    else upsertStockFromQuote(quote);
+    accepted.push(quote);
+  }
+  markMissingQuotes(scope, accepted, byCode);
+  recordWatchRound(accepted, marketNow(), scope);
+  if (!document.hidden) {
+    checkPriceAlerts(eligibleAlertQuoteCodes(accepted), { renderNow: false, scope });
+  } else {
+    // 切到背景時前景請求不再判定。被中斷的樣本不可拿來穿越。
+    for (const alert of priceAlertsState.alerts) if (scope.has(alert.code)) crossSamples.delete(alert.id);
+  }
+  return accepted;
+}
+
 async function loadMarketData({ notify = false, renderNow = true, live = false } = {}) {
   const requestId = ++marketDataRequestSeq;
   marketDataController?.abort();
   const controller = new AbortController();
   marketDataController = controller;
   const trackedCodes = getTrackedQuoteCodes();
-  const codesKey = trackedCodes.join(",");
   const source = getSelectedSource();
+  const auth = captureAuthScope();
+  const requested = new Set(trackedCodes);
+  const watchKey = () => JSON.stringify(Object.values(watchLists).map(list => [...list]));
+  const watchAtStart = watchKey();
+  function current() {
+    if (controller.signal.aborted || requestId !== marketDataRequestSeq || source !== getSelectedSource()
+        || auth.generation !== authScopeGeneration || auth.userId !== String(authState.user?.id || "")
+        || watchAtStart !== watchKey()) return false;
+    // 新增股票會改變 stocks 順序。只比對集合，避免先完成的批次使其餘批次作廢。
+    const tracked = getTrackedQuoteCodes();
+    return tracked.length === requested.size && tracked.every(code => requested.has(code));
+  }
   if (quoteMonitor.source !== source) {
     quoteMonitor = newQuoteMonitor(source);
     crossSamples.clear();
@@ -6666,6 +6716,7 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
   }
   const monitor = quoteMonitor;
   const started = performance.now();
+  monitor.progress = null;
   monitor.pending = Date.now();
   renderSourceSwitch();
   try {
@@ -6675,28 +6726,52 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
       ? planLiveQuotes(trackedCodes) : { codes: trackedCodes, priority: 0 };
     const batches = [];
     for (let index = 0; index < codes.length; index += 100) batches.push(codes.slice(index, index + 100));
-    const payloads = await Promise.all(batches.map((batch, index) =>
-      fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${getSourceQuery()}${index === 0 && priority ? "&priority=" + priority : ""}`, { signal: controller.signal })
-    ));
-    if (requestId !== marketDataRequestSeq || source !== getSelectedSource() || codesKey !== getTrackedQuoteCodes().join(",")) return;
-    const failed = payloads.find((payload) => !payload.ok || !Array.isArray(payload.quotes));
-    if (failed) {
-      throw new Error(failed.error || "API 回傳格式不正確");
-    }
-    const quotes = payloads.flatMap((payload) => payload.quotes);
-    const elapsed = performance.now() - started;
-    const byCode = new Map(stocks.map((stock) => [stock.code, stock]));
-    quotes.forEach((quote) => {
-      const existing = byCode.get(quote.code);
-      if (existing) {
-        mergeOfficialQuote(existing, quote);
-      } else {
-        upsertStockFromQuote(quote);
+    const incremental = source === "official" && batches.length > 1;
+    let failedCount = 0;
+    let finished = 0;
+    const results = await Promise.all(batches.map(async (batch, index) => {
+      const query = getSourceQuery() + (index === 0 && priority ? "&priority=" + priority : "");
+      let payload;
+      try {
+        payload = await fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${query}`, { signal: controller.signal });
+        if (!payload?.ok || !Array.isArray(payload.quotes)) throw new Error(payload?.error || "API 回傳格式不正確");
+      } catch (error) {
+        if (!incremental || error?.status === 401 || error?.code === "AUTH_REQUIRED") throw error;
+        if (!current()) return null;
+        failedCount += batch.length;
+        payload = null;
       }
-    });
-    markMissingQuotes(trackedCodes, quotes, byCode);
+      if (!incremental) return payload;
+      if (!current()) return null;
+      const accepted = commitOfficialBatch(batch, payload?.quotes || []);
+      finished++;
+      monitor.progress = { finished, total: batches.length, failed: failedCount };
+      if (finished < batches.length && !document.hidden && (live || renderNow)) renderLiveDataUpdate();
+      if (!payload) return null;
+      // 被拒絕的倒序、重複與跨批資料不能灌大覆蓋率。
+      if (accepted.length === payload.quotes.length) return payload;
+      const realtimeCount = accepted.filter(q => q.priceOrigin === "mis-z").length;
+      return { ...payload, quotes: accepted, realtimeCount, fallbackCount: accepted.length - realtimeCount };
+    }));
+    if (!current()) return false;
+    const payloads = results.filter(Boolean);
+    if (failedCount && !payloads.length) throw new Error("所有行情批次均查詢失敗");
+    if (incremental && finished !== batches.length) return false;
+    const quotes = payloads.flatMap(payload => payload.quotes);
+    const elapsed = performance.now() - started;
+    if (!incremental) {
+      const byCode = new Map(stocks.map(stock => [stock.code, stock]));
+      for (const quote of quotes) {
+        const existing = byCode.get(quote.code);
+        if (existing) mergeOfficialQuote(existing, quote);
+        else upsertStockFromQuote(quote);
+      }
+      markMissingQuotes(trackedCodes, quotes, byCode);
+      if (monitor === quoteMonitor) recordWatchRound(quotes);
+    }
+    monitor.progress = null;
+    monitor.failedCount = failedCount;
     recordQuoteRound(monitor, quotes, trackedCodes, elapsed);
-    if (monitor === quoteMonitor) recordWatchRound(quotes);
     dataState.mode = payloads[0]?.sourceKey || source;
     dataState.loadedOnce = true;
     dataState.source = [...new Set(payloads.map((payload) => payload.source).filter(Boolean))].join(" + ") || getSelectedSourceLabel();
@@ -6706,22 +6781,26 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
     dataState.realtimeCount = payloads.reduce((sum, payload) => sum + (Number(payload.realtimeCount) || 0), 0);
     dataState.fallbackCount = payloads.reduce((sum, payload) => sum + (Number(payload.fallbackCount) || 0), 0);
     dataState.warnings = [...new Set(payloads.flatMap((payload) => payload.warnings || []).filter(Boolean))];
-    dataState.degraded = payloads.some((payload) => payload.dataQuality?.degraded === true);
+    dataState.degraded = failedCount > 0 || payloads.some((payload) => payload.dataQuality?.degraded === true);
     const realtimeErrors = [...new Set(payloads.map((payload) => payload.realtimeError).filter(Boolean))];
+    if (failedCount) realtimeErrors.unshift(`分批查詢失敗 ${failedCount} 檔`);
     dataState.error = realtimeErrors.length ? `即時源部分失敗：${realtimeErrors.join("；")}` : "";
     // 這一輪拿到資料了（即使部分即時源失敗），就不是「畫面停住」的狀態。
     dataState.failedSince = "";
     // 到價狀態和本輪行情一起提交，避免同一批資料先畫一次、觸價後又立刻畫第二次。
-    if (!document.hidden) checkPriceAlerts(eligibleAlertQuoteCodes(quotes), { renderNow: false });
+    if (!incremental && !document.hidden) checkPriceAlerts(eligibleAlertQuoteCodes(quotes), { renderNow: false });
     if (renderNow) render();
     if (notify) {
-      showToast(`${getSelectedSourceLabel()}已更新：${dataState.quoteCount} 檔`);
+      showToast(`${getSelectedSourceLabel()}已更新：${dataState.quoteCount} 檔` + (failedCount ? ` ・ 查詢失敗 ${failedCount} 檔` : ""));
     }
     if (source === "official" && renderNow) refreshSupplementalMarketData({ force: notify });
     return true;
   } catch (error) {
-    if (requestId !== marketDataRequestSeq || source !== getSelectedSource() || codesKey !== getTrackedQuoteCodes().join(",")) return false;
+    if (!current()) return false;
+    controller.abort();
     if (handleAuthRequired(error)) return false;
+    monitor.progress = null;
+    monitor.failedCount = 0;
     monitor.failures++;
     if (monitor === quoteMonitor) { watchRound.clear(); crossSamples.clear(); }
     if (source === "broker") {
@@ -6743,11 +6822,12 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
     dataState.failedSince ||= formatLocalTime(new Date().toISOString());
     if (renderNow) render();
     if (notify) showToast(`${getSelectedSourceLabel()}更新失敗`);
-    return true;
+    return false;
   } finally {
     if (requestId === marketDataRequestSeq) {
       marketDataController = null;
       monitor.pending = null;
+      monitor.progress = null;
       renderSourceSwitch();
     }
   }
@@ -16050,7 +16130,7 @@ async function startDataLoads(isAuthenticated) {
 
 // 僅保留本分頁目前來源的計時與報價時間，不保存價格、帳號或代號。
 function newQuoteMonitor(source) {
-  return { source, received: null, pending: null, samples: [], stamps: [], fallback: 0, missing: 0, failures: 0 };
+  return { source, received: null, pending: null, progress: null, failedCount: 0, samples: [], stamps: [], fallback: 0, missing: 0, failures: 0 };
 }
 let quoteMonitor = newQuoteMonitor(null);
 let networkOffline = navigator.onLine === false;
@@ -16089,10 +16169,12 @@ function quoteHealthView(monitor, now, open) {
   const stalled = open && monitor.source === "official" && gap >= 30000;
   let warning = "";
   if (networkOffline) warning = "裝置離線";
+  else if (monitor.progress) warning = `行情更新 ${monitor.progress.finished}/${monitor.progress.total} 批` + (waiting ? " ・ 超過 20 秒" : "");
   else if (failures) warning = "查詢失敗 " + failures + " 次";
   else if (awaitingReconnect) warning = "已連網，待確認行情";
   else if (waiting) warning = "回應超過 20 秒";
   else if (stalled) warning = seconds(gap) + "未收到行情";
+  else if (monitor.failedCount) warning = `查詢失敗 ${monitor.failedCount} 檔`;
   else if (received !== null && missing && !stamps.length && !fallback) warning = "未取得報價";
   else if (open && old) warning = "舊報價 " + old + " 檔";
   else if (open && unknown) warning = "時間待確認 " + unknown + " 檔";
@@ -16138,7 +16220,9 @@ function renderQuoteHealth() {
   counts.hidden = !view.coverage;
   if (view.coverage) view.coverage.forEach((n, i) => { counts.children[i].querySelector("b").textContent = n; });
   put("qhHint", networkOffline ? "請檢查裝置網路。離線期間無法取得新行情。" :
+    monitor.progress ? "已收到的批次先更新。下方統計沿用上一輪，全部回應後更新。" :
     monitor.failures ? "請檢查網路和本機服務。畫面可能保留上次價格。" :
+    monitor.failedCount ? `本輪查詢失敗 ${monitor.failedCount} 檔，保留舊價並暫停該批提醒。其餘股票已分別更新。` :
     source === "broker" ? "券商快照手動查詢，逐筆成交另見個股明細。" :
     open ? "盤中前景約每 10 秒查詢。滿 30 秒沒有新回應會提示。" : "非盤中暫停自動查詢個股。");
   document.getElementById("qhRetry").disabled = networkOffline || monitor.pending !== null || loginGateLocked();
