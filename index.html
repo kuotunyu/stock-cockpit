@@ -284,25 +284,32 @@
                 <em id="technicalBadge">等待分析</em>
               </div>
             </header>
-            <div class="technical-chart-markers" id="technicalChartMarkers" hidden></div>
             <div id="candleTools" hidden>
+              <div class="technical-chart-markers" id="technicalChartMarkers" hidden></div>
               <div class="candle-toolbar">
                 <select id="candleRange" aria-label="K 棒顯示範圍">
                   <option value="30">近 30 根</option>
                   <option value="60" selected>近 60 根</option>
                   <option value="0">全部</option>
                 </select>
+                <button type="button" id="candleCompare" aria-controls="candleComparison" aria-pressed="false" title="固定所選 K 棒，再選另一根比較收盤價">比較</button>
                 <button type="button" id="candleAlert">設提醒</button>
                 <button type="button" data-candle-step="-1" aria-label="前一根 K 棒">‹</button>
                 <button type="button" data-candle-step="1" aria-label="後一根 K 棒">›</button>
                 <button type="button" data-candle-step="latest">最新</button>
               </div>
+              <div id="candleComparison" hidden>
+                <span id="comparisonDates"></span>
+                <strong id="comparisonMove"></strong>
+                <span id="comparisonBasis"></span>
+              </div>
               <div id="candleReadout" aria-label="所選 K 棒">
-                <strong></strong><span></span><span></span><span></span><span></span><span></span>
+                <strong></strong><span></span><span></span><span></span><span></span><span></span><span id="candleChange" title="相對前一根 K 棒收盤價"></span>
               </div>
             </div>
             <div class="candle-plot">
               <canvas id="technicalChart" class="technical-price-canvas" width="980" height="560" role="button" tabindex="0" aria-label="放大技術分析 K 線圖" aria-describedby="candleReadout" title="移動游標或用左右鍵逐根查看，點一下放大"></canvas>
+              <span class="candle-span" hidden aria-hidden="true"></span>
               <i id="priceCursor" hidden aria-hidden="true"></i>
             </div>
             <details id="technicalOhlc" class="chart-ohlc"></details>
@@ -313,9 +320,10 @@
               </div>
               <div class="candle-plot">
                 <canvas id="technicalMacdChart" class="technical-macd-canvas" width="980" height="220"></canvas>
+                <span class="candle-span" hidden aria-hidden="true"></span>
                 <i id="macdCursor" hidden aria-hidden="true"></i>
               </div>
-              <p id="macdReadout" hidden></p>
+              <p id="macdReadout" hidden><span></span><span></span><span></span><span></span></p>
             </div>
           </section>
           <section class="technical-detail-grid" id="technicalDetailGrid"></section>
@@ -620,6 +628,12 @@
             <button data-zoom-period="week" type="button" aria-pressed="false">週K</button>
             <button data-zoom-period="month" type="button" aria-pressed="false">月K</button>
           </div>
+          <div id="zoomSteps" role="group" aria-label="放大圖逐根查價">
+            <button data-zoom-step="-1" type="button" aria-label="前一根 K 棒" title="前一根 K 棒"><i data-lucide="chevron-left"></i></button>
+            <button data-zoom-step="1" type="button" aria-label="後一根 K 棒" title="後一根 K 棒"><i data-lucide="chevron-right"></i></button>
+            <button data-zoom-step="latest" type="button" title="回到最新一根 K 棒">最新</button>
+            <button data-zoom-step="lock" type="button" aria-label="鎖定十字游標" aria-pressed="false" title="鎖定十字游標"><i data-lucide="lock"></i></button>
+          </div>
           <div class="chart-zoom-legend" aria-hidden="true">
             <span class="zoom-legend-item is-ma5">MA5</span>
             <span class="zoom-legend-item is-ma20">MA20</span>
@@ -665,6 +679,11 @@
         </header>
         <div class="chart-zoom-help-body">
           <p class="chart-zoom-help-lead"><i data-lucide="maximize-2" aria-hidden="true"></i>技術分析主圖可用滑鼠、單指橫滑或左右鍵逐根查價。點 MA5、MA20 可切換均線。點圖表或右上角「放大」即可使用下列功能。</p>
+          <section class="graphite-chart-help">
+            <h4>兩點比較</h4>
+            <p>在主圖選一根 K 棒，按「比較」固定，再滑到另一根。漲跌幅以較早一根的圖上收盤價為基準。若有權息還原，會使用還原價。按「取消」結束。</p>
+            <p>「較前」對照前一根收盤價。K 棒的紅綠則對照同一根的開盤與收盤。放大後可以鎖定游標，逐根查看數值。</p>
+          </section>
           <section>
             <h4><i data-lucide="search" aria-hidden="true"></i>看每一根</h4>
             <ul>

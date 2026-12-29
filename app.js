@@ -10032,17 +10032,13 @@ function isTaiwanRegularSession(date = new Date()) {
   return isTaiwanMarketSession(date);
 }
 
-function getTechnicalPriceContext(data, last) {
-  const asOfIso = extractIsoDate(data?.asOf || last?.date);
-  const todayIso = getTaiwanClockParts().isoDate;
-  if (data?.period === "week") return { label: "週收", summaryLabel: "週收" };
-  if (data?.period === "month") return { label: "月收", summaryLabel: "月收" };
-  if (asOfIso && asOfIso !== todayIso) {
-    const label = `${compactDateLabel(asOfIso)}收`;
-    return { label, summaryLabel: label };
-  }
-  if (asOfIso === todayIso && isTaiwanRegularSession()) return { label: "現價", summaryLabel: "現價" };
-  return { label: "收盤", summaryLabel: "收盤" };
+// 歷史資料的取得日期可能晚於末根。週、月也可能只累計到週中或月中。
+function technicalBarLabel(last) {
+  const date = extractIsoDate(last?.date);
+  if (!date) return "末根收";
+  const now = new Date(marketNow());
+  const provisional = date === getTaiwanIsoDate(now) && isTaiwanRegularSession(now);
+  return compactDateLabel(date) + (provisional ? "暫收" : "收");
 }
 
 function hydrateStockFromTechnical(payload) {
@@ -10227,20 +10223,100 @@ el.technicalSummary.addEventListener("click", event => {
   button.textContent = expanded ? "收合" : "說明";
 });
 
-const candleWorkspace = { data: null, geometry: null, index: -1, hiddenLines: new Set() };
+const candleWorkspace = { data: null, geometry: null, index: -1, anchor: null, hiddenLines: new Set() };
 const candleTools = document.getElementById("candleTools");
 const candleRange = document.getElementById("candleRange");
 const candleReadout = document.getElementById("candleReadout");
 const macdReadout = document.getElementById("macdReadout");
 const priceCursor = document.getElementById("priceCursor");
 const macdCursor = document.getElementById("macdCursor");
+const candleCompare = document.getElementById("candleCompare");
+const candleComparison = document.getElementById("candleComparison");
+const candleSpans = document.querySelectorAll(".candle-span");
+
+// 以圖上的兩個收盤價計算，無論往左或往右選，分母永遠是較早那一根。
+function compareCandleCloses(data, anchor, cursor) {
+  const start = Math.min(anchor, cursor), end = Math.max(anchor, cursor);
+  const earlier = data.candles[start], later = data.candles[end];
+  const from = positivePriceOrNull(earlier?.close), to = positivePriceOrNull(later?.close);
+  const dates = [earlier, later].map(bar => Stock1Risk.quoteStamp(bar?.date)?.day);
+  if (!dates[0] || !dates[1] || dates[0] >= dates[1]) return { reason: "日期無法核對" };
+  if (data.corporateActions?.alert) return { reason: "公司行動待確認，暫停比較" };
+  if (from === null || to === null) return { reason: "缺少有效收盤價" };
+  const change = to - from;
+  return { earlier, later, change, percent: change / from * 100, distance: end - start };
+}
+
+// ResizeObserver 會在字級變更時重畫整張圖，同一筆值不必重建文字節點。
+function setCandleText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function clearCandleComparison() {
+  candleWorkspace.anchor = null;
+  candleCompare.setAttribute("aria-pressed", "false");
+  setCandleText(candleCompare, "比較");
+  candleCompare.title = "固定所選 K 棒，再選另一根比較收盤價";
+  candleComparison.hidden = true;
+  for (const span of candleSpans) span.hidden = true;
+  for (const node of candleComparison.children) setCandleText(node, "");
+}
+
+function renderCandleComparison() {
+  const { data, geometry: g, index, anchor } = candleWorkspace;
+  if (anchor === null) return;
+  const active = document.documentElement.dataset.theme === "graphite";
+  const [dates, move, basis] = candleComparison.children;
+  const same = index === anchor;
+  candleComparison.hidden = !active;
+  for (const span of candleSpans) {
+    span.hidden = !active || same;
+    if (span.hidden) continue;
+    const start = g.indexToX(anchor), end = g.indexToX(index);
+    span.style.left = Math.min(start, end) + "px";
+    span.style.width = Math.abs(start - end) + "px";
+    span.classList.toggle("anchor-end", anchor > index);
+  }
+  if (!active) return;
+  if (same) {
+    setCandleText(dates, "已固定 " + data.candles[anchor].date);
+    setCandleText(move, "");
+    setCandleText(basis, "左右滑動圖表或按方向鍵選另一根");
+    return;
+  }
+  const result = compareCandleCloses(data, anchor, index);
+  if (result.reason) {
+    setCandleText(dates, result.reason);
+    setCandleText(move, "");
+    setCandleText(basis, "");
+    return;
+  }
+  const { earlier, later, change, percent, distance } = result;
+  setCandleText(dates, earlier.date + " → " + later.date);
+  move.className = toneFromNet(change);
+  setCandleText(move, formatSignedPrice(change) + " (" + formatSignedPercent(percent) + ")");
+  const adjusted = data.corporateActions?.adjusted ? "還原收盤" : "圖上收盤";
+  setCandleText(basis, adjusted + " " + formatTechnicalValue(earlier.close) + " → " + formatTechnicalValue(later.close)
+    + " · 相隔 " + distance + " 根");
+}
+
+candleCompare.addEventListener("click", () => {
+  if (candleWorkspace.anchor !== null) return clearCandleComparison();
+  if (!candleWorkspace.geometry || candleWorkspace.index < 0) return;
+  candleWorkspace.anchor = candleWorkspace.index;
+  candleCompare.setAttribute("aria-pressed", "true");
+  candleCompare.textContent = "取消";
+  candleCompare.title = "取消兩點比較";
+  renderCandleComparison();
+});
 
 function resetCandleWorkspace() {
+  clearCandleComparison();
   candleWorkspace.data = candleWorkspace.geometry = null;
   candleWorkspace.index = -1;
   candleTools.hidden = priceCursor.hidden = macdCursor.hidden = macdReadout.hidden = true;
   for (const cell of candleReadout.children) if (cell.textContent) cell.textContent = "";
-  macdReadout.textContent = "";
+  for (const cell of macdReadout.children) setCandleText(cell, "");
 }
 
 function inspectCandle(index, force = false) {
@@ -10257,9 +10333,28 @@ function inspectCandle(index, force = false) {
     if (cell.textContent !== text) cell.textContent = text;
   });
   candleReadout.children[4].className = toneFromNet(c.close - c.open);
-  const macdText = [c.date, "DIF " + formatTechnicalValue(c.macd?.dif, 4),
-    "DEA " + formatTechnicalValue(c.macd?.dea, 4), "OSC " + formatTechnicalValue(c.macd?.histogram, 4)].join(" · ");
-  if (macdReadout.textContent !== macdText) macdReadout.textContent = macdText;
+  // 選取的收盤對前一根，與 K 棒實體的開收方向分開標示。資料取自同一份歷史圖。
+  const base = positivePriceOrNull(data.candles[i - 1]?.close);
+  const change = !data.corporateActions?.alert && base && positivePriceOrNull(c.close)
+    ? (c.close / base - 1) * 100 : null;
+  const changeCell = document.getElementById("candleChange");
+  setCandleText(changeCell, "較前 " + formatSignedPercent(change));
+  changeCell.className = toneFromNet(change);
+  candleReadout.classList.toggle("is-history", i !== g.viewEnd);
+  for (const button of el.technicalChartMarkers.querySelectorAll("[data-inline-ma]")) {
+    const key = button.dataset.inlineMa;
+    const reading = formatTechnicalValue(key === "MA5" ? c.maShort : c.maMid);
+    button.dataset.reading = reading;
+    button.title = key + " " + reading + (button.getAttribute("aria-pressed") === "true" ? "，點選隱藏" : "，點選顯示");
+  }
+  const macdValues = [c.date, "DIF " + formatTechnicalValue(c.macd?.dif, 4),
+    "DEA " + formatTechnicalValue(c.macd?.dea, 4), "OSC " + formatTechnicalValue(c.macd?.histogram, 4)];
+  macdValues.forEach((value, n) => {
+    const cell = macdReadout.children[n];
+    const text = n === 3 ? value : value + " · ";
+    if (cell.textContent !== text) cell.textContent = text;
+  });
+  macdReadout.lastElementChild.className = toneFromNet(c.macd?.histogram);
   for (const button of candleTools.querySelectorAll("[data-candle-step]")) {
     button.setAttribute("aria-disabled", String(button.dataset.candleStep === "-1" ? i === g.viewStart : i === g.viewEnd));
   }
@@ -10273,6 +10368,7 @@ function inspectCandle(index, force = false) {
   priceCursor.style.setProperty("--close-y", (y - g.top) + "px");
   priceCursor.style.setProperty("--line-left", (g.left - x) + "px");
   priceCursor.style.setProperty("--line-width", (g.plotRight - g.left) + "px");
+  renderCandleComparison();
 }
 
 function drawWorkspace(data) {
@@ -10285,6 +10381,7 @@ function drawWorkspace(data) {
   const count = Number(candleRange.value) || data.candles.length;
   const viewStart = Math.max(0, data.candles.length - count);
   const previous = candleWorkspace.data === data ? candleWorkspace.index : -1;
+  if (candleWorkspace.anchor !== null && (previous < 0 || candleWorkspace.anchor < viewStart)) clearCandleComparison();
   candleTools.hidden = macdReadout.hidden = false;
   const geometry = drawTechnicalChart(data, { viewStart, hiddenLines: candleWorkspace.hiddenLines });
   drawTechnicalMacdChart(data, viewStart);
@@ -10314,12 +10411,14 @@ el.technicalChartMarkers.addEventListener("click", event => {
   button.setAttribute("aria-pressed", String(!hidden.has(key)));
   drawWorkspace(technicalState.data);
 });
-el.technicalChart.addEventListener("keydown", event => {
+function handleCandleKey(event) {
   const step = { ArrowLeft: -1, ArrowRight: 1, Home: "first", End: "latest" }[event.key];
   if (!step) return;
   event.preventDefault();
   moveCandle(step);
-});
+}
+el.technicalChart.addEventListener("keydown", handleCandleKey);
+candleCompare.addEventListener("keydown", handleCandleKey);
 for (const plot of [el.technicalChart, el.technicalMacdChart]) {
   let touch = null;
   let dragged = false;
@@ -10410,7 +10509,7 @@ function renderTechnicalAnalysis() {
   const last = data.candles.at(-1);
   const macd = last?.macd || {};
   const signals = data.signals || {};
-  const priceContext = getTechnicalPriceContext(data, last);
+  const closeLabel = technicalBarLabel(last);
   // 官方公司行動欄位不齊時後端會把型態結論整組停掉。這裡必須跟著改寫文案——
   // 沿用「尚未同時滿足突破、量能、MACD 與均線條件」會把「沒評估」講成「評估過但沒過」。
   const suppressed = Boolean(signals.suppressed);
@@ -10440,7 +10539,7 @@ function renderTechnicalAnalysis() {
     el.technicalStatus.textContent = "";
   }
   el.technicalTitle.textContent = `${data.code} ${data.name} ${periodLabel}`;
-  el.technicalSubtitle.textContent = `${priceContext.summaryLabel} ${formatTechnicalValue(last.close)} / MACD OSC ${formatTechnicalValue(macd.histogram, 4)} / ${trendState}`;
+  el.technicalSubtitle.textContent = `${closeLabel} ${formatTechnicalValue(last.close)} / MACD OSC ${formatTechnicalValue(macd.histogram, 4)} / ${trendState}`;
   el.technicalBadge.textContent = badge;
   el.technicalBadge.className = badgeClass;
   el.technicalSummary.innerHTML = `
@@ -10736,6 +10835,23 @@ function renderChartOhlc(canvas,data,visible,{ note="" }={}) {
   const updated=target.querySelector('.ohlc-scroller');updated.scrollTop=scrollTop;updated.scrollLeft=scrollLeft;if(focus)target.querySelector(focus)?.focus({preventScroll:true});
 }
 
+// 價、量與獨立 MACD 副圖共用 X 軸。保留左側標價及觸控起點，窄版把空間還給 K 棒。
+function technicalPlotLayout(width, height, enlarged) {
+  const graphite = document.documentElement.dataset.theme === "graphite";
+  const compact = graphite && width < 520;
+  const uiScale = !enlarged ? 1 : graphite
+    ? Math.max(1, Math.min(1.8, width / 760, height / 440))
+    : Math.max(1.35, Math.min(2.1, width / 720));
+  const left = enlarged ? Math.round((graphite ? 48 : 40) * uiScale) : 58;
+  const right = graphite ? Math.round((compact ? 84 : 104) * uiScale)
+    : enlarged ? Math.round(90 * uiScale) : width >= 520 ? 128 : 116;
+  const plotRight = width - right;
+  const candleRight = plotRight - (compact ? 7 : 12);
+  const labelX = plotRight + (graphite ? 8 : enlarged ? Math.round(8 * uiScale) : 13);
+  const chartWidth = Math.max(1, candleRight - left);
+  return { graphite, uiScale, left, right, plotRight, candleRight, labelX, chartWidth };
+}
+
 function drawTechnicalChart(data, options = {}) {
   const canvas = options.canvas || el.technicalChart;
   if (!canvas) return null;
@@ -10760,25 +10876,20 @@ function drawTechnicalChart(data, options = {}) {
 
   const candles = data.candles;
   // 放大檢視時整體 UI 元素（座標字、價格標籤、留白）依畫布寬度等比放大，讓關鍵數字看得舒服。
-  const uiScale = options.enlarged ? Math.max(1.35, Math.min(2.1, width / 720)) : 1;
+  const { graphite, uiScale, left, right, plotRight, candleRight, labelX, chartWidth } =
+    technicalPlotLayout(width, height, options.enlarged);
   const fontPx = (px) => Math.round(px * uiScale);
-  const left = options.enlarged ? Math.round(40 * uiScale) : 58;
-  // 放大時右側價格標籤（壓／撐／收）字級放大，留更寬的軌道避免被切掉。
-  const right = options.enlarged ? Math.round(90 * uiScale) : (width >= 520 ? 128 : 116);
   // 放大時不在畫布上畫標題／圖例（改由彈窗 header 顯示），頂部留白可縮小。
-  const top = options.enlarged ? Math.round(22 * uiScale) : 16;
+  const shortZoom = graphite && options.enlarged && height < 320;
+  const top = shortZoom ? 9 : options.enlarged ? Math.round(22 * uiScale) : 16;
   // 放大時在底部多保留一塊 MACD 副圖；內嵌小圖維持原本價＋量比例（MACD 走另一張 canvas）。
   const showMacd = !!options.enlarged;
-  const priceBottom = Math.round(height * (showMacd ? 0.56 : 0.76));
+  const priceBottom = Math.round(height * (shortZoom ? 0.51 : showMacd ? 0.56 : 0.76));
   const volumeTop = priceBottom + (showMacd ? Math.round(8 * uiScale) : 16);
-  const volumeBottom = showMacd ? Math.round(height * 0.68) : (height - 32);
-  const macdTop = showMacd ? Math.round(height * 0.73) : 0;
+  const volumeBottom = showMacd ? Math.round(height * (shortZoom ? 0.65 : 0.68)) : (height - 32);
+  const macdTop = showMacd ? Math.round(height * (shortZoom ? 0.68 : 0.73)) : 0;
   const macdBottom = showMacd ? (height - Math.round(26 * uiScale)) : 0;
   const lineBottom = showMacd ? macdBottom : volumeBottom;
-  const plotRight = width - right;
-  const candleRight = plotRight - 12;
-  const labelX = plotRight + 8;
-  const chartWidth = Math.max(1, candleRight - left);
   // 可視視窗（縮放／平移）：預設整段；放大檢視可傳入 viewStart/viewEnd 只畫一段。
   const total = candles.length;
   const viewStart = Number.isInteger(options.viewStart) ? Math.max(0, Math.min(options.viewStart, total - 1)) : 0;
@@ -10788,9 +10899,11 @@ function drawTechnicalChart(data, options = {}) {
   renderChartOhlc(canvas,data,visible);
   const visN = Math.max(1, visible.length);
   const step = chartWidth / Math.max(1, visN - 1);
-  const candleWidth = Math.max(options.enlarged ? 3 : 1, Math.min(options.enlarged ? 16 : 9, step * 0.68));
+  const candleWidth = Math.max(options.enlarged && !graphite ? 3 : 1, Math.min(options.enlarged ? 16 : 9, step * 0.68));
   const fibPrices = (data.fibonacci?.levels || []).map((level) => level.price).filter(Number.isFinite);
-  const priceValues = visible.flatMap((candle) => [candle.high, candle.low, candle.maShort, candle.maMid]).filter(Number.isFinite);
+  const priceValues = visible.flatMap((candle) => [candle.high, candle.low,
+    graphite && options.hiddenLines?.has("MA5") ? null : candle.maShort,
+    graphite && options.hiddenLines?.has("MA20") ? null : candle.maMid]).filter(Number.isFinite);
   // 整段檢視才把壓力/支撐/回撤價位納入範圍；放大某一段時只看該段 K 棒的高低，K 棒才會填滿畫面。
   if (isFullView) priceValues.push(...fibPrices);
   const min = Math.min(...priceValues) * 0.985;
@@ -10811,9 +10924,10 @@ function drawTechnicalChart(data, options = {}) {
   }
   drawTechnicalLabelLane(context, plotRight, top, priceBottom, width);
   context.fillStyle = palette.axis;
-  context.font = `700 ${fontPx(11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
+  context.font = `700 ${fontPx(graphite ? 12 : 11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   context.textAlign = "right";
-  for (const tickPrice of niceTicks(min, max, 5)) {
+  const tickCount = graphite ? clampChartValue(Math.floor((priceBottom - top) / fontPx(45)), 2, 7) : 5;
+  for (const tickPrice of niceTicks(min, max, tickCount)) {
     const gridY = priceToY(tickPrice);
     context.strokeStyle = "rgba(255,255,255,0.08)";
     context.beginPath();
@@ -10822,10 +10936,11 @@ function drawTechnicalChart(data, options = {}) {
     context.stroke();
     // 貼著面板頂/底的標籤跳過：頂部避免壓到讀數，底部避免撞「Volume」窗格標籤。
     if (gridY < top + fontPx(10) || gridY > priceBottom - fontPx(10)) continue;
-    context.fillText(formatNumber(tickPrice), left - 8, gridY + fontPx(4));
+    if (graphite) context.fillText(formatTechnicalValue(tickPrice, 3), left - 8, gridY + fontPx(4), left - 10);
+    else context.fillText(formatNumber(tickPrice), left - 8, gridY + fontPx(4));
   }
   // 縮小日期範圍時，趨勢線可能起於視窗外。
-  const clipPrice = !isFullView;
+  const clipPrice = graphite || !isFullView;
   if (clipPrice) {
     context.save();
     context.beginPath();
@@ -10833,8 +10948,10 @@ function drawTechnicalChart(data, options = {}) {
     context.clip();
   }
 
-  drawTechnicalTrendLine(context, data.trendLines?.support, indexToX, priceToY, candles.length, "#4ce6d4", "支撐", { labelX, plotRight, top, bottom: priceBottom, compact: true, showTick: false });
-  drawTechnicalTrendLine(context, data.trendLines?.resistance, indexToX, priceToY, candles.length, "#ff8093", "壓力", { labelX, plotRight, top, bottom: priceBottom, compact: true, showTick: false });
+  const lastIndex = graphite ? viewEnd : candles.length - 1;
+  const trendLane = { labelX, plotRight, top, bottom: priceBottom, compact: true, showTick: false, graphite };
+  drawTechnicalTrendLine(context, data.trendLines?.support, indexToX, priceToY, lastIndex + 1, "#4ce6d4", "支撐", trendLane);
+  drawTechnicalTrendLine(context, data.trendLines?.resistance, indexToX, priceToY, lastIndex + 1, "#ff8093", "壓力", trendLane);
   drawTechnicalFibonacci(context, data.fibonacci, left, plotRight, priceToY, { labelX, plotRight, top, bottom: priceBottom, compact: true, showTicks: false });
 
   if (!options.hiddenLines?.has("MA5")) drawTechnicalSeries(context, visible.map((item) => item.maShort), lx, priceToY, palette.ma5, 1.7);
@@ -10859,9 +10976,10 @@ function drawTechnicalChart(data, options = {}) {
 
   if (clipPrice) context.restore();
 
-  const maxVolume = Math.max(...visible.map((item) => item.volumeLots || 0), 1);
+  const peakVolume = Math.max(...visible.map(item => item.volumeLots).filter(Number.isFinite));
+  const maxVolume = Math.max(peakVolume, 1);
   context.save();
-  context.globalAlpha = 0.52;
+  context.globalAlpha = graphite ? 0.78 : 0.52;
   visible.forEach((candle, i) => {
     const x = lx(i);
     const barHeight = ((candle.volumeLots || 0) / maxVolume) * (volumeBottom - volumeTop);
@@ -10880,15 +10998,35 @@ function drawTechnicalChart(data, options = {}) {
         const v = candles[k]?.volumeLots;
         if (Number.isFinite(v)) { sum += v; count += 1; }
       }
+      if (graphite && count !== 5) return null;
       return count ? sum / count : null;
     });
+    if (graphite) {
+      context.save();
+      context.beginPath();
+      context.rect(left, volumeTop, chartWidth, volumeBottom - volumeTop);
+      context.clip();
+    }
     drawTechnicalSeries(context, volMa, lx, volToY, palette.volumeMa, 1.5);
+    if (graphite) context.restore();
   }
   context.fillStyle = palette.label;
   context.font = `700 ${fontPx(11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   context.textAlign = "left";
-  context.fillText("Volume", left, volumeTop - 6);
-  if (options.enlarged) {
+  if (graphite) {
+    context.textAlign = "right";
+    context.fillText("量(張)", left - 8, volumeTop + fontPx(9), left - 10);
+    if (showMacd && volumeBottom - volumeTop >= fontPx(26)) {
+      context.fillStyle = palette.volumeMa;
+      context.fillText("均量5", left - 8, volumeTop + fontPx(24));
+      context.fillStyle = palette.label;
+    }
+    if (Number.isFinite(peakVolume) && volumeBottom - volumeTop >= fontPx(26)) {
+      context.fillText("區間最大", width - 6, volumeTop + fontPx(9), right - 10);
+      context.fillText(formatNumber(peakVolume, 2), width - 6, volumeTop + fontPx(24), right - 10);
+    }
+  } else context.fillText("Volume", left, volumeTop - 6);
+  if (options.enlarged && !graphite) {
     const volW = context.measureText("Volume").width;
     context.fillStyle = palette.volumeMa;
     context.fillText("均量5", left + volW + fontPx(10), volumeTop - 6);
@@ -10898,10 +11036,12 @@ function drawTechnicalChart(data, options = {}) {
   context.font = `700 ${fontPx(11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   context.textAlign = "center";
   let previousTickRight = -Infinity;
+  const dateTicks = [];
   const drawDateTick = (tickX, tickLabel) => {
     const halfWidth = context.measureText(tickLabel).width / 2;
     if (tickX - halfWidth < previousTickRight + 8) return;
     previousTickRight = tickX + halfWidth;
+    if (graphite && options.enlarged) dateTicks.push({ left: tickX - halfWidth, right: previousTickRight });
     // 放大時補上淡淡的垂直日期格線，方便對齊 K 棒（貫穿價量與 MACD）。
     if (options.enlarged) {
       context.strokeStyle = "rgba(255, 255, 255, 0.045)";
@@ -10939,7 +11079,10 @@ function drawTechnicalChart(data, options = {}) {
       context.fillStyle = palette.label;
       context.font = `700 ${fontPx(10)}px 'Stock1 Plex Mono', IBM Plex Mono, Microsoft JhengHei, sans-serif`;
       context.textAlign = "left";
-      context.fillText("MACD 8,17,9", left, macdTop - fontPx(5));
+      if (graphite && macdTop - volumeBottom < fontPx(16)) {
+        context.textAlign = "right";
+        context.fillText("MACD", left - 8, macdTop + fontPx(8));
+      } else context.fillText("MACD 8,17,9", left, macdTop - fontPx(5));
       // 零軸
       context.strokeStyle = "rgba(255, 255, 255, 0.22)";
       context.lineWidth = 1;
@@ -10961,7 +11104,7 @@ function drawTechnicalChart(data, options = {}) {
     }
   }
 
-  const last = candles.at(-1);
+  const last = candles[lastIndex];
   // 收盤虛線：對齊「目前可視範圍最後一根」，縮放／平移後仍正確。
   const lastVisible = visible.at(-1) || last;
   const lastX = lx(visN - 1);
@@ -10975,11 +11118,11 @@ function drawTechnicalChart(data, options = {}) {
   context.stroke();
   context.setLineDash([]);
 
-  const lastIndex = candles.length - 1;
-  const resistanceValue = projectTrendLinePrice(data.trendLines?.resistance, lastIndex);
-  const supportValue = projectTrendLinePrice(data.trendLines?.support, lastIndex);
-  // 右側價格軌：高價（≥500）取整數，低價留一位小數，和左側座標一致、也讓標籤更精簡。
-  const laneValue = (price) => formatTechnicalValue(price, price >= 500 ? 0 : 1);
+  // 平移到較早的時段時，右軌跟隨視窗末根。趨勢線起點之前不反向外推。
+  const projected = line => graphite && line?.points?.[0]?.index > lastIndex ? null : projectTrendLinePrice(line, lastIndex);
+  const resistanceValue = projected(data.trendLines?.resistance);
+  const supportValue = projected(data.trendLines?.support);
+  const laneValue = (price) => formatTechnicalValue(price, graphite ? 2 : price >= 500 ? 0 : 1);
   const laneMarkers = [
     {
       label: "收",
@@ -11015,7 +11158,7 @@ function drawTechnicalChart(data, options = {}) {
       });
     });
   }
-  const laneLabelX = plotRight + (options.enlarged ? Math.round(8 * uiScale) : 13);
+  const laneLabelX = labelX;
   const priceLane = drawTechnicalRightLane(context, laneMarkers, {
     top,
     bottom: priceBottom,
@@ -11023,7 +11166,8 @@ function drawTechnicalChart(data, options = {}) {
     labelX: laneLabelX,
     valueToY: priceToY,
     // 上限改用 labelX 起算，確保標籤右緣不會超出畫布被切掉。
-    maxBadgeWidth: width - laneLabelX - (options.enlarged ? Math.round(8 * uiScale) : 16),
+    maxBadgeWidth: width - laneLabelX - (graphite ? 4 : options.enlarged ? Math.round(8 * uiScale) : 16),
+    graphite,
     scale: uiScale,
   });
 
@@ -11031,6 +11175,8 @@ function drawTechnicalChart(data, options = {}) {
   return {
     uiScale,
     candles,
+    dateTicks,
+    axisBackground: palette.background,
     width,
     height,
     left,
@@ -11109,7 +11255,7 @@ function openTechnicalZoom(event) {
     initialFocus: ".chart-zoom-modal",
   });
   zoomChartState.open = true;
-  finishOpenZoom();
+  finishOpenZoom({ fromWorkspace: true });
 }
 
 // 從任一列表的明細小圖（#priceChart）點進來：把該檔載入技術分析後開放大圖。
@@ -11144,6 +11290,7 @@ async function openZoomForStock(code, trigger = document.activeElement) {
   openDialogLayer(el.technicalZoomModal, { trigger, initialFocus: ".chart-zoom-modal" });
   zoomChartState.open = true;
   zoomChartState.locked = false;
+  syncZoomSteps();
   if (el.zoomChartReadout) el.zoomChartReadout.hidden = true;
   if (el.zoomChartTitle) el.zoomChartTitle.textContent = `${clean}${name} 載入中…`;
   showZoomStatus("正在抓官方歷史 K 線…");
@@ -11161,18 +11308,34 @@ async function openZoomForStock(code, trigger = document.activeElement) {
 
 // 放大圖「資料已就緒」後的共用初始化：重設視窗、標題、畫線工具並開始繪圖。
 // 由 openTechnicalZoom（技術頁）與 openZoomForStock（從各列表的明細小圖）共用。
-function finishOpenZoom() {
+function initializeZoomWindow(fromWorkspace = false) {
+  const data = technicalState.data;
+  const total = data.candles.length;
+  const graphite = document.documentElement.dataset.theme === "graphite";
+  // 只有同一份、同週期的內嵌圖能延續查價。跨股及切換週期都從新資料末根起看。
+  const reuse = graphite && fromWorkspace && candleWorkspace.data === data && candleWorkspace.geometry;
+  const count = reuse ? total - candleWorkspace.geometry.viewStart
+    : graphite ? Math.min(total, window.innerWidth < 600 ? 30 : 60) : total;
+  zoomChartState.viewStart = total - count;
+  zoomChartState.viewCount = count;
+  zoomChartState.index = reuse ? candleWorkspace.index : total - 1;
+  zoomChartState.pointerY = null;
+  for (const [label, selector] of [["MA5", ".is-ma5"], ["MA20", ".is-ma20"]]) {
+    const marker = el.technicalZoomModal.querySelector(".zoom-legend-item" + selector);
+    if (marker) marker.hidden = graphite && candleWorkspace.hiddenLines.has(label);
+  }
+}
+
+function finishOpenZoom({ fromWorkspace = false } = {}) {
   resetZoomPointerInteraction();
   invalidateZoomReadoutLayout({ content: true });
   zoomChartState.locked = false;
-  zoomChartState.index = technicalState.data.candles.length - 1;
-  zoomChartState.pointerY = null;
-  // 每次開啟都回到「看全部」。
-  zoomChartState.viewStart = 0;
-  zoomChartState.viewCount = technicalState.data.candles.length;
+  initializeZoomWindow(fromWorkspace);
   if (el.zoomChartTitle) {
     el.zoomChartTitle.textContent = `${technicalState.data.code} ${technicalState.data.name} ${formatTechnicalPeriod(technicalState.data.period)}`;
   }
+  el.zoomChartReadout.hidden = true;
+  syncZoomSteps();
   updateZoomPeriodButtons();
   showZoomStatus("");
   // 畫線工具：每次開啟回到游標模式，重建色票與狀態。
@@ -11276,6 +11439,8 @@ async function setZoomPeriod(period) {
   invalidateZoomReadoutLayout({ content: true });
   updateZoomPeriodButtons();
   zoomChartState.locked = false;
+  zoomChartState.geometry = null;
+  syncZoomSteps();
   if (el.zoomChartReadout) el.zoomChartReadout.hidden = true;
   showZoomStatus(`載入${formatTechnicalPeriod(period)}資料中…`);
   let requestId;
@@ -11294,10 +11459,7 @@ async function setZoomPeriod(period) {
     return;
   }
   showZoomStatus("");
-  zoomChartState.index = technicalState.data.candles.length - 1;
-  zoomChartState.pointerY = null;
-  zoomChartState.viewStart = 0;
-  zoomChartState.viewCount = technicalState.data.candles.length;
+  initializeZoomWindow();
   if (el.zoomChartTitle) {
     el.zoomChartTitle.textContent = `${technicalState.data.code} ${technicalState.data.name} ${formatTechnicalPeriod(technicalState.data.period)}`;
   }
@@ -11316,7 +11478,8 @@ function drawZoomChart() {
   zoomChartState.viewCount = count;
   zoomChartState.viewStart = start;
   const viewEnd = start + count - 1;
-  const geometry = drawTechnicalChart(technicalState.data, { canvas: el.zoomChartCanvas, enlarged: true, viewStart: start, viewEnd });
+  const hiddenLines = document.documentElement.dataset.theme === "graphite" ? candleWorkspace.hiddenLines : undefined;
+  const geometry = drawTechnicalChart(technicalState.data, { canvas: el.zoomChartCanvas, enlarged: true, viewStart: start, viewEnd, hiddenLines });
   zoomChartState.geometry = geometry;
   if (!geometry) return;
   // 未鎖定時才把游標夾回可視範圍；鎖定代表使用者指定的是同一根 K 棒，
@@ -11533,9 +11696,10 @@ function renderZoomDrawings(ctx, geometry) {
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   for (const t of hTags) {
-    const txt = formatTechnicalValue(t.price, t.price >= 500 ? 0 : 1);
-    const w = ctx.measureText(txt).width + Math.round(12 * scale);
+    const txt = formatTechnicalValue(t.price, 2);
     const bx = right + Math.round(3 * scale);
+    const w = Math.min(ctx.measureText(txt).width + Math.round(12 * scale), geometry.width - bx - 1);
+    if (w <= 12 * scale) continue;
     roundRect(ctx, bx, t.y - Math.round(9 * scale), w, Math.round(18 * scale), Math.round(4 * scale));
     ctx.fillStyle = "rgba(10, 15, 21, 0.92)";
     ctx.fill();
@@ -11544,7 +11708,7 @@ function renderZoomDrawings(ctx, geometry) {
     roundRect(ctx, bx + 0.5, t.y - Math.round(9 * scale) + 0.5, w - 1, Math.round(18 * scale) - 1, Math.round(4 * scale));
     ctx.stroke();
     ctx.fillStyle = t.color;
-    ctx.fillText(txt, bx + Math.round(6 * scale), t.y + 0.5);
+    ctx.fillText(txt, bx + Math.round(6 * scale), t.y + 0.5, w - 12 * scale);
   }
   ctx.textBaseline = "alphabetic";
 }
@@ -11697,6 +11861,12 @@ function drawZoomCrosshair() {
     const dH = Math.round(20 * scale);
     const dX = Math.max(geometry.left, Math.min(geometry.plotRight - dW, x - dW / 2));
     const dY = Math.min(cssH - dH - 2, colBottom + Math.round(3 * scale));
+    // 游標覆蓋日期的一部分時遮住整個刻度，移走後由底圖自動還原。
+    for (const tick of geometry.dateTicks || []) {
+      if (tick.left > dX + dW + 3 || tick.right < dX - 3) continue;
+      ctx.fillStyle = geometry.axisBackground;
+      ctx.fillRect(tick.left - 2, colBottom + 1, tick.right - tick.left + 4, cssH - colBottom);
+    }
     ctx.fillStyle = locked ? "rgba(255, 206, 130, 0.98)" : "rgba(245, 196, 90, 0.94)";
     roundRect(ctx, dX, dY, dW, dH, 4);
     ctx.fill();
@@ -11710,7 +11880,7 @@ function drawZoomCrosshair() {
   // 價格讀數：做成「貼在水平線上、停在版面乾淨處」的小標籤。維持在游標的精確高度（hy）讓語意明確，
   // 只沿著水平線往右找「最靠右的乾淨空檔」擺放——不擠進右側價格欄，也不蓋到 K 棒／讀數面板／工具列。
   const price = geometry.yToPrice(hy);
-  const label = formatTechnicalValue(price, price >= 500 ? 0 : 1);
+  const label = formatTechnicalValue(price, 2);
   ctx.font = `700 ${Math.round(12.5 * scale)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   const padX = Math.round(9 * scale);
   const tagH = Math.round(22 * scale);
@@ -11831,6 +12001,19 @@ function drawZoomCrosshair() {
   }
 }
 
+function syncZoomSteps(index = -1, count = 0) {
+  for (const button of document.querySelectorAll("#zoomSteps button")) {
+    const step = button.dataset.zoomStep;
+    const blocked = !count || (step === "-1" ? index <= 0 : step !== "lock" && index >= count - 1);
+    if (button.getAttribute("aria-disabled") !== String(blocked)) button.setAttribute("aria-disabled", String(blocked));
+    if (step === "lock") {
+      if (button.getAttribute("aria-pressed") === String(zoomChartState.locked)) continue;
+      button.setAttribute("aria-pressed", String(zoomChartState.locked));
+      button.title = zoomChartState.locked ? "解除鎖定" : "鎖定十字游標";
+    }
+  }
+}
+
 function updateZoomReadout(index) {
   const box = el.zoomChartReadout;
   const geometry = zoomChartState.geometry;
@@ -11841,7 +12024,8 @@ function updateZoomReadout(index) {
     return;
   }
   const prev = geometry.candles[index - 1];
-  const change = prev && Number.isFinite(prev.close) ? candle.close - prev.close : null;
+  const change = !technicalState.data?.corporateActions?.alert && Number.isFinite(prev?.close) && prev.close > 0
+    && Number.isFinite(candle.close) && candle.close > 0 ? candle.close - prev.close : null;
   const changePct = change != null && prev.close ? (change / prev.close) * 100 : null;
   // 台股慣例：漲（紅）跌（綠）。
   const dir = change == null ? "flat" : change > 0 ? "up" : change < 0 ? "down" : "flat";
@@ -11849,15 +12033,9 @@ function updateZoomReadout(index) {
   const changeText = change == null
     ? "—"
     : `${arrow} ${formatTechnicalValue(Math.abs(change), 2)} (${formatTechnicalValue(Math.abs(changePct), 2)}%)`;
-  // 台股漲跌停（±10%）：達 ±9.9% 就標出來（tick 進位留 0.1% 容差），使用者不用自己心算。
-  const limitBadge = changePct != null && changePct >= 9.9
-    ? `<span class="zoom-limit is-limit-up">漲停</span>`
-    : changePct != null && changePct <= -9.9
-      ? `<span class="zoom-limit is-limit-down">跌停</span>`
-      : "";
+  // 前根收盤可算區間漲跌，無法證明當日觸及漲跌停，尤其是週 K、月 K。
   const vol = Number.isFinite(candle.volumeLots) ? Math.round(candle.volumeLots).toLocaleString("en-US") : "—";
-  // 高價（≥500）取整數、低價留一位小數，讓面板更精簡也更好排版。
-  const hv = (price) => (Number.isFinite(price) ? formatTechnicalValue(price, price >= 500 ? 0 : 1) : "—");
+  const hv = (price) => (Number.isFinite(price) ? formatTechnicalValue(price, 2) : "—");
   const tick = (label, value, cls = "") => `<span class="zoom-tick"><em>${label}</em><b class="${cls}">${escapeHtml(String(value))}</b></span>`;
   const macd = candle.macd || {};
   const oscCls = !Number.isFinite(macd.histogram) ? "" : macd.histogram >= 0 ? "is-osc-up" : "is-osc-down";
@@ -11874,6 +12052,7 @@ function updateZoomReadout(index) {
     index,
     zoomChartState.locked ? 1 : 0,
     candle.date,
+    change,
     candle.open,
     candle.high,
     candle.low,
@@ -11888,6 +12067,7 @@ function updateZoomReadout(index) {
   const contentChanged = contentKey !== zoomChartState.readoutContentKey;
   box.hidden = false;
   if (contentChanged) {
+    syncZoomSteps(index, geometry.candles.length);
     zoomChartState.readoutContentKey = contentKey;
     zoomChartState.readoutLayoutKey = "";
     box.classList.toggle("is-up", dir === "up");
@@ -11898,12 +12078,11 @@ function updateZoomReadout(index) {
       <div class="zoom-readout-head">
         <span class="zoom-readout-date">${escapeHtml(String(candle.date || ""))}</span>
         <span class="zoom-readout-period">${escapeHtml(formatTechnicalPeriod(technicalState.data?.period || "day"))}</span>
-        <span class="zoom-readout-lock">🔒 已鎖定</span>
+        <span class="zoom-readout-lock">已鎖定</span>
       </div>
       <div class="zoom-readout-price">
         <b class="zoom-readout-close">${hv(candle.close)}</b>
         <span class="zoom-readout-change">${changeText}</span>
-        ${limitBadge}
       </div>
       <div class="zoom-ohl">
         ${tick("開", hv(candle.open))}
@@ -11924,6 +12103,8 @@ function updateZoomReadout(index) {
 // 讀數面板智慧定位：永遠待在價格圖內（避開左側 Y 軸座標與右側價格標籤），
 // 並滑動到游標的「對角」角落，才不會擋到正在看的那根 K 棒與十字游標。
 function positionZoomReadout() {
+  // 石墨外觀將讀值列固定在畫布上方，免除逐次移動時的浮層定位和尺寸量測。
+  if (document.documentElement.dataset.theme === "graphite") return;
   const box = el.zoomChartReadout;
   const geometry = zoomChartState.geometry;
   if (!box || !geometry || box.hidden) return;
@@ -12065,13 +12246,9 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
 
   const candles = data.candles.slice(viewStart);
   // 與主圖使用相同左右邊界，讓上下兩張圖的 K 棒位置對齊。
-  const left = 58;
-  const right = width >= 520 ? 128 : 116;
-  const top = 48;
-  const bottom = height - 22;
-  const plotRight = width - right;
-  const candleRight = plotRight - 12;
-  const chartWidth = Math.max(1, candleRight - left);
+  const { graphite, left, right, plotRight, chartWidth, labelX } = technicalPlotLayout(width, height, false);
+  const top = graphite ? 12 : 48;
+  const bottom = height - (graphite ? 12 : 22);
   const step = chartWidth / Math.max(1, candles.length - 1);
   const candleWidth = Math.max(1, Math.min(9, step * 0.62));
   const macdValues = candles.flatMap((item) => [item.macd?.dif, item.macd?.dea, item.macd?.histogram]).filter(Number.isFinite);
@@ -12093,14 +12270,24 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
   context.fillStyle = "#d8e6f3";
   context.font = "700 13px 'Stock1 Plex Mono', IBM Plex Mono, Microsoft JhengHei, sans-serif";
   context.textAlign = "left";
-  context.fillText(`最新 OSC ${formatTechnicalValue(last.histogram, 4)}`, left, 16);
-  drawTechnicalCanvasLegend(context, [
-    { label: "DIF 白線", color: "#f2f7fc", width: 3 },
-    { label: "DEA 紫線", color: "#a78bfa", width: 3 },
-    { label: "OSC 柱", color: palette.oscUp, width: 5 },
-  ], left + 162, 16, plotRight - 8);
+  if (graphite) {
+    // 圖例與讀值在 DOM，圖內只標刻度。零軸須與正負柱交界精確對齊。
+    context.textAlign = "right";
+    context.fillStyle = palette.axis;
+    for (const value of [macdAbs, 0, -macdAbs]) {
+      context.fillText(formatTechnicalValue(value, 3), left - 8, macdToY(value) + 4, left - 10);
+    }
+  } else {
+    context.fillText(`最新 OSC ${formatTechnicalValue(last.histogram, 4)}`, left, 16);
+    drawTechnicalCanvasLegend(context, [
+      { label: "DIF 白線", color: "#f2f7fc", width: 3 },
+      { label: "DEA 紫線", color: "#a78bfa", width: 3 },
+      { label: "OSC 柱", color: palette.oscUp, width: 5 },
+    ], left + 162, 16, plotRight - 8);
+  }
 
-  drawTechnicalGrid(context, left, right, top, bottom, width, 3);
+  const gridPad = graphite ? (bottom - top) * 0.06 : 0;
+  drawTechnicalGrid(context, left, right, top + gridPad, bottom - gridPad, width, graphite ? 2 : 3);
   drawTechnicalLabelLane(context, plotRight, top, bottom, width);
   context.strokeStyle = "rgba(255,255,255,0.32)";
   context.lineWidth = 1;
@@ -12139,11 +12326,13 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
     top,
     bottom,
     plotRight,
-    labelX: plotRight + 13,
+    labelX,
     valueToY: macdToY,
-    maxBadgeWidth: width - plotRight - 16,
+    graphite,
+    maxBadgeWidth: graphite ? width - labelX - 4 : width - plotRight - 16,
   });
 
+  if (graphite) return;
   context.fillStyle = "#b8cadc";
   context.font = "700 12px 'Stock1 Plex Mono', IBM Plex Mono, Microsoft JhengHei, sans-serif";
   context.textAlign = "left";
@@ -12248,17 +12437,28 @@ function layoutRightLaneMarkers(markers, minY, maxY, gap = 33) {
 // 把右側所有價位標籤（收盤、壓力、支撐、費波）收進同一條標籤欄：
 // 自動錯開避免互相重疊，再用折線把標籤連回實際價位。
 function drawTechnicalRightLane(context, markers, lane) {
-  const usable = (markers || []).filter((marker) => Number.isFinite(marker.price));
+  const scale = lane.scale || 1;
+  const px = (value) => Math.round(value * scale);
+  const inset = lane.graphite ? px(13) : 15;
+  const gap = lane.graphite ? px(25) : px(28);
+  let usable = (markers || []).filter((marker) => Number.isFinite(marker.price));
+  if (lane.graphite) {
+    // 橫放時只排下能完整顯示的標籤，依序保留收、壓、撐、均線和回撤。
+    // 移出可視價格區間的價位不吸附在圖框上，避免被誤認為區間極值。
+    const capacity = Math.max(0, 1 + Math.floor((lane.bottom - lane.top - inset * 2) / gap));
+    usable = usable.filter(marker => {
+      const y = lane.valueToY(marker.price);
+      return y >= lane.top && y <= lane.bottom;
+    }).slice(0, capacity);
+  }
   if (!usable.length) return null;
   const entries = usable.map((marker) => ({
     ...marker,
     anchorY: clampChartValue(lane.valueToY(marker.price), lane.top + 2, lane.bottom - 2),
     y: lane.valueToY(marker.price),
   }));
-  const scale = lane.scale || 1;
-  const px = (value) => Math.round(value * scale);
   const maxBadgeWidth = Math.max(px(40), lane.maxBadgeWidth || 999);
-  const innerPad = px(12); // 徽章內水平留白（左右合計）；文字從 labelX + innerPad/2 起算
+  const innerPad = px(lane.graphite ? 8 : 12);
   const textOf = (m) => `${m.label} ${m.value}`;
   const fontFor = (m, fp) => `700 ${m.primary ? fp + 1 : fp}px 'Stock1 Plex Mono', IBM Plex Mono, Microsoft JhengHei, sans-serif`;
   const widestText = (fp) => {
@@ -12277,7 +12477,8 @@ function drawTechnicalRightLane(context, markers, lane) {
   }
   // 統一徽章寬度＝最寬標籤所需寬（夾在欄位內），讓整排徽章對齊、右緣不超出畫布。
   const badgeWidth = Math.min(maxBadgeWidth, maxTextW + innerPad);
-  const laidOut = layoutRightLaneMarkers(entries, lane.top + 15, lane.bottom - 15, px(28));
+  const laidOut = layoutRightLaneMarkers(entries, lane.top + inset, lane.bottom - inset, gap);
+  const heightOf = m => lane.graphite ? px(m.primary ? 24 : 21) : px(m.primary ? 27 : 24);
   laidOut.forEach((marker) => {
     const isPrimary = Boolean(marker.primary);
     const text = textOf(marker);
@@ -12302,9 +12503,9 @@ function drawTechnicalRightLane(context, markers, lane) {
     context.arc(lane.plotRight + 1, marker.anchorY, (isPrimary ? 3.6 : 3) * Math.min(scale, 1.5), 0, Math.PI * 2);
     context.fill();
 
-    const badgeHeight = px(isPrimary ? 27 : 24);
+    const badgeHeight = heightOf(marker);
     const badgeY = marker.y - badgeHeight / 2;
-    const badgeRadius = px(6);
+    const badgeRadius = px(lane.graphite ? 4 : 6);
     context.fillStyle = marker.background || "rgba(10, 15, 21, 0.94)";
     roundRect(context, lane.labelX, badgeY, badgeWidth, badgeHeight, badgeRadius);
     context.fill();
@@ -12323,13 +12524,14 @@ function drawTechnicalRightLane(context, markers, lane) {
     context.fillStyle = marker.textColor || marker.color;
     context.textAlign = "left";
     context.textBaseline = "middle";
-    context.fillText(text, lane.labelX + px(6), marker.y + 0.5);
+    if (lane.graphite) context.fillText(text, lane.labelX + innerPad / 2, marker.y + 0.5, badgeWidth - innerPad);
+    else context.fillText(text, lane.labelX + px(6), marker.y + 0.5);
     context.restore();
 
     context.restore();
   });
   // 回傳各徽章中心 y 與高度，供放大圖游標讀數「智慧避讓」不蓋到這些靜態標籤。
-  return { labelX: lane.labelX, badgeWidth, fontPx, badges: laidOut.map((m) => ({ y: m.y, h: px(m.primary ? 27 : 24) })) };
+  return { labelX: lane.labelX, badgeWidth, fontPx, badges: laidOut.map((m) => ({ y: m.y, h: heightOf(m) })) };
 }
 
 function drawRightLaneBadge(context, text, x, y, options = {}) {
@@ -12378,7 +12580,7 @@ function drawTechnicalSeries(context, values, indexToX, valueToY, color, width =
 }
 
 function drawTechnicalTrendLine(context, line, indexToX, priceToY, length, color, label, lane = {}) {
-  if (!line) return;
+  if (!line?.points?.length || (lane.graphite && line.points[0].index >= length)) return;
   const startIndex = line.points[0].index;
   const endIndex = length - 1;
   const x1 = indexToX(startIndex);
@@ -12387,10 +12589,10 @@ function drawTechnicalTrendLine(context, line, indexToX, priceToY, length, color
   const y2 = priceToY(line.slope * endIndex + line.intercept);
   context.save();
   context.strokeStyle = color;
-  context.lineWidth = 2.5;
+  context.lineWidth = lane.graphite ? 1.7 : 2.5;
   context.shadowColor = color;
-  context.shadowBlur = 7;
-  context.setLineDash([9, 6]);
+  context.shadowBlur = lane.graphite ? 0 : 7;
+  context.setLineDash(lane.graphite && label === "支撐" ? [3, 4] : [9, 6]);
   context.beginPath();
   context.moveTo(x1, y1);
   context.lineTo(x2, y2);
@@ -16176,6 +16378,12 @@ el.survHelp?.addEventListener("click", (event) => { if (event.target === el.surv
 el.zoomChartClose?.addEventListener("click", closeTechnicalZoom);
 el.technicalZoomModal?.addEventListener("click", (event) => {
   if (event.target === el.technicalZoomModal) closeTechnicalZoom();
+  const button = event.target.closest("[data-zoom-step]");
+  if (!button || button.getAttribute("aria-disabled") === "true" || !zoomChartState.geometry) return;
+  const step = button.dataset.zoomStep;
+  if (step === "lock") toggleZoomLock();
+  else if (step === "latest") stepZoomToIndex(zoomChartState.geometry.candles.length - 1);
+  else stepZoomIndex(Number(step));
 });
 // 操作說明：放大圖右上角「？」、內嵌技術頁「？」都開同一張；X／「知道了」／點背景關閉。
 el.zoomChartHelpOpen?.addEventListener("click", openZoomHelp);

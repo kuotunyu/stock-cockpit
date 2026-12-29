@@ -838,3 +838,479 @@
     & #detailChange { font-size: var(--fs-note); }
   }
 }
+
+/* UI-04 放大圖。讀值、畫線工具各佔一列，圖表和觸控圖層共用中間網格。 */
+#zoomSteps, .graphite-chart-help { display: none; }
+:root[data-theme="graphite"] .graphite-chart-help { display: block; }
+:root[data-theme="graphite"] .graphite-chart-help p { line-height: 1.65; color: var(--muted-2); }
+:root[data-theme="graphite"] #technicalZoomModal {
+  & .chart-zoom-modal {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow: auto;
+    background: var(--panel);
+  }
+  & .chart-zoom-head {
+    padding: 6px var(--ui-s3);
+    gap: 4px var(--ui-s3);
+    background: var(--panel);
+    border-color: var(--line);
+  }
+  & #zoomChartTitle {
+    flex: 1 1 10em;
+    font-size: var(--ui-value);
+    font-weight: 700;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  & .chart-zoom-hint { display: none; }
+  & .chart-zoom-legend { order: -1; }
+  & .zoom-legend-item[hidden] { display: none; }
+  & #zoomChartTitle { order: -2; }
+  & #zoomChartPeriods, & #zoomSteps {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: var(--ui-inset);
+  }
+  & :is(#zoomChartPeriods, #zoomSteps) button {
+    display: inline-grid;
+    place-items: center;
+    min-height: 44px;
+    min-width: 44px;
+    border: none;
+    border-radius: 6px;
+    padding: 0 6px;
+    background: transparent;
+    font-size: var(--fs-note);
+    color: var(--muted-2);
+    cursor: pointer;
+  }
+  & #zoomSteps svg { width: 20px; height: 20px; }
+  & #zoomSteps button[aria-disabled="true"] { opacity: .5; cursor: default; }
+  & #zoomChartPeriods .is-active,
+  & #zoomSteps [aria-pressed="true"] {
+    background: var(--ui-selected);
+    color: var(--orange);
+    box-shadow: inset 0 -2px var(--orange);
+  }
+  & #zoomChartStage {
+    --zoom-strip: 78px;
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: var(--zoom-strip) minmax(0,1fr) 50px;
+    min-height: calc(190px + var(--zoom-strip) + 50px);
+    touch-action: auto;
+    background: var(--panel);
+  }
+  & #zoomChartStage > :is(canvas, #zoomChartStatus) { grid-area: 2 / 1 / 3 / 2; }
+  & #zoomChartStage:has(#zoomChartStatus:not([hidden])) canvas { visibility: hidden; }
+  & #zoomChartReadout {
+    grid-area: 1 / 1;
+    position: static;
+    max-width: none !important;
+    min-width: 0;
+    grid-template-columns: auto 1fr 1.25fr 1fr;
+    grid-template-rows: auto auto;
+    gap: 3px var(--ui-s4);
+    align-content: safe center;
+    justify-content: space-between;
+    padding: 6px var(--ui-s3);
+    border: none;
+    border-radius: 0;
+    border-bottom: 1px solid var(--line);
+    box-shadow: inset 3px 0 var(--dir-color);
+    background: var(--ui-inset);
+    transition: none;
+    backdrop-filter: none;
+    overflow: auto;
+    pointer-events: auto;
+    scrollbar-width: thin;
+    font-variant-numeric: tabular-nums;
+  }
+  & #zoomChartReadout::before { display: none; }
+  & .zoom-readout-head { grid-area: 1 / 1; }
+  & .zoom-readout-date { font-size: var(--fs-note); color: var(--muted-2); }
+  & .zoom-readout-lock, & .zoom-readout-period { display: none; }
+  & .zoom-readout-price { grid-area: 2 / 1; flex-wrap: nowrap; gap: 6px; }
+  & .zoom-readout-close { font-size: var(--ui-value); }
+  & .zoom-readout-change { font-size: var(--fs-badge); padding: 0; white-space: nowrap; background: transparent; }
+  & #zoomChartReadout :is(.zoom-ohl,.zoom-metrics) {
+    display: flex;
+    grid-row: 1 / 3;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    margin: 0;
+    padding: 0;
+    gap: var(--ui-s2);
+    border: 0;
+  }
+  & .zoom-tick { flex-direction: column; gap: 3px; flex-basis: auto; }
+  & .zoom-tick em { font-size: var(--fs-badge); color: var(--muted); font-weight: 500; }
+  & .zoom-tick b { font-size: var(--ui-label); }
+  & .zoom-tick b:is(.is-hi,.is-lo) { color: var(--text); }
+  & .zoom-tick b.is-ma5 { color: var(--cyan); }
+  & .zoom-tick b.is-ma20 { color: var(--yellow); }
+  & #zoomChartTools {
+    grid-area: 3 / 1;
+    position: static;
+    width: 100%;
+    max-width: none;
+    padding: 2px 4px;
+    border-radius: 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    overflow-x: auto;
+    gap: 2px;
+    box-shadow: none;
+    scrollbar-width: thin;
+  }
+  & #zoomChartTools > button { border-radius: 6px; }
+  & #zoomChartTools:not(.is-drawing) .zoom-tools-colors { display: none; }
+  & #zoomOhlc { border-top: 1px solid var(--line); padding: 0 var(--ui-s3); color: var(--muted-2); font-size: var(--fs-note); }
+  & #zoomOhlc summary { min-height: 44px; align-content: center; cursor: pointer; }
+  @media (max-width: 1000px) {
+    & .chart-zoom-legend { display: none; }
+    & #zoomChartTitle { flex: 1 1 0; font-size: var(--ui-label); }
+    & #zoomChartReadout {
+      grid-template-columns: auto 1fr;
+      gap: 3px var(--ui-s2);
+      align-items: center;
+    }
+    & #zoomChartReadout :is(.zoom-ohl,.zoom-metrics) { grid-row: auto; grid-column: 1 / 3; }
+    & #zoomChartStage { --zoom-strip: 116px; }
+    & .zoom-readout-price { grid-area: 1 / 2; justify-content: end; }
+    & .zoom-tick { flex-direction: row; gap: 4px; }
+    & .zoom-tick b { font-size: var(--fs-note); }
+  }
+  @media (max-width: 600px) {
+    & .chart-zoom-head { gap: 2px; padding: 2px 4px; }
+    & #zoomChartTitle { flex-basis: calc(100% - 100px); }
+    & .chart-zoom-head-end { order: -1; }
+    & #zoomSteps { margin-left: auto; }
+    & #zoomChartReadout { padding-inline: var(--ui-s2); }
+    & .zoom-readout-close { font-size: 1.125rem; }
+    & .zoom-readout-date { font-size: var(--fs-badge); }
+    & #zoomChartReadout :is(.zoom-ohl,.zoom-metrics) { gap: 4px; }
+  }
+  @media (max-height: 500px) {
+    & .chart-zoom-head { gap: 2px; padding: 2px 4px; }
+    & #zoomChartStage { --zoom-strip: 46px; min-height: 240px; }
+    & #zoomChartReadout:not([hidden]) {
+      display: flex;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      align-items: center;
+      gap: var(--ui-s3);
+    }
+    & .zoom-readout-head { flex-wrap: nowrap; }
+    & .zoom-readout-date { white-space: nowrap; }
+    & #zoomChartTitle { flex-basis: 0; }
+    & .chart-zoom-head-end { order: 0; }
+  }
+}
+
+/* UI-04 兩點比較。帶狀標記不攔截平移與查價。 */
+#candleCompare, #candleComparison, .candle-span { display: none; }
+:root[data-theme="graphite"] .technical-screen {
+  & #candleCompare { display: block; color: var(--cyan); }
+  & #candleCompare[aria-pressed="true"] { border-color: currentColor; background: #16283a; }
+  & #candleComparison:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px var(--ui-s3);
+    background: #162534;
+    border-left: 3px solid var(--cyan);
+    color: var(--text);
+    font-size: var(--fs-note);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+    padding: var(--ui-s2);
+    overflow-wrap: anywhere;
+  }
+  & #comparisonMove { margin-left: auto; font: 600 var(--ui-label)/1.4 var(--mono); }
+  & #comparisonBasis { color: var(--muted-2); }
+  & .candle-span:not([hidden]) {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+    background: rgb(119 186 255 / 10%);
+    box-shadow: inset 1px 0 var(--cyan);
+  }
+  & .candle-span.anchor-end { box-shadow: inset -1px 0 var(--cyan); }
+  & #priceCursor, & #macdCursor { border-left: 1px dashed var(--orange); }
+  & #priceCursor::before { border-color: var(--orange); opacity: .72; }
+  & #priceCursor::after { width: 9px; height: 9px; border: 2px solid var(--panel); }
+}
+
+/* 石墨技術分析。最新判讀、所選 K 棒、盤中快照各有自己的時間基準。 */
+#candleChange { display: none; }
+:root[data-theme="graphite"] .technical-screen {
+  --chart-gap: var(--ui-s3);
+  padding: var(--ui-s3);
+  gap: var(--ui-s2);
+  font-variant-numeric: tabular-nums;
+  & .technical-toolbar { gap: var(--ui-s2); align-items: center; }
+  & .technical-search { min-width: 0; }
+  & .technical-search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  & .technical-search > div { gap: var(--ui-s2); }
+  & .technical-search :is(input, .primary-button, #technicalWatch),
+  & .technical-periods button {
+    height: auto;
+    min-height: 44px;
+    padding-block: var(--ui-s1);
+    font-size: var(--ui-label);
+  }
+  & .technical-search input { font-weight: 600; background: var(--ui-inset); }
+  & #technicalWatch { background: var(--panel-2); }
+  & .technical-periods {
+    background: var(--panel-2);
+    border-radius: var(--ui-radius-md);
+    gap: 0;
+  }
+  & .technical-periods button:not(.is-active) { background: transparent; }
+  & .technical-summary {
+    background: var(--panel);
+    border-block: 1px solid var(--line);
+    gap: 0;
+    padding-block: var(--ui-s2);
+    align-items: start;
+  }
+  & .technical-summary article {
+    background: none;
+    border: none;
+    border-radius: 0;
+    border-left: 1px solid var(--line);
+    padding: 0 var(--chart-gap);
+    overflow-wrap: anywhere;
+  }
+  & .technical-summary article:first-child { border-left: none; }
+  & .technical-summary article:only-child { grid-column: 1/-1; }
+  & .technical-summary article span { font-size: var(--fs-badge); font-weight: 500; }
+  & .technical-summary article strong { margin-top: 3px; font-size: 1.075rem; line-height: 1.32; }
+  & .technical-score-card.is-risk strong { color: var(--warn-text); }
+  & :is(.technical-summary article, .technical-detail-grid) p {
+    color: var(--muted-2);
+    font-size: var(--fs-note);
+    font-weight: 500;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  & [data-summary-notes] { min-height: 44px; min-width: 44px; margin-right: var(--ui-s2); background: transparent; }
+  & .technical-chart-card {
+    display: flex;
+    flex-direction: column;
+    border-color: var(--line);
+    background: var(--panel);
+  }
+  & .technical-chart-card > header {
+    background: var(--panel);
+    gap: 2px var(--ui-s1);
+    padding: var(--ui-s2) var(--chart-gap);
+    overflow-wrap: anywhere;
+  }
+  & #technicalTitle { font-size: 1.25rem; line-height: 1.25; }
+  & #technicalSubtitle { color: var(--muted-2); font-size: var(--fs-note); font-weight: 500; line-height: 1.45; }
+  & .technical-head-actions { gap: var(--ui-s1); }
+  & .technical-head-actions button {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    background: transparent;
+    color: var(--muted-2);
+    border: 1px solid transparent;
+    justify-content: center;
+  }
+  & #technicalZoomOpen { color: var(--orange); border-color: var(--line); background: var(--ui-selected); }
+  & #technicalZoomOpen span { color: inherit; margin: 0; }
+  & #technicalBadge { order: -1; font-size: var(--fs-badge); }
+  & #technicalChartMarkers {
+    padding: 0 var(--chart-gap);
+    gap: var(--ui-s1) var(--ui-s2);
+    background: var(--panel);
+    border-color: var(--line);
+  }
+  & .technical-chart-marker:not(.is-legend) {
+    flex: 0 1 auto;
+    padding: 6px;
+    margin-block: 4px;
+    min-width: 0;
+    background: var(--ui-inset);
+    border-color: var(--line);
+    flex-wrap: wrap;
+    line-height: 1.2;
+  }
+  & .technical-chart-marker.is-legend {
+    background: transparent;
+    align-items: center;
+    border: 0;
+    border-radius: 0;
+    gap: var(--ui-s1);
+    line-height: 1.25;
+    padding: 2px;
+  }
+  & .technical-chart-marker.is-legend strong { font-size: var(--fs-badge); font-weight: 600; }
+  & .technical-chart-marker.is-legend::before { height: 3px; width: 13px; }
+  & .technical-chart-marker.is-volume::before { height: 11px; width: 11px; }
+  & .technical-chart-marker.is-macd-dea strong { color: var(--violet); }
+  & .technical-chart-marker.is-volume strong { color: var(--muted-2); }
+  & [data-inline-ma] {
+    min-height: 44px;
+    cursor: pointer;
+    box-shadow: inset 0 -2px currentColor;
+  }
+  & [data-inline-ma]::after { content: attr(data-reading); font: 500 var(--fs-badge)/1.25 var(--mono); }
+  & [data-inline-ma][aria-pressed="false"] { box-shadow: none; color: var(--muted); opacity: 1; }
+  & [data-inline-ma][aria-pressed="false"]::after { content: "關閉"; }
+  & [data-inline-ma][aria-pressed="false"] strong { color: inherit; text-decoration: line-through; }
+  & .candle-toolbar { padding: 4px var(--chart-gap); gap: var(--ui-s1); }
+  & .candle-toolbar :is(button, select) {
+    padding-inline: 8px;
+    color: var(--muted-2);
+    background: var(--panel-2);
+    border-color: var(--line);
+    font-size: var(--fs-note);
+  }
+  & #candleAlert { color: var(--orange); }
+  & .candle-toolbar button[aria-disabled="true"] { color: var(--dim); background: transparent; }
+  & #candleReadout {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 8px;
+    padding: 8px var(--chart-gap);
+    background: var(--ui-inset);
+    border-block: 1px solid var(--line);
+    font-size: var(--fs-note);
+    line-height: 1.3;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  & #candleReadout.is-history strong { color: var(--cyan); }
+  & #candleChange { display: inline; }
+  & :is(#candleReadout, #macdReadout, #candleComparison) .positive { color: var(--up-text); }
+  & :is(#candleReadout, #macdReadout, #candleComparison) .negative { color: var(--down-text); }
+  & :is(#candleReadout, #macdReadout, #candleComparison) .muted { color: var(--muted); }
+  & .technical-price-canvas { height: clamp(290px, 39dvh, 510px); }
+  & .technical-macd-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    background: var(--ui-inset);
+    border-color: var(--line);
+    border-radius: 0;
+  }
+  & .technical-macd-panel .candle-plot { order: 1; width: 100%; }
+  & .technical-macd-canvas { height: clamp(142px, 18dvh, 214px); border-radius: 0; }
+  & .technical-macd-head { gap: var(--ui-s2); padding: var(--ui-s2) var(--chart-gap) 0; flex-wrap: wrap; }
+  & .technical-macd-head strong { font-size: var(--ui-label); color: var(--text); }
+  & .technical-macd-head span { color: var(--muted); font-size: var(--fs-badge); }
+  & #macdReadout { background: transparent; font: 600 var(--fs-badge)/1.5 var(--mono); padding: 6px var(--chart-gap); }
+  & #macdReadout span { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+  & #macdReadout span:first-child { color: var(--muted); }
+  & #macdReadout span:nth-child(2) { color: var(--text); }
+  & #macdReadout span:nth-child(3) { color: var(--violet); }
+  & #technicalOhlc { order: 1; margin: 0; border-top: 1px solid var(--line); }
+  & .technical-detail-grid article { background: var(--panel); border-color: var(--line); }
+  @media (hover: hover) {
+    & :is(.technical-periods, .candle-toolbar, .technical-head-actions) button:not([aria-disabled="true"]):hover,
+    & [data-inline-ma]:hover { background-color: var(--panel-3); }
+  }
+}
+
+/* 寬圖共用一列工具。手機保留大於等於 44px 的查價按鈕。 */
+:root[data-theme="graphite"] .technical-screen {
+  & #candleTools:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  & #technicalChartMarkers { flex: 1 1 auto; min-width: 0; border: 0; }
+  & .candle-toolbar { flex: 1 1 auto; }
+  & .candle-toolbar [data-candle-step]:not([data-candle-step="latest"]) { font: 600 24px/1 var(--sans); }
+  & :is(#candleReadout, #candleComparison) { width: 100%; }
+  & #technicalChartMarkers [data-inline-ma] { text-decoration: none; }
+  & #technicalChartMarkers .technical-chart-marker { overflow-wrap: anywhere; }
+  & .technical-chart-card { container-type: inline-size; }
+  @container (max-width: 590px) {
+    & #candleReadout {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      font-size: var(--fs-badge);
+      gap: 4px 0;
+    }
+    & #candleReadout > * { grid-column: span 3; }
+    & #candleReadout strong { grid-column: 1 / 5; grid-row: 1; }
+    & #candleReadout span:nth-child(6) { grid-column: 5 / 9; grid-row: 1; text-align: center; }
+    & #candleReadout #candleChange { grid-column: 9 / 13; grid-row: 1; text-align: right; }
+    & #candleReadout span:nth-child(5) { text-align: right; }
+    & #candleReadout span:nth-child(3), & #candleReadout span:nth-child(4) { text-align: center; }
+    & .technical-macd-head { width: 100%; padding-top: 6px; }
+    & #macdReadout { display: flex; width: 100%; flex-wrap: wrap; justify-content: space-between; gap: 0 2px; }
+    & #macdReadout[hidden] { display: none; }
+    & #macdReadout span:first-child { display: none; }
+  }
+  @container (640px <= width <= 820px) {
+    & #technicalChartMarkers { gap: 5px; padding-inline: 8px; }
+    & .technical-chart-marker.is-legend { padding-inline: 0; }
+    & .technical-chart-marker.is-legend::before { width: 10px; }
+    & .candle-toolbar { padding-inline: 6px; gap: 3px; }
+    & .candle-toolbar :is(button, select) { padding-inline: 4px; }
+  }
+  @container (max-width: 480px) {
+    & #technicalChartMarkers { gap: 4px; justify-content: space-between; border-bottom: 1px solid var(--line); }
+  }
+  @container (max-width: 480px) or (640px <= width <= 820px) {
+    & #technicalChartMarkers .technical-chart-marker.is-legend { padding-inline: 0; }
+    & #technicalChartMarkers .technical-chart-marker.is-legend::before { width: 10px; }
+    & #technicalChartMarkers [data-inline-ma] {
+      display: grid;
+      grid-template-columns: auto auto;
+      align-content: center;
+      gap: 2px 4px;
+      justify-content: center;
+      min-width: 46px;
+    }
+    & #technicalChartMarkers [data-inline-ma]::after { grid-column: 1/-1; }
+  }
+  @container (max-width: 480px) {
+    & #technicalChartMarkers .technical-marker-divider { flex-basis: 100%; height: 0; margin: 0; }
+    & .candle-toolbar { gap: 3px; justify-content: space-between; }
+    & .candle-toolbar :is(button, select) { padding-inline: 4px; font-size: var(--fs-badge); }
+    & .candle-toolbar select { margin: 0; }
+  }
+  @container (max-width: 342px) {
+    & .candle-toolbar { padding-inline: 2px; gap: 1px; }
+    & .candle-toolbar :is(button, select) { padding-inline: 1px; }
+    & #technicalBadge { display: none; }
+  }
+  @media (max-width: 760px) {
+    --chart-gap: 8px;
+    padding: 8px 4px;
+    & .technical-toolbar { gap: 4px; margin-inline: 4px; }
+    & .technical-periods button { padding-inline: 4px; }
+    & #technicalTitle { font-size: 1.125rem; }
+    & #technicalSubtitle { font-size: var(--fs-badge); }
+    & .technical-chart-card > header { padding-block: 4px; }
+    & .technical-summary { row-gap: 12px; }
+    & .technical-summary article:nth-child(odd) { border: none; }
+    & .technical-chart-card { border-inline: 0; }
+    & .technical-price-canvas { height: clamp(270px, 37dvh, 390px); }
+    & #technicalZoomOpen { padding: 0; }
+  }
+  @media (min-width: 761px) {
+    & #technicalBadge { display: none; }
+    & .technical-price-canvas { height: clamp(275px, 35dvh, 520px); }
+    & .technical-macd-canvas { height: clamp(134px, 15dvh, 200px); }
+  }
+}

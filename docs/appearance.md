@@ -36,6 +36,22 @@
 
 [手機預覽](assets/mobile-detail.png) · [桌面預覽](assets/screen-watchlist.png) · [明細操作測試](../tests/browser/detail-workspace.test.mjs)
 
+## 技術分析工作區
+
+在「技術分析」輸入股票代號或切換自選股，再選日 K、週 K 或月 K。石墨主圖與 MACD 共用橫軸。上方摘要描述最後一根，右側明細顯示獨立的報價快照。主圖橫滑或按左右鍵時，日期、開高低收、成交量、均線與 MACD 會跟著選取的 K 棒更新。
+
+| 想做的事 | 操作與判讀 |
+| --- | --- |
+| 看單根變化 | 「較前」比較相鄰兩根收盤。K 棒的紅綠比較同一根的開盤與收盤。因此可以同時看到綠 K 和相對前一根收漲。週、月資料以該根累計到的日期為準。 |
+| 比較兩個時點 | 選一根後按「比較」，再按左右鍵、前後按鈕或橫滑。價量與 MACD 的色帶標出同一段。百分比等於兩個收盤價之差除以較早的收盤價，反向選取也用同一個分母。「相隔」按 K 棒索引計算。 |
+| 核對價格依據 | 計算使用目前圖表的收盤價，包含已套用的權息還原，未計交易成本。缺價、日期不明、估算還原或公司行動待確認時停止比較。換股、換週期、重載資料或縮小範圍使基準移出視窗時會解除比較。 |
+| 簡化圖面 | 點 MA5、MA20 可分別開關均線。短虛線標示支撐，長虛線標示壓力。價軌空間有限時優先保留收盤價。平移放大圖時，右側標籤跟著可視區間末根更新。 |
+| 放大查價 | 技術頁放大會延續範圍、均線開關與查價位置。從明細開啟或在放大圖切換週期時，小於 600px 先看近 30 根，其餘先看近 60 根。點鎖頭固定游標，可再按前後鍵或「最新」。手機橫向時可橫滑讀值列。 |
+
+[桌面兩點比較](assets/screen-technical.png) · [手機主圖](assets/mobile-chart.png) · [手機放大圖](assets/mobile-zoom.png)
+
+同一份合成行情、最近 60 根日 K，Chromium 在 390 × 844 視窗量得原版的 K 棒橫向繪圖範圍為 178px，石墨為 233px。320 × 844 則從 108px 增至 163px。量測使用 `candleWorkspace.geometry.chartWidth`，不含兩側座標及價位標籤。字體、警示內容與螢幕高度會影響首屏可見範圍。
+
 ## 維護方式
 
 - [styles.css](../styles.css) 提供原版樣式與共用排版。[appearance.css](../appearance.css) 先定義兩版共用的切換控制，再用 `:root[data-theme="graphite"]` 限定新版色票及元件。新增樣式時分清文字色、圖形色和漲跌停底色。
@@ -47,6 +63,8 @@
 ## 驗證
 
 ```sh
+node --test tests/frontend/candle-comparison.test.mjs tests/frontend/chart-workspace-layout.test.mjs
+node --test --test-concurrency=1 tests/browser/technical-mobile-chart.test.mjs tests/browser/technical-workspace.test.mjs tests/browser/candle-comparison.test.mjs tests/browser/zoom-workspace.test.mjs
 node --test tests/frontend/detail-indicators.test.mjs tests/frontend/detail-pulse.test.mjs
 node --test tests/browser/detail-workspace.test.mjs
 node --test tests/frontend/watch-trend.test.mjs

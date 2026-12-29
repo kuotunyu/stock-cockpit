@@ -34,6 +34,16 @@ async function verifyScreen(page, name) {
     const last = await page.evaluate(() => technicalState.data.candles.at(-1));
     assert.equal(last.date, previous.replaceAll("-", "/"));
     assert.equal(last.close, 1190);
+    assert.equal(await page.locator("#candleCompare").getAttribute("aria-pressed"), String(name === "screen-technical"));
+    if (name === "screen-technical") {
+      assert.match(await page.innerText("#comparisonBasis"), /相隔 11 根/);
+      assert.equal(await page.locator(".candle-span:visible").count(), 2);
+    }
+  }
+  if (name === "mobile-zoom") {
+    assert.equal(await page.innerText(".zoom-readout-date"), previous.replaceAll("-", "/"));
+    assert.equal(await page.locator('[data-zoom-step="lock"]').getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#zoomOhlc tbody tr").count(), 30);
   }
   if (name === "screen-mobile" || name === "screen-watchlist") {
     assert.equal(await page.locator("#watchDensity").getAttribute("aria-pressed"), "true");
@@ -145,7 +155,20 @@ async function capture(mobile) {
   await page.waitForFunction(() => technicalState.data?.candles?.length && technicalState.data.code === "2330");
   await page.locator("#technicalCode").blur();
   await shot(mobile ? "mobile-chart" : "overview");
-  if (!mobile) await shot("screen-technical");
+  if (mobile) {
+    await page.evaluate(() => window.localStorage.setItem("stock1.zoomHelpSeen.v1", "1"));
+    await page.selectOption("#candleRange", "30");
+    await page.tap("#technicalZoomOpen");
+    await page.waitForSelector("#zoomChartReadout");
+    await page.tap('[data-zoom-step="lock"]');
+    await shot("mobile-zoom");
+    await page.tap("#zoomChartClose");
+  } else {
+    await page.click("#candleCompare");
+    for (let i = 0; i < 11; i++) await page.click('[data-candle-step="-1"]');
+    await shot("screen-technical");
+    await page.click("#candleCompare");
+  }
   await nav("watchlist");
   await page.waitForSelector("#watchRows .stock-row");
   await shot(mobile ? "screen-mobile" : "screen-watchlist");
@@ -194,7 +217,7 @@ try {
   await capture(false);
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
-  assert.equal(gallery.size, 15);
+  assert.equal(gallery.size, 16);
   for (const [name, png] of gallery) {
     if (process.argv.includes("--alerts-only") && name !== "mobile-alerts") continue;
     await writeFile(join("docs/assets", name + ".png"), png);

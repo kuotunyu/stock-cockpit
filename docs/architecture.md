@@ -229,11 +229,11 @@ sequenceDiagram
 | 盤中選股 | 自選股工作區 |
 | --- | --- |
 | [![盤中選股](assets/screen-screener.png)](assets/screen-screener.png) | [![自選股](assets/screen-watchlist.png)](assets/screen-watchlist.png) |
-| **技術分析與逐根查價** | **隔日沖總覽** |
+| **技術分析與兩點比較** | **隔日沖總覽** |
 | [![技術分析](assets/screen-technical.png)](assets/screen-technical.png) | [![隔日沖總覽](assets/screen-overnight.png)](assets/screen-overnight.png) |
 | **策略雷達** | **處置看板** |
 | [![策略雷達](assets/screen-strategy.png)](assets/screen-strategy.png) | [![處置看板](assets/screen-surveillance.png)](assets/screen-surveillance.png) |
 
 ### 手機版
 
-[隔日沖總覽](assets/mobile-overview.png) · [自選股](assets/screen-mobile.png) · [個股明細](assets/mobile-detail.png) · [技術分析](assets/mobile-chart.png) · [富邦逐筆](assets/mobile-stream.png) · [提醒中心](assets/mobile-alerts.png)
+[隔日沖總覽](assets/mobile-overview.png) · [自選股](assets/screen-mobile.png) · [個股明細](assets/mobile-detail.png) · [技術分析](assets/mobile-chart.png) · [放大 K 線](assets/mobile-zoom.png) · [富邦逐筆](assets/mobile-stream.png) · [提醒中心](assets/mobile-alerts.png)
