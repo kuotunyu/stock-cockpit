@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1554-L1561)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1546-L1553)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -117,9 +117,18 @@
 
 [離線測試](../../tests/backend/market-runtime.test.mjs)同時發出 20 個同來源的基本面查詢，核對載入函式只執行一次。這個數字描述測試情境，實際上游請求量仍取決於各來源的分批、快取與重試。
 
+## 第十三階段實作
+
+[交易日曆](../../trading-calendar.mjs)區分實際成交日、官方排定開休市與週末推估。若只有前一年的休市表，下一年平日的開市狀態維持未知。來源缺日期不能套用日期工具的「今天」預設值。休市表缺一列就可能誤判開市，因此遇到無效日期時整批拒收，沿用上次成功資料並標示降級，若沒有舊資料則回報不可用。
+
+[歷史行情](../../market-history.mjs)的判準不同。月資料中若有一列缺日期，仍保留其他可核對日期的日 K。查詢要求來源證據時，會使用獨立的嚴格快取。月資料有列卻全無有效日期時，記為查詢失敗。只有符合各市場空資料契約時才標記確認空月。這個差異會影響前向驗證是否應重試。
+
+[公告日程](../../dividend-schedule.mjs)與[公司行動結果](../../corporate-actions.mjs)各自檢查來源。公告缺日期時不以今天建立事件，已撤回的公告保留稽核紀錄，排除於歷史價格還原。伺服器仍管理歷史檔案的讀寫，模組在查詢時讀取目前的歷史資料，避免沿用載入前的舊物件。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/market-evidence.test.mjs tests/backend/history-failure-propagation.test.mjs tests/backend/observation-source-provenance.test.mjs
 node --test tests/backend/market-runtime.test.mjs tests/backend/fetch-timeout.test.mjs tests/backend/mis-budget.test.mjs
 node --test tests/backend/broker-clients.test.mjs tests/backend/broker-stream.test.mjs tests/browser/broker-wire.test.mjs
 node --test tests/backend/auth-engine.test.mjs tests/backend/auth-delayed-body-race.test.mjs tests/backend/api-require-login.test.mjs

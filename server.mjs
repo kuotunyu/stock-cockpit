@@ -1,3 +1,21 @@
+import {
+  createTradingCalendar, buildStockMarketCalendarStatus, holidayCalendarCoversYear,
+  isScheduledTradingDate, previousScheduledTradingDate
+} from "./trading-calendar.mjs";
+import {
+  createMarketHistory, parseYahooSplitFactors, normalizeYahooHistoryRows, TAIEX_HISTORY_URL,
+  parseTaiexMonthlyPayload, taiexRegime, taiexPeriodBenchmark
+} from "./market-history.mjs";
+import {
+  createCorporateActions, CORPORATE_ACTION_RESULT_URL, CORPORATE_ACTION_RESULT_MAX_MONTHS,
+  CORPORATE_ACTION_RESULT_FALLBACK_MONTHS, normalizeCorporateActionResultRows,
+  corporateActionResultMonthUsable, corporateActionResultPayloadRows, twseHoldingCoverage,
+  parseTpexHoldingActions
+} from "./corporate-actions.mjs";
+import {
+  createDividendSchedule, DIVIDEND_SOURCES, DIVIDEND_RATIO_MAX_PLAUSIBLE,
+  DIVIDEND_HISTORY_MAX_EVENTS_PER_CODE, normalizeDividendMarketRows
+} from "./dividend-schedule.mjs";
 import { fetchJson, fetchJsonWithRetry, withPromiseTimeout } from "./upstream-json.mjs";
 import { mapLimit, singleFlight } from "./request-scheduler.mjs";
 import { createFundamentalsCache, loadWithLastGood } from "./market-cache.mjs";
@@ -49,12 +67,12 @@ import {
   buildSwingPlan, scoreSwing, buildSwingPick, preselectSwingQuotes, evaluateSwingCandidate,
   rankSwingPicks
 } from "./swing-strategy.mjs";
-import { SECURITY_CODE_PATTERN, cleanCode, parseNumber, parsePositivePrice, pct, isOrdinaryStock, applyCorporateActionQuoteBaseline as correctQuoteBaseline, normalizeDailyTwse, normalizeDailyTpex, normalizeMisQuote, formatFubonTime, normalizeFubonQuote } from "./quote-quality.mjs";
+import { SECURITY_CODE_PATTERN, cleanCode, parseNumber, pct, isOrdinaryStock, applyCorporateActionQuoteBaseline as correctQuoteBaseline, normalizeDailyTwse, normalizeDailyTpex, normalizeMisQuote, formatFubonTime, normalizeFubonQuote } from "./quote-quality.mjs";
 import { createMisFeed } from "./mis-feed.mjs";
 import { createQuoteProviders } from "./quote-providers.mjs";
 import { createForwardVerification } from "./forward-verification.mjs";
 import {
-  isValidCompactCalendarDate, unique, compactDaysDiff, isCalendarOpenOverride, nextScheduledTradingDate,
+  isValidCompactCalendarDate, unique, compactDaysDiff, nextScheduledTradingDate,
   CALENDAR_EVIDENCE_POLICY_VERSION, officialCalendarCoversInterval, officialSourceDate,
   officialSessionCandidates, resolveNextTradingDate,
 } from "./verification-calendar.mjs";
@@ -79,6 +97,7 @@ import {
 import {
   rocYearToWestern, westernYearToRoc, formatDate, toTaipeiCompactDate, toCompactDate,
   compactToIsoDate, compactToSlashDate, compactToRocSlashDate, addMonthsCompact, addDaysCompact,
+  compactMonthsBefore,
 } from "./date-utils.mjs";
 import { setBoundedDateCache, getFreshTtlCacheEntry } from './cache-utils.mjs';
 import { stableJson } from './stable-json.mjs';
@@ -363,8 +382,19 @@ let marketCache = {
 
 const institutionalCache = new Map();
 const institutionalInFlight = new Map();
-const historyCache = new Map();
-const historyInFlight = new Map();
+const { getTradingCalendarEvidence, cachedHolidayRows } = createTradingCalendar();
+const {
+  fetchStockHistoryMonth, fetchYahooHistory, getStockHistory, getTaiexHistory, getCurrentRegime,
+  resetHistoryCacheForTest
+} = createMarketHistory();
+const {
+  corporateActionHistoryForCode, corporateActionResultMonthState, twseHoldingDateCovered,
+  loadCorporateActionResultMonth, ensureCorporateActionResults,
+  corporateActionResultMonthCovered, corporateActionResultFor, corporateActionResultRatio,
+  holdingActionEvidence, getTpexHoldingActionMonth
+} = createCorporateActions({
+  currentHistory: () => fundamentalsHistory, loadFundamentalsHistory, saveFundamentalsHistory,
+});
 const overnightCache = new Map();
 const overnightInFlight = new Map();
 const backtestCache = new Map();
@@ -1311,44 +1341,6 @@ async function fetchTxQuote() {
   }
 }
 
-function buildStockMarketCalendarStatus(evidence, dateCompact = toTaipeiCompactDate()) {
-  const day = toCompactDate(dateCompact);
-  if (!day) return null;
-  const tradingDays = unique((evidence?.tradingDays || []).map(toCompactDate).filter(Boolean));
-  const holidayRows = evidence?.holidayRows || [];
-  const explicitTradingDay = tradingDays.includes(day);
-  const holiday = holidayRows.find((row) => toCompactDate(row.date) === day && !isCalendarOpenOverride(row));
-  const openOverride = holidayRows.find((row) => toCompactDate(row.date) === day && isCalendarOpenOverride(row));
-  const holidaysUsable = ["fresh", "stale"].includes(evidence?.sources?.holidays?.status);
-  const date = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(4, 6)) - 1, Number(day.slice(6, 8))));
-  const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
-  let stockTradingDay = null;
-  let confidence = "unknown";
-  if (explicitTradingDay || openOverride) {
-    stockTradingDay = true;
-    confidence = explicitTradingDay ? "actual-session" : "calendar-open-override";
-  } else if (holiday) {
-    stockTradingDay = false;
-    confidence = "official-holiday";
-  } else if (holidaysUsable && holidayCalendarCoversYear(holidayRows, day)) {
-    // 只有在這份表確實講到那一年時，「不在表裡」才等於「有開盤」。
-    // 涵蓋範圍外會自然掉到下面的 weekend-fallback（週末→休市）或維持 unknown（平日→不知道），
-    // 兩者都比用 official-schedule 講一句錯話好。
-    stockTradingDay = isScheduledTradingDate(day, holidayRows);
-    confidence = "official-schedule";
-  } else if (weekend) {
-    stockTradingDay = false;
-    confidence = "weekend-fallback";
-  }
-  return {
-    date: compactToIsoDate(day),
-    stockTradingDay,
-    holidayName: holiday?.name || holiday?.description || "",
-    confidence,
-    degraded: Boolean(evidence?.degraded),
-  };
-}
-
 async function getMarketSummary() {
   if (marketCache.value && marketCache.expiresAt > Date.now()) {
     return marketCache.value;
@@ -1556,7 +1548,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "market-cache.mjs", "request-scheduler.mjs", "upstream-json.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "market-cache.mjs", "request-scheduler.mjs", "upstream-json.mjs", "trading-calendar.mjs", "market-history.mjs", "corporate-actions.mjs", "dividend-schedule.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -2384,228 +2376,6 @@ async function getValuations() {
   });
 }
 
-// 未來除權息日程（TWSE TWT48U_ALL 滾動未來窗＋TPEx tpex_exright_prepost）。
-// 兩市場各自 single-flight＋last-good：一邊故障不會把另一邊的半包結果凍結六小時。
-const DIVIDEND_SCHEDULE_TTL_MS = 6 * 3600e3;
-const DIVIDEND_SCHEDULE_DEGRADED_TTL_MS = 30 * 1000;
-const DIVIDEND_SOURCES = {
-  TWSE: { url: "https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL", label: "上市" },
-  TPEx: { url: "https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost", label: "上櫃" },
-};
-const dividendMarketCache = {
-  TWSE: { value: null, expiresAt: 0, inFlight: null, lastError: "", shapeWarnings: [] },
-  TPEx: { value: null, expiresAt: 0, inFlight: null, lastError: "", shapeWarnings: [] },
-};
-
-function normalizeDividendKind(value) {
-  const text = String(value || "").replace(/除/g, "").trim();
-  if (text.includes("權") && text.includes("息")) return "除權息";
-  if (text.includes("權")) return "除權";
-  if (text.includes("息")) return "除息";
-  return text ? `除${text}` : "";
-}
-
-// 單次無償配股率／現增比率大於 1（＝配股超過 100%）本來就極罕見。真正要防的不是罕見事件，
-// 是**上游把單位從「比率」改成「每仟股股數」**：欄位名叫 Ratio，但同一份報表的網頁版是以
-// 「每仟股無償配股（股）」呈現，兩者差 100 倍。若上游改版，referencePrice 的除數會從 1.1 變成 101，
-// 整段 K 線塌陷，而且 formulaComplete 仍是 true、source 仍蓋著 official 章——不會有任何告警。
-//
-// 下游（plausibleShareFactor / officialCorporateActionRatio）已經會把 >1 當成「推導不出來」而
-// 走未定案，所以災難分支已經擋住了。這裡補的是**告警**：讓它在資料進來的當下就喊出來，
-// 而不是等使用者發現整條均線塌了才去讀 JSON。
-//
-// 2026-07-27 實測（TWSE 125 筆＋TPEx 138 筆預告）：29 筆真實配股全部落在 (0, 1)，最大 0.5；
-// 並用官方計算結果表反推驗證 7 個案例，比率單位算出的參考價與交易所公布值誤差都 ≤ 0.01
-// （7740 熙特爾：(157−2.05)/1.12782 = 137.39，官方 137.38）。單位確認是比率。
-// 2026-08-21 重新校準：**1 是錯的**。它是 2026-07-27 那次量測的樣本上限（29 筆最大 0.5）
-// 被當成了領域性質，但真實市場會出現超過 100% 的無償配股。實測三筆：
-//   TWSE 6669 緯穎 1.9827946、TPEx 5314 世紀* 3.15702936、TPEx 8084 巨虹（現增）1.51393639。
-// 用官方參考價反推驗證過 5314（除權日 2026-08-14 已過，官方數字已存在）：
-//   前收 61.30 ÷ (1 + 3.15702936) = 14.746，官方參考價 14.75（8/14 收 16.20 − 漲跌 1.45）。
-//   誤差 0.004——比率確實是比率，公式在 >1 完全成立，1 這個位置沒有任何不連續。
-// 新的 10 是「單筆絕對不可能是比率」的線（＝1000% 配股）。單位改版的偵測改由
-// dividendRatioUnitLooksShifted() 的分佈檢查負責，見下方註解。
-const DIVIDEND_RATIO_MAX_PLAUSIBLE = 10;
-
-// 單筆超標＝罕見但合法的大額配股；**整份分佈一起位移＝上游換了單位**。
-// 這是兩件事，用同一個閾值兩邊都會做錯：
-//   閾值設 1 → 把真實的 315% 配股誤報成單位改版（2026-08-21 實際發生，test:live 轉紅）。
-//   閾值放寬 → 單位改版會從底下溜過去（0.0089 的比率換成每仟股股數只有 8.9，小於 10）。
-// 中位數對離群值免疫，正好是這裡要的：比率單位下中位數必然遠小於 1
-// （實測 TWSE 26 筆非零、TPEx 25 筆非零，主體都落在 0.0089～0.5），
-// 每仟股股數單位下則會整個跳到數十以上。
-function dividendRatioUnitLooksShifted(ratios) {
-  const values = ratios.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
-  // 樣本太少時中位數沒有意義（單一筆大額配股就會讓它超過 1）——那種情況交給單筆門檻。
-  if (values.length < 8) return false;
-  const middle = Math.floor(values.length / 2);
-  const median = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
-  return median >= 1;
-}
-// 每檔除權息事件的歸檔上限。與官方計算結果表（corporateActionResults）的 40 對齊——
-// 月配息 ETF 兩年就累積 24 筆，舊的 12 筆會把還原需要的資料吃掉。
-const DIVIDEND_HISTORY_MAX_EVENTS_PER_CODE = 40;
-function implausibleDividendRatioLabel(item) {
-  const stockRatio = Number(item?.stockRatio);
-  const subscriptionRatio = Number(item?.subscriptionRatio);
-  if (Number.isFinite(stockRatio) && stockRatio > DIVIDEND_RATIO_MAX_PLAUSIBLE) return `無償配股率 ${stockRatio}`;
-  if (Number.isFinite(subscriptionRatio) && subscriptionRatio > DIVIDEND_RATIO_MAX_PLAUSIBLE) return `現增比率 ${subscriptionRatio}`;
-  return "";
-}
-
-function normalizeDividendMarketRows(source, rows, today = toTaipeiCompactDate(), warnings = []) {
-  if (!Array.isArray(rows) || !rows.length) throw new Error(`${DIVIDEND_SOURCES[source].label}除權息來源回傳空資料`);
-  const archiveMap = new Map();
-  const futureMap = new Map();
-  const implausible = [];
-  const observedRatios = [];
-  for (const row of rows) {
-    const code = cleanCode(source === "TWSE" ? row.Code : row.SecuritiesCompanyCode);
-    if (!/^\d{4}$/.test(code)) continue;
-    const item = source === "TWSE" ? {
-      exDate: toCompactDate(row.Date),
-      kind: normalizeDividendKind(row.Exdividend),
-      cashDividend: parseNumber(row.CashDividend),
-      stockRatio: parseNumber(row.StockDividendRatio),
-      subscriptionRatio: parseNumber(row.SubscriptionRatio),
-      subscriptionPrice: parseNumber(row.SubscriptionPricePerShare),
-      source,
-    } : {
-      exDate: toCompactDate(row.ExRrightsExDividendDate), // 官方欄名就拼錯 Rrights
-      kind: normalizeDividendKind(row.ExRrightsExDividend),
-      cashDividend: parseNumber(row.CashDividend),
-      stockRatio: parseNumber(row.StockDividendRatio),
-      subscriptionRatio: parseNumber(row.SubscriptionRatioToNewSharesIssued),
-      subscriptionPrice: parseNumber(row.SubscriptionPricePerShare),
-      source,
-    };
-    if (!item.exDate) continue;
-    observedRatios.push(Number(item.stockRatio), Number(item.subscriptionRatio));
-    const implausibleLabel = implausibleDividendRatioLabel(item);
-    if (implausibleLabel && implausible.length < 5) implausible.push(`${code} ${item.exDate} 的${implausibleLabel}`);
-    const archiveList = archiveMap.get(code) || [];
-    archiveList.push(item);
-    archiveMap.set(code, archiveList);
-    if (item.exDate >= today) {
-      const futureList = futureMap.get(code) || [];
-      futureList.push(item);
-      futureMap.set(code, futureList);
-    }
-  }
-  if (!archiveMap.size) throw new Error(`${DIVIDEND_SOURCES[source].label}除權息來源沒有有效股票代號`);
-  // 同一代號同一除權息日的多列。appendDividendHistoryNow 寫的是 slot[exDate]，**後者覆蓋前者**，
-  // 所以多列會靜默丟掉一半——若上游哪天把除權息拆成「除權一列＋除息一列」，
-  // 參考價就只用半個事件算出來，而且蓋著 official 章、沒有任何告警。
-  //
-  // 2026-07-27 實測：TWSE 125 列＋TPEx 138 列，**(代號, 除權息日) 全部唯一、0 組重複**。
-  // 也就是說這是防禦性偵測，不是已觀察到的錯誤——歸檔裡 revision ≥3 的 7 筆（最高 4）
-  // 有更簡單的解釋：7 筆裡 5 筆是除權／除權息，配股條件本來就會分次定案。
-  // 刻意**不合併**：合併公式要先確認上游真的怎麼拆，猜錯比不算更糟。
-  const duplicates = [];
-  for (const [code, list] of archiveMap) {
-    const byDate = new Map();
-    for (const item of list) byDate.set(item.exDate, (byDate.get(item.exDate) || 0) + 1);
-    for (const [exDate, count] of byDate) {
-      if (count <= 1) continue;
-      for (const item of list) if (item.exDate === exDate) item.duplicateRows = true;
-      if (duplicates.length < 5) duplicates.push(`${code} ${exDate}（${count} 列）`);
-    }
-  }
-  if (duplicates.length) {
-    warnings.push(
-      `${DIVIDEND_SOURCES[source].label}除權息有同一代號同一天多列的情形（${duplicates.join("、")}）`
-      + "，資料結構無法表達同日多事件；這些事件已標為未定案，不會用半個事件算出參考價。",
-    );
-  }
-  // 不 throw：真的出現合法的 >100% 配股時，把整個市場的除權息資料丟掉會比算錯更糟。
-  // 記 warning 讓它浮到畫面上，實際的比率仍由下游判成未定案。
-  // 分佈整體位移＝上游換單位。這是真正的災難情境（整段 K 線會塌陷卻仍蓋著 official 章），
-  // 所以擺在單筆告警之前，而且措辭要明確指向單位，不要跟「罕見大額配股」混為一談。
-  if (dividendRatioUnitLooksShifted(observedRatios)) {
-    warnings.push(
-      `${DIVIDEND_SOURCES[source].label}除權息的配股／現增比率**整份分佈**都大於 1`
-      + "，極可能是上游把單位從比率改成每仟股股數（差 1000 倍）。這會讓還原倍數整個算錯，"
-      + "請先查官方原文再採信任何還原後的價格。",
-    );
-  }
-  if (implausible.length) {
-    warnings.push(
-      `${DIVIDEND_SOURCES[source].label}除權息有單筆配股／現增比率超過 1000%（${implausible.join("、")}）`
-      + "，這在真實市場幾乎不可能出現（若整份資料都是這種量級，那就是上游把單位從比率改成每仟股股數）；"
-      + "這些事件的還原會標為未定案，請查官方原文。",
-    );
-  }
-  for (const map of [archiveMap, futureMap]) {
-    for (const list of map.values()) list.sort((a, b) => a.exDate.localeCompare(b.exDate));
-  }
-  return { archiveMap, futureMap };
-}
-
-async function loadDividendMarket(source) {
-  const state = dividendMarketCache[source];
-  const now = Date.now();
-  if (state.value && state.expiresAt > now) return { status: "fresh", value: state.value, error: "" };
-  if (state.inFlight) return state.inFlight;
-  state.inFlight = (async () => {
-    try {
-      const rows = await fetchJsonWithRetry(DIVIDEND_SOURCES[source].url, { headers: openapiHeaders });
-      const today = toTaipeiCompactDate();
-      // 比率量級異常要浮到畫面上，不能只在下游默默判成未定案（見 implausibleDividendRatioLabel）。
-      const shapeWarnings = [];
-      const normalized = normalizeDividendMarketRows(source, rows, today, shapeWarnings);
-      for (const warning of shapeWarnings) console.warn(`[Stock1] ${warning}`);
-      state.shapeWarnings = shapeWarnings;
-      // 成功 HTTP 不等於完整資料：若尚未到期的公告總數突然少掉四成以上，先視為上游半包。
-      // 分母只算「以本次台北今日仍屬未來」的 last-good，已過除權息日的自然縮減不應被誤擋。
-      const countUpcoming = (map) => [...(map?.values?.() || [])].reduce(
-        (sum, list) => sum + (list || []).filter((item) => item?.exDate >= today).length,
-        0,
-      );
-      assertReasonableSnapshotSize(
-        `${DIVIDEND_SOURCES[source].label}除權息公告`,
-        countUpcoming(normalized.futureMap),
-        countUpcoming(state.value),
-      );
-      await appendDividendHistory(normalized.archiveMap, { successfulSources: [source] });
-      state.value = normalized.futureMap;
-      state.expiresAt = Date.now() + DIVIDEND_SCHEDULE_TTL_MS;
-      state.lastError = "";
-      return { status: "fresh", value: state.value, error: "" };
-    } catch (error) {
-      state.lastError = String(error?.message || error || "未知錯誤");
-      return { status: state.value ? "stale" : "unavailable", value: state.value || new Map(), error: state.lastError };
-    }
-  })().finally(() => {
-    state.inFlight = null;
-  });
-  return state.inFlight;
-}
-
-async function getDividendSchedule() {
-  const [twse, tpex] = await Promise.all([loadDividendMarket("TWSE"), loadDividendMarket("TPEx")]);
-  const combined = new Map();
-  for (const result of [twse, tpex]) {
-    for (const [code, list] of result.value) {
-      const merged = [...(combined.get(code) || []), ...list]
-        .sort((a, b) => a.exDate.localeCompare(b.exDate));
-      combined.set(code, merged);
-    }
-  }
-  combined.sourceStatus = { TWSE: twse.status, TPEx: tpex.status };
-  // 比率量級異常（疑似上游把單位從比率改成每仟股股數）要跟著資料一起往上傳，
-  // 否則它只會留在伺服器 console 裡，使用者看不到自己的均線為什麼塌了。
-  combined.shapeWarnings = [
-    ...(dividendMarketCache.TWSE.shapeWarnings || []),
-    ...(dividendMarketCache.TPEx.shapeWarnings || []),
-  ];
-  const degraded = twse.status !== "fresh" || tpex.status !== "fresh";
-  storeDividends({
-    expiresAt: Date.now() + (degraded ? DIVIDEND_SCHEDULE_DEGRADED_TTL_MS : DIVIDEND_SCHEDULE_TTL_MS),
-    value: combined,
-  });
-  return combined;
-}
-
 // 除權息公告只存在「未來滾動窗」，除息日一過官方端點就查不到了 → 見一筆存一筆。
 // 這是日後把還原權息從「>10.5% 跳空猜測」升級成「官方日期＋金額精確校正」的資料地基。
 let dividendHistoryMutationQueue = Promise.resolve();
@@ -2716,22 +2486,6 @@ async function appendDividendHistoryNow(map, { successfulSources = [] } = {}) {
   if (dirty) await saveFundamentalsHistory();
 }
 
-// 熱路徑（10 秒級的 getQuotes）用的非阻塞版：只讀快取，過期就背景刷新、先回舊值。
-// 冷啟動第一輪拿不到旗標（回 null），6 小時內都是熱的——設計取捨，UI 不承諾「保證顯示」。
-let dividendRefreshInFlight = null;
-function peekDividendSchedule() {
-  const cached = peekDividends();
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
-  if (!dividendRefreshInFlight) {
-    const task = getDividendSchedule().catch(() => null);
-    dividendRefreshInFlight = trackBackgroundTask(task, "除權息背景更新");
-    void dividendRefreshInFlight.finally(() => {
-      if (dividendRefreshInFlight === task) dividendRefreshInFlight = null;
-    });
-  }
-  return cached?.value || null; // stale-while-revalidate
-}
-
 // 把「只有最新一期」的官方資料累積成歷史（同期去重、每檔只留最近 keep 期）。
 async function appendFundamentalsHistory(kind, map, periodOf, keep) {
   const history = await loadFundamentalsHistory();
@@ -2780,271 +2534,6 @@ function futureDividendHistory(code, today = toTaipeiCompactDate()) {
     .filter((exDate) => isValidCompactCalendarDate(exDate) && exDate >= today && slot[exDate]?.status !== "withdrawn")
     .sort()
     .map((exDate) => ({ exDate, ...slot[exDate] }));
-}
-
-function corporateActionHistoryForCode(code, fromDate = "", throughDate = "") {
-  const slot = fundamentalsHistory?.dividends?.[cleanCode(code)];
-  if (!slot) return [];
-  const from = toCompactDate(fromDate);
-  const through = toCompactDate(throughDate);
-  return Object.keys(slot)
-    .filter((exDate) => (
-      isValidCompactCalendarDate(exDate)
-      && slot[exDate]?.status !== "withdrawn"
-      && (!from || exDate >= from)
-      && (!through || exDate <= through)
-    ))
-    .sort()
-    .map((exDate) => ({ exDate, ...slot[exDate] }));
-}
-
-// === 官方除權除息「計算結果表」（TWSE TWT49U）===
-//
-// 這是事後結果表，不是事前預告表，兩者的價值完全不同：
-//   TWT48U_ALL（預告）：只有未來滾動窗，除息日一過就查不到，而且欄位會用 null 表達
-//                      「沒有這件事」，得自己套公式還原參考價。
-//   TWT49U（結果）  ：可依任意歷史日期區間查詢，直接給「除權息前收盤價」與「除權息參考價」。
-//                      兩者相除就是精確的還原因子，不必套公式、不受欄位留空影響，
-//                      而且是交易所自己套過升降單位的數字。ETF 的配息也涵蓋在內。
-//
-// 2026-07-26 實測（真實 API）：
-//   - 任意歷史區間都查得到（試到 2024-03 仍有資料），單次六個月回 598 列。
-//   - 逐月抓最穩，而且一次請求就涵蓋全市場所有代號，掃描 240 檔候選也只要同樣的月份數。
-//   - 這條來源之所以重要：本機預告歸檔只從部署後才累積，實測連台積電（2026-06-11）、
-//     鴻海（07-02）、中華電（07-09）的除息日都沒抓到，而它們的跳空（-0.22%／-3.63%／-4.30%）
-//     全部遠低於 10.5% heuristic 門檻 → 目前這些股票的均線完全沒有還原。
-const CORPORATE_ACTION_RESULT_URL = "https://www.twse.com.tw/rwd/zh/exRight/TWT49U";
-const CORPORATE_ACTION_RESULT_CURRENT_TTL_MS = 6 * 3600e3;
-const CORPORATE_ACTION_RESULT_MAX_MONTHS = 30; // 技術頁最長抓 24 個月，留一點餘裕
-// 補齊範圍必須涵蓋「歷史真正可能退到多遠」，不是「正常情況抓幾個月」。
-// 掃描、隔日沖、驗證推進三個入口都開了 allowExternalFallback + fallbackRange "1y"：
-// 官方逐檔歷史被限流時整包會退成 Yahoo 的一年序列。只補 5~8 個月的話，第 9~13 個月的
-// 除權息在同步的 corporateActionResultFor() 查不到、Yahoo 列又沒有 X 標記與交易所昨收、
-// 跳空多半也低於 10.5% → **完全不還原**；而且那幾個月根本沒被請求過，degraded 仍是 false，
-// 揭露機制會在最常見的降級情境下回報「一切正常」。
-const CORPORATE_ACTION_RESULT_FALLBACK_MONTHS = 13; // Yahoo 備援上限 1y ＋ 1 個月邊界餘裕
-const CORPORATE_ACTION_RESULT_RETRY_MS = 5 * 60e3;
-// 併發只壓到 2。冷啟動總共也才 8~24 個請求、抓完就落盤永久有效，快個兩秒毫無意義；
-// 但證交所會限流，實測併發 6 在掃描流程裡會整批失敗（8 個月全掛），
-// 而失敗的代價是那些月份的除權息全部還原不到。穩定遠比快重要。
-const CORPORATE_ACTION_RESULT_CONCURRENCY = 2;
-const corporateActionResultInFlight = new Map();
-// 失敗的月份短期內不再重試：冷啟動要補 24 個月，上游掛掉時若每次開頁都重打
-// 就會變成「一次頁面載入打 24 次必失敗的請求」，把頁面拖到不能用。
-const corporateActionResultFailures = new Map();
-
-function normalizeCorporateActionResultRows(rows) {
-  const byCode = new Map();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    // 欄位順序：資料日期 / 股票代號 / 股票名稱 / 除權息前收盤價 / 除權息參考價 / 權值+息值 / 權息 / …
-    const exDate = toCompactDate(row?.[0]);
-    const code = cleanCode(row?.[1]);
-    const preClose = parsePositivePrice(row?.[3]);
-    const referencePrice = parsePositivePrice(row?.[4]);
-    if (!isValidCompactCalendarDate(exDate) || !SECURITY_CODE_PATTERN.test(code)) continue;
-    // 兩個價格缺一就沒有比率可言；不要留半筆讓下游以為「官方確認過」。
-    if (preClose === null || referencePrice === null) continue;
-    const slot = byCode.get(code) || {};
-    slot[exDate] = {
-      preClose,
-      referencePrice,
-      value: parseNumber(row?.[5]),
-      kind: normalizeDividendKind(row?.[6]),
-    };
-    byCode.set(code, slot);
-  }
-  return byCode;
-}
-
-// 往前推 n 個月的月初（只用來算「要補哪些月份」，不需要是實際交易日）。
-function compactMonthsBefore(compactDate, months) {
-  const compact = toCompactDate(compactDate) || toTaipeiCompactDate();
-  let year = Number(compact.slice(0, 4));
-  let month = Number(compact.slice(4, 6)) - months;
-  while (month < 1) { month += 12; year -= 1; }
-  return `${year}${String(month).padStart(2, "0")}01`;
-}
-
-function corporateActionResultMonthState(monthCompact) {
-  return fundamentalsHistory?.corporateActionResultMonths?.[monthCompact] || null;
-}
-
-// 封月（該月結束之後才抓的）＝資料完整且永遠不會再變；未封月的只在 TTL 內算數。
-function corporateActionResultMonthUsable(state) {
-  if (state?.status !== "ok") return false;
-  if (state.sealed) return true;
-  return Date.parse(state.observedAt || 0) + CORPORATE_ACTION_RESULT_CURRENT_TTL_MS > Date.now();
-}
-
-// TWSE RWD 對「查無符合資料」回 HTTP 200、`stat` 是一句中文抱歉、而且**完全沒有 data 欄位**
-// （2026-07-26 實測 20260901~20260931：`{"stat":"很抱歉，沒有符合條件的資料!"}`）。
-// 舊寫法只看 `Array.isArray(payload.data)`，於是這種回應被寫成「抓成功、零筆除權息」，
-// 配合上面的封月邏輯就是一個**永遠補不回來的空月**。
-// 真的沒有事件的月份長什麼樣？實測 2010-02 到 2026-06 共 10 個抽樣月份（含 2011-02、
-// 2012-02 這種只有 1 筆的淡月）**全部**是 `stat:"OK"` 且帶 data，找不到 stat 非 OK 的合法空月。
-// 所以這裡把 stat 非 OK 一律當上游失敗：最壞情況是某個真空月每 5 分鐘重試一次並亮降級警告，
-// 遠好過靜默把一整個月的除權息當成不存在。
-function corporateActionResultPayloadRows(payload) {
-  if (String(payload?.stat || "").trim().toUpperCase() !== "OK") return null;
-  return Array.isArray(payload?.data) ? payload.data : [];
-}
-
-// 價格來源的舊 usable 章不保證完整負向事件證據；貨幣估值另驗原始回應。
-// TWT49U 無總筆數/分頁欄，無法偵測合法 JSON 中上游未宣告的漏列。
-const TWSE_HOLDING_FIELDS = ['資料日期','股票代號','股票名稱','除權息前收盤價','除權息參考價','權值+息值','權/息','漲停價格','跌停價格','開盤競價基準','減除股利參考價','詳細資料','最近一次申報資料 季別/日期','最近一次申報每股 (單位)淨值','最近一次申報每股 (單位)盈餘'];
-function twseHoldingCoverage(payload, from, through) {
-  const unknown = { status: 'unknown', reason: 'twse-response-incomplete', schemaVersion: 1 };
-  if (String(payload?.stat || '').trim().toUpperCase() !== 'OK' || !Array.isArray(payload.data)
-    || stableJson(payload.fields) !== stableJson(TWSE_HOLDING_FIELDS)
-    || payload.strDate !== from || payload.endDate !== through
-    || payload.partial === true || payload.hasMore === true || payload.nextPage || payload.nextCursor
-    || ['page','pageSize','totalPages','pages'].some(key => key in payload)
-    || ['total','totalCount'].some(key => key in payload && (payload[key] == null || String(payload[key]).trim() === ''
-      || !['number','string'].includes(typeof payload[key]) || Number(payload[key]) !== payload.data.length))) return unknown;
-  const seen = new Set();
-  for (const row of payload.data) {
-    if (!Array.isArray(row) || row.length !== TWSE_HOLDING_FIELDS.length) return unknown;
-    const date = row[0] == null || row[0] === '' ? '' : toCompactDate(row[0]), code = cleanCode(row[1]), key = `${code}:${date}`;
-    if (!isValidCompactCalendarDate(date) || date < from || date > through || !SECURITY_CODE_PATTERN.test(code)
-      || parsePositivePrice(row[3]) === null || parsePositivePrice(row[4]) === null || parseNumber(row[5]) === null
-      || !['除息','除權','除權息'].includes(normalizeDividendKind(row[6])) || seen.has(key)) return unknown;
-    seen.add(key);
-  }
-  return { status: 'complete', schemaVersion: 1, coveredFrom: from,
-    coveredThrough: [through, toTaipeiCompactDate()].sort()[0], rows: payload.data.length,
-    scope: 'official-ex-right-dividend-only', source: 'TWSE-TWT49U', observedAt: new Date().toISOString() };
-}
-function twseHoldingDateCovered(date, batchCoverage = null) {
-  const state = corporateActionResultMonthState(date.slice(0,6));
-  const evidence = batchCoverage ? batchCoverage.get(date.slice(0,6))
-    : corporateActionResultMonthUsable(state) ? state?.monetaryCoverage : null;
-  return evidence?.schemaVersion === 1 && evidence.status === 'complete'
-    && evidence.coveredFrom <= date && date <= evidence.coveredThrough;
-}
-
-async function loadCorporateActionResultMonth(monthCompact) {
-  const month = String(monthCompact || "").slice(0, 6);
-  if (!/^\d{6}$/.test(month)) return { status: "skipped", rows: 0 };
-  await loadFundamentalsHistory();
-  const state = corporateActionResultMonthState(month);
-  // 「過去月份永遠不會再變」只對**該月結束之後才抓的那一份**成立。當月抓的必然是半成品
-  // ——TWT49U 只公布到約 T+1（2026-07-26 查 202607，最後一列是 115年07月27日）。
-  // 舊寫法用 `month < currentMonth` 判斷，於是「7 月 3 日抓的 7 月」一跨到 8 月就被鎖成
-  // 永久真相，7 月 4 日之後的除權息再也補不回來。改成看抓取當下是不是已經跨月（sealed）。
-  // 既有歸檔沒有 sealed 欄位 → 一律當未封月重抓一次，正好把舊資料裡的半成品洗掉。
-  if (corporateActionResultMonthUsable(state)) {
-    return { status: "cached", rows: state.rows || 0 };
-  }
-  const failedAt = corporateActionResultFailures.get(month);
-  if (failedAt && failedAt + CORPORATE_ACTION_RESULT_RETRY_MS > Date.now()) {
-    return { status: "unavailable", rows: 0, error: "上游近期失敗，暫不重試" };
-  }
-  return singleFlight(corporateActionResultInFlight, month, async () => {
-    const start = `${month}01`;
-    const end = `${month}31`;
-    try {
-      // 刻意不重試（fetchJsonWithRetry 的退避是 900ms）。這條來源是「讓還原更精確」的增益，
-      // 而且抓成功的過去月份會永久落盤、失敗的月份 5 分鐘後自然會再試。
-      // 在這裡重試等於讓上游一掛掉，每次驗證推進與掃描都先空睡好幾秒——
-      // 補齊 5 個月 × 900ms 就讓 swing-verify 整合測試在滿載時超時（2026-07-27 實際踩到）。
-      const payload = await fetchJson(
-        `${CORPORATE_ACTION_RESULT_URL}?startDate=${start}&endDate=${end}&response=json`,
-        { headers: { "user-agent": "Mozilla/5.0" } },
-      );
-      const rows = corporateActionResultPayloadRows(payload);
-      if (rows === null) throw new Error(`上游回 stat=${String(payload?.stat || "").slice(0, 40)}`);
-      const byCode = normalizeCorporateActionResultRows(rows);
-      const history = await loadFundamentalsHistory();
-      history.corporateActionResults ||= {};
-      history.corporateActionResultMonths ||= {};
-      for (const [code, slot] of byCode) {
-        const target = (history.corporateActionResults[code] ||= {});
-        for (const [exDate, item] of Object.entries(slot)) target[exDate] = item;
-        // 每檔只留最近 40 筆：月配息 ETF 兩年就會累積 24 筆，12 筆的舊上限會把還原需要的資料吃掉。
-        const keys = Object.keys(target).sort();
-        while (keys.length > 40) delete target[keys.shift()];
-      }
-      history.corporateActionResultMonths[month] = {
-        status: "ok",
-        monetaryCoverage: twseHoldingCoverage(payload, start, addDaysCompact(addMonthsCompact(start, 1), -1)),
-        rows: rows.length,
-        codes: byCode.size,
-        observedAt: new Date().toISOString(),
-        // 抓取當下已經跨月＝這份資料是完整的、之後不會再變。
-        sealed: month < toTaipeiCompactDate().slice(0, 6),
-      };
-      await saveFundamentalsHistory();
-      corporateActionResultFailures.delete(month);
-      return { status: "fresh", rows: rows.length };
-    } catch (error) {
-      // 抓不到就沿用既有歸檔：這條來源是「讓還原更精確」的增益，不該讓整頁失敗。
-      corporateActionResultFailures.set(month, Date.now());
-      return { status: "unavailable", rows: 0, error: String(error?.message || error || "未知錯誤") };
-    }
-  });
-}
-
-// 把 [fromDate, throughDate] 涵蓋的月份補齊。呼叫端必須 await 過這個之後，
-// 才能用同步的 corporateActionResultFor() 查表。
-async function ensureCorporateActionResults(fromDate, throughDate) {
-  const from = toCompactDate(fromDate);
-  const through = toCompactDate(throughDate) || toTaipeiCompactDate();
-  if (!from) return { months: 0, degraded: false };
-  const months = [];
-  let year = Number(from.slice(0, 4));
-  let month = Number(from.slice(4, 6));
-  const endYear = Number(through.slice(0, 4));
-  const endMonth = Number(through.slice(4, 6));
-  while (year < endYear || (year === endYear && month <= endMonth)) {
-    months.push(`${year}${String(month).padStart(2, "0")}`);
-    month += 1;
-    if (month > 12) { month = 1; year += 1; }
-    if (months.length > CORPORATE_ACTION_RESULT_MAX_MONTHS * 4) break; // 參數壞掉時的煞車
-  }
-  // 上限要從**新的那一端**留。舊寫法在迴圈條件裡就停，砍掉的是離今天最近的月份
-  // ——那正是還原權息最需要的一段，而且被砍掉的月份根本沒進 results，degraded 還是 false。
-  const truncated = Math.max(0, months.length - CORPORATE_ACTION_RESULT_MAX_MONTHS);
-  const wanted = truncated ? months.slice(-CORPORATE_ACTION_RESULT_MAX_MONTHS) : months;
-  // 一次請求就涵蓋全市場所有代號，所以月份數就是請求數。冷啟動要補 24 個月，
-  // 序列化會讓第一次開頁等太久，並行度壓在 6 是「別把官方端點打爆」與「別卡住使用者」的折衷。
-  // 抓過的過去月份會落盤，之後每個月只會多一次請求。
-  const results = await mapLimit(wanted, CORPORATE_ACTION_RESULT_CONCURRENCY, (item) => loadCorporateActionResultMonth(item));
-  // 被上限砍掉的月份等同「沒抓到」，一樣要算降級——否則揭露機制會在最需要它的時候說「一切正常」。
-  const degraded = truncated > 0 || results.some((result) => result?.status === "unavailable");
-  return { months: wanted.length, degraded, truncated };
-}
-
-// 「這個月真的抓成功過」才算查得過。這道區分很重要：
-// 上市逐檔歷史的 X 標記說「這天有事件」，但比率要另外查計算結果表。若上游暫時掛掉，
-// 那是「沒查到」而不是「查了發現資料不完整」——把它當成 unresolved 會直接把一批大型股
-// 踢出候選池（2026-07-26 實測：整批抓取失敗時有 39 檔被誤剔，含聯電、緯創、台塑化、台化）。
-// 抓不到時維持舊行為（歸檔公式／跳空估算）並靠 warnings 揭露，不要因為上游打嗝就砍覆蓋率。
-function corporateActionResultMonthCovered(dateCompact) {
-  const month = String(toCompactDate(dateCompact) || "").slice(0, 6);
-  if (!/^\d{6}$/.test(month)) return false;
-  // 用與快取同一條「可用」判準：封月的永遠算數；當月抓的那一份只到 T+1，過期就不能再宣稱
-  // 「查得過」——否則月底那幾天的除權息會被當成「查了但拿不到比率」而誤標未定案。
-  return corporateActionResultMonthUsable(corporateActionResultMonthState(month));
-}
-
-function corporateActionResultFor(code, exDate) {
-  const slot = fundamentalsHistory?.corporateActionResults?.[cleanCode(code)];
-  const item = slot?.[toCompactDate(exDate)];
-  if (!item) return null;
-  const preClose = Number(item.preClose);
-  const referencePrice = Number(item.referencePrice);
-  if (!Number.isFinite(preClose) || preClose <= 0) return null;
-  if (!Number.isFinite(referencePrice) || referencePrice <= 0) return null;
-  return { ...item, preClose, referencePrice };
-}
-
-// 交易所自己算的還原因子：參考價 ÷ 除權息前收盤價。
-// 比自己套公式可靠——它已經套過升降單位，也不需要現金／配股／現增四個欄位都齊備。
-function corporateActionResultRatio(code, exDate) {
-  const item = corporateActionResultFor(code, exDate);
-  if (!item) return null;
-  const ratio = item.referencePrice / item.preClose;
-  return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
 }
 
 async function buildFundamentals(codeRaw) {
@@ -3271,251 +2760,6 @@ async function getReferenceData() {
     referenceInFlight = null;
   });
   return referenceInFlight;
-}
-
-// 兩個市場的「漲跌價差」欄在除權息日語意完全不同（2026-07-26 用真實 API 實測 60 檔）：
-//   TWSE：整欄被遮成 "X0.00"（X＝除權息，不計算漲跌）→ parseNumber 回 null。實測 28/28 檔皆然，
-//         非事件日一律是 "+0.30"／"-1.45" 這種正常數字。所以「close 有值但 change 解析不出來」
-//         在上市逐檔歷史裡就是交易所給的除權息日標記，涵蓋全部歷史（本機預告歸檔只從部署後累積）。
-//         實測 1140 列裡漏報 0 檔，還額外抓到台積電／鴻海／中華電等歸檔完全沒有的事件。
-//         但它只說「有事件」，不說比率——比率要另外查 TWT49U 計算結果表。
-//   TPEx：沒有任何標記，change 是相對除權息參考價算的正常數字 → close − change 就是官方參考價
-//         （實測 24/32 完全吻合，另 7 檔差在交易所把參考價套了升降單位）。
-// addPreviousClose 會把 previousClose 改寫成「前一列的收盤」，等於銷毀上面兩種官方資訊，
-// 所以另外保留一份 exchangePreviousClose，它永遠不被覆寫。
-function normalizeTwseHistoryRow(row, code, name) {
-  const close = parseNumber(row[6]);
-  const change = parseNumber(row[7]);
-  const previousClose = close !== null && change !== null ? close - change : null;
-  return {
-    date: formatDate(row[0]),
-    rawDate: row[0],
-    code,
-    name,
-    exchange: "TWSE",
-    open: parseNumber(row[3]),
-    high: parseNumber(row[4]),
-    low: parseNumber(row[5]),
-    close,
-    previousClose,
-    exchangePreviousClose: previousClose,
-    // 有收盤價卻沒有漲跌價差＝官方的除權息日標記（上市限定）。
-    exchangeCorporateActionMark: close !== null && change === null,
-    change,
-    volumeShares: parseNumber(row[1]),
-    volumeLots: Math.round((parseNumber(row[1]) || 0) / 1000),
-    tradeValue: parseNumber(row[2]),
-    transactions: parseNumber(row[8]),
-    source: "TWSE STOCK_DAY",
-  };
-}
-
-function normalizeTpexHistoryRow(row, code, name) {
-  const close = parseNumber(row[6]);
-  const change = parseNumber(row[7]);
-  const previousClose = close !== null && change !== null ? close - change : null;
-  const volumeLots = parseNumber(row[1]);
-  return {
-    date: formatDate(row[0]),
-    rawDate: row[0],
-    code,
-    name,
-    exchange: "TPEx",
-    open: parseNumber(row[3]),
-    high: parseNumber(row[4]),
-    low: parseNumber(row[5]),
-    close,
-    previousClose,
-    // 上櫃沒有 X 標記，但 change 是相對參考價算的，所以這個值在除權息日就是官方參考價。
-    exchangePreviousClose: previousClose,
-    exchangeCorporateActionMark: false,
-    change,
-    volumeShares: volumeLots !== null ? volumeLots * 1000 : null,
-    volumeLots,
-    tradeValue: (parseNumber(row[2]) || 0) * 1000,
-    transactions: parseNumber(row[8]),
-    source: "TPEx tradingStock",
-  };
-}
-
-async function fetchStockHistoryMonth(code, exchange, monthCompact, name = "", options = {}) {
-  const cacheKey = `${exchange}:${code}:${monthCompact}${options.requireSourceSuccess ? ":verified-source" : ""}`;
-  const cached = historyCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    historyCache.delete(cacheKey);
-    historyCache.set(cacheKey, cached);
-    return cached.value;
-  }
-  return singleFlight(historyInFlight, cacheKey, async () => {
-    let rows;
-    if (exchange === "TPEx") {
-      const url = `https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock?code=${encodeURIComponent(code)}&date=${compactToSlashDate(monthCompact)}&id=&response=json`;
-      const payload = await fetchJsonWithRetry(url, {}, 1);
-      const table = Array.isArray(payload.tables) ? payload.tables[0] : null;
-      if (options.requireSourceSuccess && !Array.isArray(table?.data)) throw new Error("上櫃月歷史回應缺少資料表");
-      rows = Array.isArray(table?.data) ? table.data.map((row) => normalizeTpexHistoryRow(row, code, payload.name || name)) : [];
-    } else {
-      const url = `https://www.twse.com.tw/exchangeReport/STOCK_DAY?date=${monthCompact}&stockNo=${encodeURIComponent(code)}&response=json`;
-      const payload = await fetchJsonWithRetry(url, {}, 1);
-      // TWSE STOCK_DAY 的已證明空月份（7855 上市前 202607）；不外推至其他端點或所有 total=0 回應。
-      const confirmedEmpty = payload?.stat === '很抱歉，沒有符合條件的資料!'
-        && payload.total === 0 && !Object.hasOwn(payload, 'data');
-      if (options.requireSourceSuccess && !confirmedEmpty
-        && (payload?.stat !== "OK" || !Array.isArray(payload.data))) throw new Error("上市月歷史來源未成功");
-      rows = Array.isArray(payload.data) ? payload.data.map((row) => normalizeTwseHistoryRow(row, code, name)) : [];
-    }
-
-    // 當月資料收盤後會新增今天的 K 棒，快取縮短；過去月份不會再變，可以放久一點。
-    const now = Date.now();
-    rows = rows.map(row => ({ ...row, observedAt: new Date(now).toISOString() }));
-    const isCurrentMonth = String(monthCompact).slice(0, 6) === toTaipeiCompactDate().slice(0, 6);
-    for (const [key, entry] of historyCache) if (!entry || entry.expiresAt <= now) historyCache.delete(key);
-    historyCache.delete(cacheKey);
-    historyCache.set(cacheKey, {
-      expiresAt: now + (isCurrentMonth ? 5 : 30) * 60 * 1000,
-      value: rows,
-    });
-    while (historyCache.size > 4096) historyCache.delete(historyCache.keys().next().value);
-    return rows;
-  });
-}
-
-// Yahoo 自己回報的分割事件。這是「Yahoo 到底對這檔做了什麼調整」的權威來源——
-// 它的 indicators.quote 已經把台股配股當成分割還原過（實測 6944 回 1300:1000＝配股 30%），
-// 而我們要把官方座標系的還原因子換算到 Yahoo 座標系時，需要的正是「Yahoo 實際套了多少」，
-// 不是「真實的配股率」。用它比用本機歸檔的公告更準，也不需要歸檔剛好有那一筆。
-// 2026-07-27 實測：split 時間戳換算成台北日期正好等於除權息日；純現金個股（2002 中鋼）
-// 有 events 區塊但沒有 splits 鍵 → 代表「Yahoo 確認沒有做分割調整」，倍數應視為 1。
-function parseYahooSplitFactors(result) {
-  const events = result?.events;
-  if (!events) return null; // 整個 events 區塊都沒回 → 不能斷言 Yahoo 沒調整
-  const byDate = new Map();
-  for (const split of Object.values(events.splits || {})) {
-    const compact = toCompactDate(new Date(Number(split?.date) * 1000));
-    const numerator = parseNumber(split?.numerator);
-    const denominator = parseNumber(split?.denominator);
-    if (!isValidCompactCalendarDate(compact)) continue;
-    if (!Number.isFinite(numerator) || numerator <= 0) continue;
-    if (!Number.isFinite(denominator) || denominator <= 0) continue;
-    byDate.set(compact, numerator / denominator);
-  }
-  return byDate;
-}
-
-function normalizeYahooHistoryRows(payload, quote, maxDateCompact) {
-  const result = payload?.chart?.result?.[0];
-  const timestamps = Array.isArray(result?.timestamp) ? result.timestamp : [];
-  const quoteBlock = result?.indicators?.quote?.[0] || {};
-  const splitFactors = parseYahooSplitFactors(result);
-  const rows = [];
-  for (let index = 0; index < timestamps.length; index += 1) {
-    const date = new Date(Number(timestamps[index]) * 1000);
-    const compact = toCompactDate(date);
-    if (maxDateCompact && compact > maxDateCompact) continue;
-    const open = parseNumber(quoteBlock.open?.[index]);
-    const high = parseNumber(quoteBlock.high?.[index]);
-    const low = parseNumber(quoteBlock.low?.[index]);
-    const close = parseNumber(quoteBlock.close?.[index]);
-    const volumeShares = parseNumber(quoteBlock.volume?.[index]);
-    if (![open, high, low, close].every(Number.isFinite)) continue;
-    rows.push({
-      date: compactToSlashDate(compact),
-      rawDate: compact,
-      code: quote.code,
-      name: quote.name,
-      exchange: quote.exchange,
-      open,
-      high,
-      low,
-      close,
-      previousClose: null,
-      // Yahoo 沒有「交易所昨收」這個概念，而且它的原始 OHLC 已經自己把配股當分割還原過
-      // （2026-07-26 實測），語意跟官方逐檔歷史不同，不可混用。
-      exchangePreviousClose: null,
-      exchangeCorporateActionMark: false,
-      // Yahoo 對這一天實際套用的分割倍數。有 events 區塊卻沒列這天＝Yahoo 沒調整（倍數 1）；
-      // 整個 events 區塊都沒回才是 null（未知），此時不可假設它沒調整。
-      yahooSplitFactor: splitFactors ? (splitFactors.get(compact) ?? 1) : null,
-      change: null,
-      volumeShares,
-      volumeLots: volumeShares !== null ? Math.round(volumeShares / 1000) : null,
-      tradeValue: null,
-      transactions: null,
-      source: "Yahoo Finance chart fallback",
-    });
-  }
-  rows.sort((a, b) => toCompactDate(a.date).localeCompare(toCompactDate(b.date)));
-  for (let index = 0; index < rows.length; index += 1) {
-    const previous = rows[index - 1];
-    rows[index].previousClose = previous?.close ?? null;
-    rows[index].change = previous ? rows[index].close - previous.close : null;
-  }
-  return rows;
-}
-
-async function fetchYahooHistory(quote, dateCompact, range = "2y") {
-  const suffix = quote.exchange === "TPEx" ? "TWO" : "TW";
-  const symbol = `${quote.code}.${suffix}`;
-  // events=div|split：要 Yahoo 一併回報它自己認定的分割與配息事件。分割倍數是把官方還原因子
-  // 換算到 Yahoo 座標系的必要輸入（見 parseYahooSplitFactors），少了它，有配股又不在本機
-  // 歸檔裡的股票會整檔被判 unresolved 而從板子上消失。
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${encodeURIComponent(range)}&interval=1d&events=div%7Csplit`;
-  const payload = await fetchJson(url, {
-    headers: {
-      "user-agent": "Mozilla/5.0",
-    },
-  });
-  const rows = normalizeYahooHistoryRows(payload, quote, dateCompact);
-  if (!rows.length) throw new Error(`Yahoo history payload is empty for ${symbol}`);
-  return rows;
-}
-
-async function getStockHistory(quote, dateCompact, monthsBack = 3, options = {}) {
-  const months = [];
-  for (let offset = 0; offset > -monthsBack; offset -= 1) {
-    months.push(addMonthsCompact(dateCompact, offset));
-  }
-  // 逐月失敗原本被無聲吞成空陣列，於是「上游限流／逾時」與「這個月本來就沒有這檔的資料」
-  // 對呼叫端長得一模一樣。多數呼叫端（畫圖、型態計算）確實只要盡力而為，但驗證推進不行——
-  // 它會把我方的抓取失敗當成官方缺 K 寫進 dataGap 並永久停等。想分辨的呼叫端傳一個陣列進來收。
-  const failedMonths = [];
-  const sourceEvidence = options.sourceEvidence;
-  if (sourceEvidence) Object.assign(sourceEvidence, { official: [], fallback: { status: 'not-requested' } });
-  const monthRows = await Promise.all(
-    months.map((month) => fetchStockHistoryMonth(quote.code, quote.exchange, month, quote.name, { requireSourceSuccess: options.requireSourceSuccess })
-      .then(rows => {
-        sourceEvidence?.official.push({ month, status: rows.length ? 'success' : 'confirmed-empty' });
-        return rows;
-      })
-      .catch((error) => {
-        failedMonths.push({ month, message: error?.message || String(error) });
-        sourceEvidence?.official.push({ month, status: 'failed', reason: error?.message || String(error) });
-        return [];
-      }))
-  );
-  sourceEvidence?.official.sort((a,b) => a.month.localeCompare(b.month));
-  if (Array.isArray(options.failedMonths)) options.failedMonths.push(...failedMonths);
-  const rows = monthRows
-    .flat()
-    .filter((row) => row.close !== null && row.open !== null && toCompactDate(row.date) <= dateCompact)
-    .sort((a, b) => toCompactDate(a.date).localeCompare(toCompactDate(b.date)));
-  // 新鮮度檢查：官方「逐檔月歷史」的當月資料偶爾比 STOCK_DAY_ALL（整體收盤）晚更新，或在大量並發抓取時
-  // 被證交所限流而失敗（fetchStockHistoryMonth 失敗會被上層 .catch 吞成空陣列）。這時 rows 雖有上百筆、
-  // 最新一筆卻停在數週前——只看筆數會放行這種「過期但筆數足夠」的歷史，用它算出的距中軌/漲跌幅全是過去式
-  // （例：瑞昱 5/29 貼中軌、6/15 早已噴出）。所以最後一筆不夠新時，也要視為資料不足、改走外部備援。
-  const latestRowDate = rows.length ? toCompactDate(rows[rows.length - 1].date) : "";
-  const stale = !latestRowDate || latestRowDate < addDaysCompact(dateCompact, -(options.freshnessDays ?? 5));
-  if (options.allowExternalFallback && (rows.length < (options.fallbackMinRows || 60) || stale)) {
-    try {
-      const fallback = await fetchYahooHistory(quote, dateCompact, options.fallbackRange || "2y");
-      if (sourceEvidence) sourceEvidence.fallback = { status: fallback.length ? 'success' : 'confirmed-empty' };
-      return fallback;
-    } catch (error) {
-      if (sourceEvidence) sourceEvidence.fallback = { status: 'failed', reason: error?.message || String(error) };
-      return rows;
-    }
-  }
-  return rows;
 }
 
 // 風險名單的「最後成功快取」：官方公告端點偶爾會 403 限流，
@@ -3850,7 +3094,7 @@ async function loadRiskSets(riskDate) {
   // 交易日曆沒快取就只用週末規則。以前只有從技術分析頁進明細才看得到，清單頁進來只有累計次數。
   try {
     const history = await loadSurveillanceHistory();
-    const holidayRows = tradingCalendarCache.value?.holidayRows || [];
+    const holidayRows = cachedHolidayRows();
     for (const [code, info] of surveillance) {
       if (info.kind === "attention") surveillance.set(code, { ...info, daysOnList: consecutiveListDays(history, riskDate, holidayRows, code, "attention") });
     }
@@ -3884,6 +3128,11 @@ const openapiHeaders = {
   "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
   "accept": "application/json",
 };
+
+const { getDividendSchedule, peekDividendSchedule } = createDividendSchedule({
+  trackBackgroundTask, assertReasonableSnapshotSize, peekDividends, storeDividends,
+  appendDividendHistory, openapiHeaders
+});
 
 // 處置期間文字 "115/05/28～115/06/10" 或 "1150626~1150709" → {start,end}（西元 compact）
 function parseDispositionPeriod(text) {
@@ -5102,60 +4351,6 @@ async function buildOvernightSignals({ dateCompact = "", maxPerGroup = 20, maxCa
   });
 }
 
-// 公告是模型應收假設，不能作為已支付或可處分新股的證據。
-function holdingActionEvidence(code, date, detected = false) {
-  const withdrawn = fundamentalsHistory?.dividends?.[cleanCode(code)]?.[date];
-  const actions = withdrawn?.status === 'withdrawn' ? [{ exDate: date, ...withdrawn }] : corporateActionHistoryForCode(code, date, date);
-  if (!actions.length) return detected ? [{ id: `${code}:${date}`, exDate: date, kind: 'unknown', source: 'official-price-event' }] : [];
-  return actions.map(action => ({ ...cloneJson(action), id: `${code}:${action.exDate}`, source: action.source || 'official-dividend-archive',
-    kind: action.kind === '除息' ? 'cash-dividend' : 'dividend',
-    valuationBasis: 'announced-dividend-receivable-assumption',
-    // 純除息種類能證無配股；含權缺欄不能以0補齊。
-    ...(action.kind === '除息' ? { stockRatio: 0, subscriptionRatio: 0 } : {}) }));
-}
-
-const TPEX_HOLDING_FIELDS = ['除權息日期','代號','名稱','除權息前收盤價','除權息參考價','權值','息值','權值+息值','權/息','漲停價','跌停價','開始交易基準價','減除股利參考價','現金股利','每仟股無償配股','現金增資股數','現金增資認購價','公開承銷股數','員工認購股數','原股東認購股數','按持股比例仟股認購'];
-function parseTpexHoldingActions(payload, from, through) {
-  const table = payload?.tables?.[0];
-  const invalid = () => { throw new Error('上櫃歷史除權息表不完整'); };
-  if (payload?.stat !== 'ok' || payload.date !== `${from}~${through}` || payload.tables.length !== 1
-    || stableJson(table?.fields) !== stableJson(TPEX_HOLDING_FIELDS) || !Array.isArray(table.data)
-    || table.totalCount !== table.data.length) return invalid();
-  const seen = new Set();
-  return table.data.map(row => {
-    const date = toCompactDate(row?.[0]), code = cleanCode(row?.[1]);
-    if (!Array.isArray(row) || row.length !== 21 || typeof row[0] !== 'string' || !row[0] || !isValidCompactCalendarDate(date) || date < from || date > through
-      || !SECURITY_CODE_PATTERN.test(code) || seen.has(`${code}:${date}`)) return invalid();
-    seen.add(`${code}:${date}`);
-    const number = index => { const value = parseNumber(row[index]); if (value === null || value < 0) return invalid(); return value; };
-    return { id: `${code}:${date}`, code, exDate: date, kind: row[8] === '除息' ? 'cash-dividend' : ['除權','除權息'].includes(row[8]) ? 'dividend' : 'unknown',
-      cashDividend: number(13), stockRatio: number(14) / 1000, subscriptionRatio: number(20) / 1000,
-      subscriptionPrice: number(16), source: 'TPEx-exDailyQ', valuationBasis: 'announced-dividend-receivable-assumption' };
-  });
-}
-const tpexHoldingMonths = new Map();
-const tpexHoldingFlights = new Map();
-async function getTpexHoldingActionMonth(month) {
-  if (!/^\d{6}$/.test(month)) return { status: 'unavailable', events: null, reason: 'invalid-month' };
-  const cached = tpexHoldingMonths.get(month);
-  if (cached?.expiresAt > Date.now()) return cached.value;
-  return singleFlight(tpexHoldingFlights, month, async () => {
-    let value;
-    const from = `${month}01`, through = addDaysCompact(addMonthsCompact(from, 1), -1);
-    const slash = date => `${date.slice(0,4)}/${date.slice(4,6)}/${date.slice(6,8)}`;
-    try {
-      const payload = await fetchJson(`https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate=${slash(from)}&endDate=${slash(through)}&response=json`, { timeoutMs: 20000 });
-      value = { status: 'complete', events: parseTpexHoldingActions(payload, from, through), from, through,
-        coveredThrough: [through, toTaipeiCompactDate()].sort()[0],
-        scope: 'official-ex-right-dividend-only', source: 'TPEx-exDailyQ', observedAt: new Date().toISOString() };
-    } catch (error) { value = { status: 'unavailable', events: null, from, through, reason: 'corporate-action-source-unavailable', error: error.message }; }
-    tpexHoldingMonths.delete(month);
-    tpexHoldingMonths.set(month, { value, expiresAt: Date.now() + (value.status === 'complete' ? 5 * 60 * 1000 : 60 * 1000) });
-    while (tpexHoldingMonths.size > 12) tpexHoldingMonths.delete(tpexHoldingMonths.keys().next().value);
-    return value;
-  });
-}
-
 // 一輪一cohort、四檔、最多三月份。Calendar 3 + action 3 + price 4×3×2(含retry) <= 30來源呼叫。
 // 沿用已有月cache/single-flight；完成的逐檔證據存DB，不因LRU淘汰或日後來源修訂而重抓。
 let verificationBenchmarkFlight = null;
@@ -5386,212 +4581,6 @@ async function saveSignalSnapshot(body) {
   const publication = await commitDbMutation(db => publishVerification(db, 'overnight', { ...body, regime }));
   invalidateVerifyHistoryCacheForTest();
   return confirmVerificationPublication(publication);
-}
-
-const TRADING_CALENDAR_SOURCES = {
-  sessions: {
-    label: "證交所實際交易日",
-    url: "https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK",
-    ttlMs: 5 * 60 * 1000,
-    retryMs: 60 * 1000,
-  },
-  holidays: {
-    label: "證交所開休市表",
-    url: "https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule",
-    ttlMs: 24 * 60 * 60 * 1000,
-    retryMs: 5 * 60 * 1000,
-  },
-};
-const tradingCalendarSourceCache = {
-  sessions: { value: null, expiresAt: 0, retryAt: 0, lastError: "", inFlight: null },
-  holidays: { value: null, expiresAt: 0, retryAt: 0, lastError: "", inFlight: null },
-};
-let tradingCalendarCache = { expiresAt: 0, value: null };
-let tradingCalendarInFlight = null;
-
-// ===== 大盤 regime（加權指數 vs MA20／MA60）=====
-// 兩個選股引擎的「多頭結構」只看個股 MA60，成績單把多頭與空頭母體混成一個（Simpson）。
-// 這裡**只做分層、不做濾網**：濾網會改變選股結果、必須升版；分層只是把同一批紀錄拆成兩欄。
-// 資料源：TWSE rwd FMTQIK 逐月（OpenAPI 版只回當月，算不到 MA60），與 TWT49U 同族端點。
-const TAIEX_HISTORY_URL = (yyyymm) => `https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date=${yyyymm}01&response=json`;
-const TAIEX_HISTORY_MONTHS = 5; // 60 根交易日約 3 個月，多抓兩個月保險
-const taiexHistoryCache = { value: null, expiresAt: 0, retryAt: 0, lastError: "", inFlight: null };
-
-function parseTaiexMonthlyPayload(payload) {
-  if (payload?.stat !== "OK" || !Array.isArray(payload.data)) {
-    throw new Error(`加權指數月資料抓取失敗：${payload?.stat || "回應沒有 data"}`);
-  }
-  return payload.data
-    .map((row) => ({
-      date: toCompactDate(String(row?.[0] || "")),
-      close: parseNumber(String(row?.[4] || "").replace(/,/g, "")),
-    }))
-    .filter((row) => row.date && Number.isFinite(row.close) && row.close > 0);
-}
-
-async function getTaiexHistory() {
-  return loadWithLastGood(taiexHistoryCache, {
-    ttlMs: 24 * 60 * 60 * 1000,
-    retryMs: 30 * 60 * 1000,
-    load: async () => {
-      const today = toTaipeiCompactDate();
-      const rows = [];
-      for (let back = TAIEX_HISTORY_MONTHS - 1; back >= 0; back -= 1) {
-        const month = compactMonthsBefore(today, back).slice(0, 6);
-        rows.push(...parseTaiexMonthlyPayload(await fetchJson(TAIEX_HISTORY_URL(month))));
-      }
-      const byDate = new Map(rows.map((row) => [row.date, row]));
-      return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-    },
-  });
-}
-
-function taiexRegime(history, asOf) {
-  const rows = (history || []).filter((row) => row?.date && row.date <= asOf && Number.isFinite(row.close));
-  if (rows.length < 60) return null;
-  const closes = rows.slice(-60).map((row) => row.close);
-  const close = closes.at(-1);
-  const ma20 = roundTo(average(closes.slice(-20)), 2);
-  const ma60 = roundTo(average(closes), 2);
-  return { asOf: rows.at(-1).date, close, ma20, ma60, aboveMa20: close > ma20, aboveMa60: close > ma60 };
-}
-
-// 同期加權指數：每個已完成觀察日「訊號日收盤 → 觀察日收盤」的指數報酬，日等權平均。
-// 成績單的「平均隔日收 +0.3%」旁邊要有「同期大盤 +0.5%」——訊號跑輸大盤時，數字自己會講；
-// 兩邊都是價格觀察、不是可成交回測。指數缺哪一天就少算哪一天並回報 missingDays，不用鄰近日補。
-function taiexPeriodBenchmark(history, records) {
-  const closes = new Map((history || []).filter((row) => row?.date && Number.isFinite(row.close) && row.close > 0).map((row) => [String(row.date), Number(row.close)]));
-  const returns = [];
-  const strategyReturns = [];
-  for (const record of records || []) {
-    const from = closes.get(toCompactDate(record.asOf));
-    const to = closes.get(toCompactDate(record.observationDate));
-    if (!(from > 0 && to > 0)) continue;
-    returns.push((to / from - 1) * 100);
-    // 同一批日子、同一段期間（訊號日收盤→觀察日收盤）、同樣日等權、同樣不扣成本：這樣並列才是同口徑。
-    if (Number.isFinite(record.avgCloseReturn)) strategyReturns.push(record.avgCloseReturn);
-  }
-  if (!returns.length) return null;
-  return { source: "taiex-close-to-close", basis: "day-equal-weight-gross-close-to-close", days: returns.length, missingDays: (records || []).length - returns.length,
-    avgReturn: roundTo(average(returns), 2), strategyAvgReturn: strategyReturns.length ? roundTo(average(strategyReturns), 2) : null };
-}
-
-async function getCurrentRegime(asOf) {
-  try {
-    const result = await getTaiexHistory();
-    return taiexRegime(result.value, toCompactDate(asOf) || toTaipeiCompactDate());
-  } catch {
-    return null;
-  }
-}
-
-function parseTradingCalendarSource(key, rows) {
-  const source = TRADING_CALENDAR_SOURCES[key];
-  if (!Array.isArray(rows) || !rows.length) throw new Error(`${source.label}回傳空資料`);
-  if (key === "sessions") {
-    const tradingDays = unique(rows.map((row) => toCompactDate(row.Date)).filter(Boolean)).sort();
-    if (!tradingDays.length) throw new Error(`${source.label}沒有有效日期`);
-    return { tradingDays, rows: [], fetchedAt: new Date().toISOString() };
-  }
-  const holidayRows = rows
-    .map((row) => ({
-      date: toCompactDate(row.Date),
-      name: String(row.Name || "").trim(),
-      description: String(row.Description || "").trim(),
-    }))
-    .filter((row) => row.date);
-  if (!holidayRows.length) throw new Error(`${source.label}沒有有效日期`);
-  return { tradingDays: [], rows: holidayRows, fetchedAt: new Date().toISOString() };
-}
-
-async function loadTradingCalendarSource(key) {
-  const source = TRADING_CALENDAR_SOURCES[key];
-  return loadWithLastGood(tradingCalendarSourceCache[key], {
-    ttlMs: source.ttlMs,
-    retryMs: source.retryMs,
-    load: async () => parseTradingCalendarSource(key, await fetchJson(source.url)),
-  });
-}
-
-async function getTradingCalendarEvidence() {
-  const now = Date.now();
-  if (tradingCalendarCache.value && tradingCalendarCache.expiresAt > now) return tradingCalendarCache.value;
-  if (tradingCalendarInFlight) return tradingCalendarInFlight;
-  tradingCalendarInFlight = (async () => {
-    const [sessions, holidays] = await Promise.all([
-      loadTradingCalendarSource("sessions"),
-      loadTradingCalendarSource("holidays"),
-    ]);
-    const warnings = [];
-    for (const [key, result] of Object.entries({ sessions, holidays })) {
-      const source = TRADING_CALENDAR_SOURCES[key];
-      if (result.status === "stale") warnings.push(`${source.label}暫時更新失敗（${result.error}），已沿用最近成功資料。`);
-      else if (result.status === "unavailable") warnings.push(`${source.label}抓取失敗（${result.error}），下一交易日將以其餘官方證據保守判定。`);
-    }
-    const degraded = sessions.status !== "fresh" || holidays.status !== "fresh";
-    const finishedAt = Date.now();
-    const value = {
-      tradingDays: sessions.value?.tradingDays || [],
-      holidayRows: holidays.value?.rows || [],
-      warnings: unique(warnings),
-      degraded,
-      sources: {
-        sessions: { status: sessions.status, fetchedAt: sessions.value?.fetchedAt || null },
-        holidays: { status: holidays.status, fetchedAt: holidays.value?.fetchedAt || null },
-      },
-    };
-    const fullExpiry = Math.min(
-      tradingCalendarSourceCache.sessions.expiresAt || finishedAt + TRADING_CALENDAR_SOURCES.sessions.ttlMs,
-      tradingCalendarSourceCache.holidays.expiresAt || finishedAt + TRADING_CALENDAR_SOURCES.holidays.ttlMs,
-    );
-    tradingCalendarCache = {
-      expiresAt: degraded ? finishedAt + 60 * 1000 : fullExpiry,
-      value,
-    };
-    return value;
-  })().finally(() => {
-    tradingCalendarInFlight = null;
-  });
-  return tradingCalendarInFlight;
-}
-
-// `isScheduledTradingDate` 的判準是「不在休市表裡且不是週末 ＝ 有開盤」，但**沒有人檢查
-// 這份表涵不涵蓋你問的那一天**。證交所的 holidaySchedule 一次只給一個民國年
-// （2026-07-31 實測：27 列全部民國 115，範圍 1150101~1151225，一筆 2027 年的都沒有），
-// 所以進入 2027、證交所還沒換資料集之前，**元旦會被判成交易日**——而且是用
-// `confidence: "official-schedule"` 這個最高信心等級、`degraded: false`、零警語說出來的。
-//
-// 「表裡沒有」有兩種意思：這一天要開盤、或這份表根本沒講到這一年。分不開就會拿後者當前者。
-// 涵蓋範圍直接從資料本身推導，不必另外傳狀態進來。
-// ⚠ `toCompactDate(value = new Date())` 的預設參數是**今天**——傳 undefined 會拿到今天的日期，
-// 不是空字串。所以這裡每個輸入都要先自己擋掉空值，否則「沒有 date 欄位的列」會被算成
-// 「涵蓋今年」，這道檢查就永遠不會觸發（實測：測試第一版就是這樣綠的）。
-function holidayCalendarCoversYear(holidayRows, dateCompact) {
-  if (!dateCompact) return false;
-  const year = String(toCompactDate(dateCompact) || "").slice(0, 4);
-  if (year.length !== 4) return false;
-  return (Array.isArray(holidayRows) ? holidayRows : [])
-    .some((row) => Boolean(row?.date) && String(toCompactDate(row.date) || "").slice(0, 4) === year);
-}
-
-function isScheduledTradingDate(dateText, holidayRows = []) {
-  const day = toCompactDate(dateText);
-  if (!day) return false;
-  const openOverrides = new Set(holidayRows.filter(isCalendarOpenOverride).map((row) => toCompactDate(row.date)));
-  const closures = new Set(holidayRows.filter((row) => !isCalendarOpenOverride(row)).map((row) => toCompactDate(row.date)));
-  const date = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(4, 6)) - 1, Number(day.slice(6, 8))));
-  const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
-  return openOverrides.has(day) || (!weekend && !closures.has(day));
-}
-
-function previousScheduledTradingDate(dateText, holidayRows = []) {
-  let day = toCompactDate(dateText);
-  if (!day) return "";
-  for (let offset = 0; offset < 60; offset += 1) {
-    day = addDaysCompact(day, -1);
-    if (isScheduledTradingDate(day, holidayRows)) return day;
-  }
-  return "";
 }
 
 async function getOfficialObservationEvidence(quote, signalDate, observationDate) {
@@ -6005,11 +4994,6 @@ async function persistFinalObservations(entries) {
 function invalidateVerifyHistoryCacheForTest() {
   verifyHistoryCache = { expiresAt: 0, value: null };
 }
-function resetHistoryCacheForTest() {
-  historyCache.clear();
-  historyInFlight.clear();
-}
-
 async function buildVerificationHistory() {
   const now = Date.now();
   let db = await loadDb();
@@ -8145,7 +7129,7 @@ async function apiTrades({ request, requestUrl, response, auth }) {
       portfolio,
       // 我的成績單（帳本側）與 T+2 交割都只從帳本算、不打上游；開休市表只用已快取的那份。
       scorecard: portfolio.ok ? buildPersonalScorecard(payload, portfolio) : null,
-      settlement: buildSettlementSchedule(payload.records, toTaipeiCompactDate(), tradingCalendarCache.value?.holidayRows || []),
+      settlement: buildSettlementSchedule(payload.records, toTaipeiCompactDate(), cachedHolidayRows()),
       // 官方歸檔裡有、但帳本沒登錄的除權／現增；前端據此提供事後補登。
       missingCorporateActions: await findMissingCorporateActions(payload),
     });
@@ -8220,7 +7204,7 @@ async function apiTrades({ request, requestUrl, response, auth }) {
         ...payload,
         portfolio,
         scorecard: buildPersonalScorecard(payload, portfolio),
-        settlement: buildSettlementSchedule(payload.records, toTaipeiCompactDate(), tradingCalendarCache.value?.holidayRows || []),
+        settlement: buildSettlementSchedule(payload.records, toTaipeiCompactDate(), cachedHolidayRows()),
         instrumentWarnings: canonical.warnings,
         instrumentDataQuality: canonical.dataQuality,
       });
@@ -9172,7 +8156,7 @@ async function runScheduledCloseTasks(deps = {}) {
   }
   const lastRunDay = useModuleState ? lastScheduledRunDay : deps.lastRunDay;
   // 補採前一個排定交易日要靠日曆判斷「前一個」是哪天；日曆沒快取就只用週末規則（連假隔天可能不補，收盤後照常跑今天）。
-  const holidayRows = deps.holidayRows || tradingCalendarCache.value?.holidayRows || [];
+  const holidayRows = deps.holidayRows || cachedHolidayRows();
   // 這一輪實際在採的收盤日：今天，或補採時的前一個排定交易日。reference／DB 階段失敗記在今天。
   let tradeDate = today;
   const loadDbFn = deps.loadDb || loadDb;

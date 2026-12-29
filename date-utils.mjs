@@ -96,3 +96,12 @@ export function addDaysCompact(value, delta) {
   const date = new Date(Date.UTC(Number(text.slice(0, 4)), Number(text.slice(4, 6)) - 1, Number(text.slice(6, 8)) + delta));
   return `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}`;
 }
+
+// 往前推 n 個月的月初（只用來算「要補哪些月份」，不需要是實際交易日）。
+export function compactMonthsBefore(compactDate, months) {
+  const compact = toCompactDate(compactDate) || toTaipeiCompactDate();
+  let year = Number(compact.slice(0, 4));
+  let month = Number(compact.slice(4, 6)) - months;
+  while (month < 1) { month += 12; year -= 1; }
+  return `${year}${String(month).padStart(2, "0")}01`;
+}

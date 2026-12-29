@@ -175,6 +175,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 驗證跨年休市表、撤回公告，以及官方確認空月與查詢失敗的差別
+node --test tests/backend/market-evidence.test.mjs
+
 # 模擬 20 個並行基本面查詢，核對來源載入次數與過期資料標示
 node --test tests/backend/market-runtime.test.mjs
 
