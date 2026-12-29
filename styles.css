@@ -10673,6 +10673,34 @@ button[data-inline-ma][aria-pressed=false] { opacity: .65; text-decoration: line
   flex-wrap: wrap;
   gap: 6px;
 }
+#watchTape {
+  background: #142328;
+  border: 1px solid #396166;
+  border-radius: 10px;
+  padding: 12px;
+  margin: 8px 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+#watchTape header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+#watchTape p, #watchTape small { color: #c3d4db; margin: 6px 0; font-size: 14px; }
+#watchStreamRows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 6px; }
+#watchStreamRows > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 8px; align-items: center; background: #0c171b; border-radius: 6px; padding: 8px; font-variant-numeric: tabular-nums; }
+#watchStreamRows span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#watchStreamRows b { color: #a7f3ed; font-size: 19px; }
+#watchStreamRows small { grid-column: 1 / -1; margin: 0; text-wrap: balance; }
+@media (max-width: 480px) {
+  #watchStreamRows { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  #watchStreamRows small { line-height: 1.4; }
+}
+#watchTape summary { cursor: pointer; padding: 8px 0; color: #a7f3ed; }
+#watchTape button,
 #streamToggle {
   padding: 8px 12px;
   min-height: 40px;

@@ -169,3 +169,37 @@ test("容許的未來報價不會讓觸發時間早於報價時間，否則伺�
   const [record] = alerts()[0].history;
   assert.ok(Date.parse(record.triggeredAt) >= Date.parse(record.quotedAt), JSON.stringify(record));
 });
+
+test("自選量測只保留最近 500 筆有效成交，保留負偏差，關閉後清除", () => {
+  app.evalIn(`
+    state.screen = "watchlist";
+    state.watchList = "1";
+    watchLists[1] = new Set(["2330","0050"]);
+    sourceState.selected = "broker";
+    quoteMonitor = newQuoteMonitor("broker");
+    quoteMonitor.received = Date.now();
+    marketDataController = null;
+    startBrokerTape(true);
+  `);
+  const report = () => JSON.parse(app.evalIn("JSON.stringify(tapeSummary(brokerTape))"));
+  assert.equal(report().exchangeToServerMs.p95, null);
+  send({kind:"ready",code:"2330"});
+  for (let i = 0; i <= 500; i++) {
+    trueNow += 20;
+    const delay = i === 0 ? 1000 : i - 2;
+    const ms = trueNow - 100;
+    send({kind:"trade",code:"2330",time:ms*1000,price:99,size:1,receivedAt:ms+delay});
+  }
+  send({kind:"trade",code:"0050",time:trueNow*1000,price:77,size:1,receivedAt:trueNow});
+  const result = report();
+  assert.equal(result.accepted,501);
+  assert.equal(result.activeSymbols,1);
+  assert.deepEqual(result.exchangeToServerMs,{n:500,p50:248,p95:473,negative:1});
+  assert.equal(result.exchangeToBrowserMs.p95,100);
+  trueNow += 31000;
+  app.evalIn("drawWatchTape(brokerTape)");
+  assert.match(text("watchStreamRows"), /超過 30 秒/);
+  app.evalIn("stopBrokerTape()");
+  assert.equal(text("watchStreamStats"),"");
+  assert.equal(text("watchStreamRows"),"");
+});

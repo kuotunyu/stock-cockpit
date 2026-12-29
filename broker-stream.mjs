@@ -22,16 +22,20 @@ export function tradeTick(message, code, now = Date.now()) {
   return tick && !tradeTimeIssue(tick, now) ? tick : null;
 }
 
-export function streamTrades({ socket, code, response, valid, release }) {
+export function streamTrades({ socket, code, codes = [code], response, valid, release }) {
   let stopped = false;
-  let ready = false;
-  let last = null;
-  let rejected = "";
+  const states = new Map(codes.map(symbol => [symbol, { ready: false, last: null, rejected: "" }]));
+  let confirmed = 0;
   let lastContact = Date.now();
-  const deadline = setTimeout(stop, 12000);
+  const deadline = setTimeout(() => {
+    if (!confirmed) return stop();
+    for (const [symbol, state] of states) {
+      if (!state.ready) send({ kind: "unconfirmed", code: symbol });
+    }
+  }, 12000);
   const heartbeat = setInterval(() => {
     if (!valid() || Date.now() - lastContact > 70000) return stop();
-    if (ready) send({ kind: "heartbeat" });
+    if (confirmed) send({ kind: "heartbeat" });
   }, 10000);
 
   function stop() {
@@ -54,18 +58,6 @@ export function streamTrades({ socket, code, response, valid, release }) {
     if (!response.write("data: " + JSON.stringify(value) + "\n\n")) stop();
   }
 
-  function isRepeat(tick) {
-    return Boolean(last && (tick.time < last.time || tick.serial <= last.serial));
-  }
-
-  // 不能只丟掉：畫面會一直停在等待成交，使用者不知道提醒已經停了。同一原因只送一次。
-  function reportTimeIssue(tick, now) {
-    const issue = tick && !isRepeat(tick) ? tradeTimeIssue(tick, now) : "";
-    if (!issue || issue === "other-day" || issue === rejected) return;
-    rejected = issue;
-    send({ kind: "rejected", code, reason: issue });
-  }
-
   function receive(raw) {
     if (stopped) return;
     let message;
@@ -74,20 +66,32 @@ export function streamTrades({ socket, code, response, valid, release }) {
     lastContact = Date.now();
     if (message.event === "subscribed") {
       const items = Array.isArray(message.data) ? message.data : [message.data];
-      if (!items.some(item => item?.symbol === code && item.channel === "trades")) return;
-      clearTimeout(deadline);
-      ready = true;
-      send({ kind: "ready", code });
+      for (const item of items) {
+        const state = states.get(item?.symbol);
+        if (!state || state.ready || item.channel !== "trades") continue;
+        state.ready = true;
+        if (++confirmed === states.size) clearTimeout(deadline);
+        send({ kind: "ready", code: item.symbol });
+      }
       return;
     }
-    if (!ready) return;
-    const now = Date.now();
-    const tick = tradeTick(message, code, now);
-    if (!tick) return reportTimeIssue(parseTrade(message, code), now);
-    if (isRepeat(tick)) return;
-    rejected = "";
-    last = tick;
-    send(tick);
+    const symbol = message.data?.symbol;
+    const state = states.get(symbol);
+    if (!state?.ready) return;
+    const tick = parseTrade(message, symbol);
+    const last = state.last;
+    if (!tick || (last && (tick.time < last.time || tick.serial <= last.serial))) return;
+    const issue = tradeTimeIssue(tick, lastContact);
+    if (issue) {
+      if (issue !== "other-day" && issue !== state.rejected) {
+        state.rejected = issue;
+        send({ kind: "rejected", code: symbol, reason: issue });
+      }
+      return;
+    }
+    state.rejected = "";
+    state.last = tick;
+    send({ ...tick, receivedAt: lastContact });
   }
 
   response.once("close", stop);
@@ -98,7 +102,7 @@ export function streamTrades({ socket, code, response, valid, release }) {
   async function connect() {
     await socket.connect();
     if (stopped || !valid()) return stop();
-    await socket.subscribe({ channel: "trades", symbol: code });
+    await socket.subscribe(codes.length === 1 ? { channel: "trades", symbol: codes[0] } : { channel: "trades", symbols: codes });
   }
   void connect().catch(stop);
   return stop;

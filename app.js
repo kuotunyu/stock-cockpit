@@ -2725,7 +2725,11 @@ async function syncAlertsToServer() {
     if (!isCurrentAuthScope(scope)) return;
     if (Number.isFinite(Number(payload?.rev))) priceAlertsState.rev = Number(payload.rev);
     if (mutationVersion === alertMutationVersion) {
-      if (Array.isArray(payload?.alerts)) priceAlertsState.alerts = payload.alerts;
+      if (Array.isArray(payload?.alerts)) {
+        const activeIds = new Set(payload.alerts.filter(a => a.active && !a.triggeredAt).map(a => a.id));
+        for (const id of crossSamples.keys()) if (!activeIds.has(id)) crossSamples.delete(id);
+        priceAlertsState.alerts = payload.alerts;
+      }
       // 這是 350ms 防抖後的背景回呼：使用者可能已切到別頁（例如處置看板 Escape 關明細後焦點剛回到卡片），
       // 或正在別的表單打字。裸 render() 會把 active screen 整個重建、焦點掉到 body；背景重繪一律走受保護版本。
       renderLiveDataUpdate();
@@ -2809,6 +2813,7 @@ function removePriceAlert(id) {
   crossSamples.delete(id);
   expandedAlertHistory.delete(id);
   const before = priceAlertsState.alerts.length;
+  crossSamples.delete(id);
   priceAlertsState.alerts = priceAlertsState.alerts.filter((alert) => alert.id !== id);
   if (priceAlertsState.alerts.length !== before) scheduleAlertSync();
 }
@@ -2884,7 +2889,7 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null
   for (const alert of priceAlertsState.alerts) {
     if (!alert.active || alert.triggeredAt) continue;
     if (scope && !scope.has(alert.code)) continue;
-    if (trade ? alert.code !== trade.code : brokerTape?.code === alert.code) continue;
+    if (trade ? alert.code !== trade.code : brokerTape?.entries.has(alert.code)) continue;
     // 行情 loader 會傳入「本輪確實取得即時價」的代號；API 漏回某檔時不可沿用全域舊價誤觸。
     const stock = trade || byCode.get(alert.code);
     if (eligible && !eligible.has(normalizeStockCodeInput(alert.code))) {
@@ -4860,7 +4865,7 @@ function openDetailPanel(trigger = document.activeElement) {
 }
 
 function closeDetailPanel({ viaHistory = false } = {}) {
-  stopBrokerTape();
+  if (!brokerTape?.multi) stopBrokerTape();
   if (!el.detailPanel.classList.contains("is-open")) return;
   if (!viaHistory && history.state?.view === "detail") {
     history.back();
@@ -6386,7 +6391,7 @@ function renderAlertHistory(alert) {
 function alertMonitoringView(alert, now, open) {
   if (!alert.active || alert.triggeredAt) return null;
   const entry = monitorFor(alert);
-  const source = brokerTape?.code === alert.code ? "stream" : getSelectedSource();
+  const source = brokerTape?.entries.has(alert.code) ? "stream" : getSelectedSource();
   const status = Stock1Quotes.monitorStatus(entry, {
     now, open, source, offline: networkOffline, cross: alert.cross, sampled: crossSamples.has(alert.id),
   });
@@ -6650,7 +6655,7 @@ function renderMorePanel() {
         <span class="more-kicker">訊號提醒 · 隔日沖 ${signalCount ? `${signalCount} 檔` : "尚無訊號"}</span>
         <h2 id="alertCenterTitle" tabindex="-1">提醒中心</h2>
       </header>
-      <p>${currentSource === "broker" ? "券商快照需手動更新。逐筆只監看前景單檔。" : "前景約 10 秒查一次，背景最快 30 秒。關閉分頁後停止監看。"}</p>
+      <p>${currentSource === "broker" ? "券商快照需手動更新。前景可開啟個股或自選串流。" : "前景約 10 秒查一次，背景最快 30 秒。關閉分頁後停止監看。"}</p>
       <div class="alert-tests">
         <button type="button" data-test-sound>試聽音效</button>
         ${notificationPermission === "granted" ? '<button type="button" data-test-notification>測試桌面通知</button>' : ""}
@@ -12611,67 +12616,166 @@ function clearTapeSamples(code) {
   }
 }
 
+function watchTapePlan() {
+  const list = watchLists[state.watchList];
+  if (state.screen !== "watchlist" || !list) return null;
+  const alerts = priceAlertsState.alerts.filter(a => a.active && !a.triggeredAt).map(a => a.code);
+  const codes = [...new Set([state.selectedCode, ...alerts, ...list])].filter(c => list.has(c));
+  return { key: state.watchList + ":" + [...list].join(","), codes: codes.slice(0, 8), total: list.size };
+}
+
+function syncWatchTape() {
+  const plan = watchTapePlan();
+  const show = Boolean(plan && authState.user && getSelectedSource() === "broker");
+  if (brokerTape?.multi && (!show || plan.key !== brokerTape.key || !isCurrentAuthScope(brokerTape.scope))) stopBrokerTape();
+  document.getElementById("watchTape").hidden = !show;
+  document.getElementById("streamToggle").disabled = Boolean(brokerTape?.multi);
+  document.getElementById("watchStreamToggle").disabled = Boolean(brokerTape && !brokerTape.multi);
+  if (!show) document.getElementById("watchStreamState").textContent = "";
+  if (show && !brokerTape?.multi) {
+    document.getElementById("watchStreamState").textContent = brokerTape ? "請先停止個股串流"
+      : plan.total ? `將訂閱 ${plan.codes.length} / ${plan.total} 檔 · ${plan.codes.join("、")}` : "請先加入自選股";
+  }
+}
+
+// 匿名、固定空間的樣本窗。跨時鐘差保留負值，不把偏差冒充為零延遲。
+function tapeSummary(tape) {
+  function stats(key) {
+    const values = tape.samples.map(s => s[key]).filter(Number.isFinite).sort((a,b) => a-b);
+    const percentile = p => values[Math.ceil(values.length * p) - 1] ?? null;
+    return { n: values.length, p50: percentile(.5), p95: percentile(.95), negative: values.filter(v => v < 0).length };
+  }
+  return {
+    schema: 1, source: "broker-stream", requested: tape.entries.size,
+    confirmed: [...tape.entries.values()].filter(row => row.ready).length,
+    reconnects: tape.retries, accepted: tape.accepted, clockWarnings: tape.warnings,
+    activeSymbols: [...tape.entries.values()].filter(row => row.count > 0).length,
+    elapsedMs: Math.round(performance.now() - tape.started), windowLimit: 500,
+    exchangeToServerMs: stats("server"), exchangeToBrowserMs: stats("browser"),
+  };
+}
+
+function drawWatchTape(tape) {
+  if (brokerTape !== tape || !tape.multi) return;
+  const now = marketNow();
+  clearTimeout(tape.expiry);
+  const waits = [...tape.entries.values()].filter(row => row.last && !row.issue)
+    .map(row => row.last + Stock1Quotes.TRADE_MAX_AGE_MS + 1 - now).filter(ms => ms > 0);
+  if (waits.length) tape.expiry = setTimeout(() => drawWatchTape(tape), Math.min(...waits));
+  const report = tapeSummary(tape);
+  const host = document.getElementById("watchStreamRows");
+  for (const [code, row] of tape.entries) {
+    if (!row.node) {
+      row.node = document.createElement("div");
+      row.node.innerHTML = "<span></span><b></b><small></small>";
+      row.node.firstElementChild.textContent = code + " " + row.name;
+      row.node.firstElementChild.title = row.node.firstElementChild.textContent;
+      host.append(row.node);
+    }
+    const stale = row.last && now - row.last > Stock1Quotes.TRADE_MAX_AGE_MS;
+    row.node.children[1].textContent = row.price && !row.issue && !stale ? formatQuotePrice(row.price) : "—";
+    row.node.lastElementChild.textContent = row.issue || (stale ? "超過 30 秒無新成交" : row.last
+      ? new Date(row.last + 28800000).toISOString().slice(11,23) + " · 單量 " + formatNumber(row.size)
+      : row.ready ? "已訂閱 · 等待成交" : "等待確認");
+  }
+  if (tape.feed) document.getElementById("watchStreamState").textContent =
+    `已確認 ${report.confirmed} / ${report.requested} 檔 · 清單共 ${tape.total} 檔`;
+  const label = v => v.n ? `${v.p50} / ${v.p95} ms（${v.n} 筆）` : "尚無樣本";
+  document.getElementById("watchStreamStats").textContent =
+    `有成交 ${report.activeSymbols} 檔 · 有效 ${report.accepted} 筆 · 重試 ${report.reconnects} 次 · 時間警示 ${report.clockWarnings} 次。最近 500 筆 P50 / P95，主機 ${label(report.exchangeToServerMs)}，瀏覽器 ${label(report.exchangeToBrowserMs)}。`;
+}
+
+function scheduleWatchTape(tape) {
+  if (!tape.multi || tape.paint) return;
+  tape.paint = setTimeout(() => {
+    tape.paint = null;
+    drawWatchTape(tape);
+  }, 250);
+}
+
+function resetTapeRows(tape, reason) {
+  for (const [code, row] of tape.entries) {
+    clearTapeSamples(code);
+    if (reason && !networkOffline) pauseMonitoring(reason, code);
+    Object.assign(row, { ready: false, last: 0, issue: reason, price: null });
+  }
+  if (tape.multi) drawWatchTape(tape);
+  else document.getElementById("streamTrade").hidden = true;
+}
+
 function stopBrokerTape(reason = "") {
-  if (!brokerTape) return;
   const tape = brokerTape;
+  if (!tape) return;
   brokerTape = null;
   clearTimeout(tape.timer);
+  clearTimeout(tape.paint);
+  clearTimeout(tape.expiry);
   tape.feed?.close();
-  clearTapeSamples(tape.code);
-  if (!networkOffline) pauseMonitoring("逐筆已停止，快照需手動更新", tape.code);
-  document.getElementById("streamTrade").hidden = true;
+  resetTapeRows(tape, "逐筆已停止，快照需手動更新");
+  document.getElementById("watchStreamRows").replaceChildren();
+  document.getElementById("watchStreamReport").hidden = true;
+  document.getElementById("watchStreamStats").textContent = "";
+  document.getElementById("watchStreamToggle").textContent = "開啟自選串流";
   document.getElementById("streamToggle").textContent = "開啟串流";
-  document.getElementById("streamState").textContent = reason || "已停止，提醒改由手動更新判斷";
+  syncBrokerTape(getSelectedStock());
+  document.getElementById(tape.multi ? "watchStreamState" : "streamState").textContent =
+    reason || "已停止，提醒改由手動更新判斷";
 }
 
 function syncBrokerTape(stock) {
+  syncWatchTape();
   const host = document.getElementById("brokerTape");
   const show = Boolean(stock && authState.user && getSelectedSource() === "broker");
-  if (brokerTape && (!show || stock.code !== brokerTape.code || !isCurrentAuthScope(brokerTape.scope))) stopBrokerTape();
-  host.hidden = !show;
+  if (brokerTape && !brokerTape.multi && (!show || stock.code !== brokerTape.code || !isCurrentAuthScope(brokerTape.scope))) stopBrokerTape();
+  host.hidden = !show || Boolean(brokerTape?.multi);
   if (!show || host.dataset.code !== stock.code) {
     host.dataset.code = show ? stock.code : "";
     document.getElementById("streamState").textContent = show ? "僅限前景，切換個股會停止" : "";
   }
 }
 
-function startBrokerTape() {
+function startBrokerTape(multi = false) {
   const stock = getSelectedStock();
-  const status = document.getElementById("streamState");
-  if (!authState.user || getSelectedSource() !== "broker" || !stock || document.hidden || brokerTape) return;
+  const status = document.getElementById(multi ? "watchStreamState" : "streamState");
+  if (!authState.user || getSelectedSource() !== "broker" || (!multi && !stock) || document.hidden || brokerTape) return;
+  const plan = multi ? watchTapePlan() : { codes: [stock.code] };
+  if (!plan?.codes.length) return;
   if (networkOffline || !window.EventSource) { status.textContent = "目前無法連線，請檢查網路或瀏覽器"; return; }
   if (marketDataController || quoteMonitor.source !== "broker" || !quoteMonitor.received) {
     status.textContent = "請先完成券商行情重新整理";
     return;
   }
-  const code = stock.code;
-  const tape = { code, scope: captureAuthScope(), retries: 0, last: 0 };
+  const entries = new Map(plan.codes.map(code => {
+    const item = stocks.find(s => s.code === code);
+    return [code, { name: item?.name || "", dividend: item?.dividend }];
+  }));
+  const tape = { ...plan, listId: state.watchList, code: stock?.code, multi, entries, scope: captureAuthScope(), retries: 0,
+    samples: [], accepted: 0, warnings: 0, started: performance.now() };
   brokerTape = tape;
-  // 開始逐筆後不沿用快照的健康狀態。重連前的缺口保留到下一筆成交。
   for (const alert of priceAlertsState.alerts) {
-    if (alert.code === code && monitorFor(alert)?.last?.source === "broker") alertMonitoring.delete(alert.id);
+    if (entries.has(alert.code) && monitorFor(alert)?.last?.source === "broker") alertMonitoring.delete(alert.id);
   }
-  document.getElementById("streamToggle").textContent = "停止串流";
+  document.getElementById(multi ? "watchStreamToggle" : "streamToggle").textContent = "停止串流";
+  document.getElementById("watchStreamReport").hidden = !multi;
+  syncBrokerTape(stock);
   const current = () => brokerTape === tape && isCurrentAuthScope(tape.scope) && !document.hidden
-    && !networkOffline && getSelectedSource() === "broker" && getSelectedStock()?.code === code;
+    && !networkOffline && getSelectedSource() === "broker"
+    && (multi ? state.screen === "watchlist" && state.watchList === tape.listId : getSelectedStock()?.code === tape.code);
   function connect() {
     if (brokerTape !== tape) return;
     if (!current()) return stopBrokerTape();
-    clearTapeSamples(code);
-    status.textContent = "正在訂閱 " + code + "…";
+    resetTapeRows(tape, "");
+    status.textContent = "正在訂閱 " + plan.codes.join("、") + "…";
     let feed;
-    try { feed = new window.EventSource("/api/broker/stream?code=" + encodeURIComponent(code)); }
+    try { feed = new window.EventSource("/api/broker/stream?code=" + plan.codes.map(encodeURIComponent).join("&code=")); }
     catch { return stopBrokerTape("無法開啟，請重新整理券商行情"); }
     tape.feed = feed;
-    let ready = false;
     const fail = () => {
       if (brokerTape !== tape || feed !== tape.feed) return;
       clearTimeout(tape.timer);
       tape.feed = null;
       feed.close();
-      clearTapeSamples(code);
-      pauseMonitoring("逐筆連線中斷", code);
-      document.getElementById("streamTrade").hidden = true;
+      resetTapeRows(tape, "逐筆連線中斷");
       if (!current() || tape.retries >= 3) return stopBrokerTape("串流中斷，請關閉其他訂閱並重新整理券商行情");
       const seconds = 6 * 2 ** tape.retries++;
       status.textContent = "串流中斷，" + seconds + " 秒後重試 · 穿越重新取樣";
@@ -12681,15 +12785,6 @@ function startBrokerTape() {
       clearTimeout(tape.timer);
       tape.timer = setTimeout(fail, 25000);
     };
-    // 連線正常但時間對不上，必須和「沒有新成交」分開顯示。
-    const pause = slowClock => {
-      arm();
-      tape.blocked = true;
-      pauseMonitoring(slowClock || "逐筆超過 30 秒", code);
-      clearTapeSamples(code);
-      status.textContent = slowClock ? slowClock + "，提醒暫停 · 請校正電腦時鐘"
-        : "收到的成交已落後超過 30 秒，不用於提醒 · 請確認時鐘與連線";
-    };
     arm();
     feed.onerror = fail;
     feed.onmessage = event => {
@@ -12697,41 +12792,86 @@ function startBrokerTape() {
       if (!current()) return stopBrokerTape();
       let msg;
       try { msg = JSON.parse(event.data); } catch { return fail(); }
-      if (msg?.kind === "heartbeat" && ready) {
+      if (msg?.kind === "heartbeat") {
         arm();
-        if (!tape.blocked && tape.last && marketNow() - tape.last > Stock1Quotes.TRADE_MAX_AGE_MS) status.textContent = "已訂閱 · 超過 30 秒無新成交";
+        if (multi) scheduleWatchTape(tape);
+        else {
+          const row = entries.get(tape.code);
+          if (!row.issue && row.last && marketNow() - row.last > Stock1Quotes.TRADE_MAX_AGE_MS) {
+            status.textContent = "已訂閱 · 超過 30 秒無新成交";
+            document.getElementById("streamTrade").hidden = true;
+          }
+        }
         return;
       }
-      if (!msg || msg.code !== code) return fail();
+      const code = msg?.code;
+      const row = entries.get(code);
+      if (!row) return fail();
+      const pause = reason => {
+        arm();
+        row.issue = reason;
+        pauseMonitoring(reason, code);
+        clearTapeSamples(code);
+        if (multi) scheduleWatchTape(tape);
+        else {
+          status.textContent = reason + (row.last ? " · 保留上次有效成交" : "");
+        }
+      };
       if (msg.kind === "ready") {
-        ready = true;
+        row.ready = true;
+        row.issue = "";
         arm();
-        status.textContent = "已訂閱 " + code + " · 等待新成交";
+        if (multi) scheduleWatchTape(tape);
+        else status.textContent = "已訂閱 " + code + " · 等待新成交";
         return;
       }
-      if (msg.kind === "rejected" && ready) {
-        return pause(msg.reason === "late" ? "" : "主機時鐘偏慢");
+      if (msg.kind === "unconfirmed" && !row.ready) return pause("訂閱未確認，提醒暫停");
+      if (!row.ready) return;
+      if (msg.kind === "rejected") {
+        tape.warnings++;
+        return pause(msg.reason === "late" ? "成交落後超過 30 秒，提醒暫停" : "主機時鐘偏慢，提醒暫停");
       }
-      if (!ready || msg.kind !== "trade" || !Number.isSafeInteger(msg.time) || !Number.isFinite(msg.price) || msg.price <= 0) return;
+      if (msg.kind !== "trade" || !Number.isSafeInteger(msg.time) || !Number.isFinite(msg.price) || msg.price <= 0) return;
       const ms = Math.floor(msg.time / 1000);
       const now = marketNow();
-      if (ms < tape.last || getTaiwanClockParts(new Date(ms)).isoDate !== getTaiwanClockParts(new Date(now)).isoDate) return;
+      if (ms < row.last || getTaiwanClockParts(new Date(ms)).isoDate !== getTaiwanClockParts(new Date(now)).isoDate) return;
       const issue = Stock1Quotes.timeIssue(ms, now, Stock1Quotes.TRADE_MAX_AGE_MS);
-      if (issue) return pause(issue === "ahead" ? "成交時間比裝置時鐘快" : "");
+      if (issue) {
+        tape.warnings++;
+        return pause(issue === "ahead" ? "成交時間比裝置時鐘快，提醒暫停" : "成交落後超過 30 秒，提醒暫停");
+      }
       arm();
-      tape.last = ms;
-      tape.blocked = false;
-      status.textContent = code + " · 串流中，依成交判斷提醒";
-      document.getElementById("streamTrade").hidden = false;
-      document.getElementById("streamPrice").textContent = formatQuotePrice(msg.price);
-      document.getElementById("streamTime").textContent = new Date(ms + 28800000).toISOString().slice(11, 23) + " · 單量 " + formatNumber(msg.size);
-      const trade = { code, name: stock.name, price: msg.price, asOf: new Date(ms).toISOString(),
-        sourceKind: "broker-realtime", priceOrigin: "broker-stream", source: "富邦逐筆", dividend: stock.dividend };
+      Object.assign(row, { last: ms, issue: "", price: msg.price, size: msg.size });
+      if (multi) {
+        row.count = (row.count || 0) + 1;
+        tape.samples[tape.accepted++ % 500] = { server: msg.receivedAt - ms, browser: now - ms };
+        scheduleWatchTape(tape);
+      } else {
+        status.textContent = code + " · 串流中，依成交判斷提醒";
+        document.getElementById("streamTrade").hidden = false;
+        document.getElementById("streamPrice").textContent = formatQuotePrice(msg.price);
+        document.getElementById("streamTime").textContent = new Date(ms + 28800000).toISOString().slice(11, 23) + " · 單量 " + formatNumber(msg.size);
+      }
+      const trade = { code, name: row.name, price: msg.price, asOf: new Date(ms).toISOString(),
+        sourceKind: "broker-realtime", priceOrigin: "broker-stream", source: "富邦逐筆", dividend: row.dividend };
       if (checkPriceAlerts(null, { renderNow: false, trade })) renderLiveDataUpdate();
     };
   }
   connect();
 }
+
+document.getElementById("watchStreamDownload").addEventListener("click", () => {
+  if (!brokerTape?.multi) return;
+  const anchor = document.createElement("a");
+  anchor.href = URL.createObjectURL(new Blob([JSON.stringify(tapeSummary(brokerTape), null, 2)], { type: "application/json" }));
+  anchor.download = "stream-summary.json";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+});
+document.getElementById("watchStreamToggle").addEventListener("click", () => {
+  if (brokerTape?.multi) stopBrokerTape();
+  else startBrokerTape(true);
+});
 
 document.getElementById("streamToggle").addEventListener("click", () => {
   if (brokerTape) stopBrokerTape();
@@ -16339,7 +16479,7 @@ function renderQuoteHealth() {
     monitor.progress ? "已收到的批次先更新。下方統計沿用上一輪，全部回應後更新。" :
     monitor.failures ? "請檢查網路和本機服務。畫面可能保留上次價格。" :
     monitor.failedCount ? `本輪查詢失敗 ${monitor.failedCount} 檔，保留舊價並暫停該批提醒。其餘股票已分別更新。` :
-    source === "broker" ? "券商快照手動查詢，逐筆成交另見個股明細。" :
+    source === "broker" ? "券商快照手動查詢，逐筆成交另見個股明細與自選股。" :
     open ? "盤中前景約每 10 秒查詢。滿 30 秒沒有新回應會提示。" : "非盤中暫停自動查詢個股。");
   document.getElementById("qhRetry").disabled = networkOffline || monitor.pending !== null || loginGateLocked();
 }

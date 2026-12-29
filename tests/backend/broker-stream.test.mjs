@@ -87,5 +87,43 @@ test("行情入口要求登入、同源與已建立的本人券商連線", async
   assert.equal((await srv.raw(url, { headers })).status, 401);
   assert.equal((await srv.api(url, { headers: { ...headers, origin: "https://example.org" } })).status, 403);
   assert.equal((await srv.api(url + ",2317", { headers })).status, 400);
+  for (const suffix of ["&code=2330", "&code=", "&code=abc", Array.from({length:8},(_,i) => "&code=100"+i).join("")]) {
+    assert.equal((await srv.api(url+suffix, { headers })).status, 400);
+  }
+  assert.equal((await srv.api(url + "&code=0050", { headers })).status, 409);
   assert.equal((await srv.api(url, { headers })).status, 409);
+});
+
+test("部分確認逾時保留健康訂閱，晚到確認可恢復，序號與時鐘拒絕逐檔隔離", async t => {
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  const now = Date.parse("2026-09-07T10:00:00+08:00");
+  t.mock.method(Date, "now", () => now);
+  const frames = [];
+  const socket = new EventEmitter(), response = new EventEmitter();
+  response.write = line => frames.push(JSON.parse(line.slice(6)));
+  response.end = socket.connect = socket.disconnect = () => {};
+  socket.subscribe = params => { socket.params = params; };
+  const codes = [code,"0050"];
+  t.after(streamTrades({socket,response,codes,valid:()=>true,release(){}}));
+  await Promise.resolve();
+  assert.deepEqual(socket.params,{channel:"trades",symbols:codes});
+  const emit = value => socket.emit("message",JSON.stringify(value));
+  const confirm = symbol => emit({event:"subscribed",data:{channel:"trades",symbol}});
+  confirm(code);
+  confirm(code);
+  confirm("9999");
+  emit(message({symbol:"0050"},now));
+  t.mock.timers.tick(12000);
+  assert.deepEqual(frames.map(x=>x.kind),["ready","heartbeat","unconfirmed"]);
+  assert.equal(frames.at(-1).code,"0050");
+  emit(message({},now));
+  confirm("0050");
+  for (const symbol of codes) {
+    emit(message({symbol,serial:2},now+5000));
+    emit(message({symbol,serial:3},now+5000));
+    emit(message({symbol,serial:2},now));
+    emit(message({symbol,serial:2},now));
+  }
+  assert.deepEqual(frames.filter(x=>x.kind==="trade").map(x=>x.code),[code,code,"0050"]);
+  assert.deepEqual(frames.filter(x=>x.kind==="rejected").map(x=>x.code),codes);
 });

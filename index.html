@@ -196,6 +196,18 @@
             </button>
           </div>
           <div class="holdings-panel" id="holdingsPanel" hidden></div>
+          <section id="watchTape" hidden aria-label="自選股逐筆成交">
+            <header><strong>富邦逐筆</strong><button id="watchStreamToggle" type="button">開啟自選串流</button></header>
+            <p id="watchStreamState" role="status"></p>
+            <div id="watchStreamRows"></div>
+            <details id="watchStreamReport" hidden>
+              <summary>本次連線量測</summary>
+              <p id="watchStreamStats"></p>
+              <p>從成交到主機及瀏覽器收到的時間差，含時鐘偏差。只計有效成交，未含繪圖時間。樣本僅留在本分頁。</p>
+              <button type="button" id="watchStreamDownload">下載匿名摘要</button>
+            </details>
+            <small>前景最多 8 檔，優先選取中的股票及啟用提醒的股票。切換頁面或更動清單會停止。下方行情與庫存仍用手動快照。</small>
+          </section>
           <div class="watch-brief" id="watchBrief"></div>
           <div class="watch-manage-bar" id="watchManageBar" hidden>
             <span id="watchManageSummary">選取要移除的股票</span>

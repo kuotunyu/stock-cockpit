@@ -6,11 +6,11 @@ export function createBrokerFeed({ readyClient, sessionActive, requestPublicOrig
   return function apiBrokerStream({ request, requestUrl, response, auth }) {
     const origin = request.headers.origin;
     const site = request.headers["sec-fetch-site"];
-    const code = requestUrl.searchParams.get("code") || "";
+    const codes = requestUrl.searchParams.getAll("code");
     const reject = (status, error) => jsonResponse(response, status, { ok: false, error });
     if (request.headers.accept !== "text/event-stream" || (site && site !== "same-origin")
         || (origin && origin !== requestPublicOrigin(request))) return reject(403, "僅限本站行情串流");
-    if (!SECURITY_CODE_PATTERN.test(code)) return reject(400, "股票代號格式錯誤");
+    if (!codes.length || codes.length > 8 || new Set(codes).size !== codes.length || codes.some(code => !SECURITY_CODE_PATTERN.test(code))) return reject(400, "股票代號格式錯誤");
     const id = auth.user.id;
     const cached = readyClient(id);
     const valid = () => Boolean(cached && cached === readyClient(id) && sessionActive(id, auth.session.id, clock()));
@@ -34,7 +34,7 @@ export function createBrokerFeed({ readyClient, sessionActive, requestPublicOrig
     });
     response.flushHeaders();
     cached.streamSession = auth.session.id;
-    cached.stopStream = streamTrades({ socket, code, response, valid,
+    cached.stopStream = streamTrades({ socket, codes, response, valid,
       release: () => { cached.stopStream = null; cached.streamSession = null; },
     });
   };

@@ -4,7 +4,7 @@
 
 ![首檔提醒與整輪耗時對照，逐批提交讓提醒先完成，整輪仍需約 200 毫秒。](assets/quote-incremental.svg)
 
-[原始實驗](quote-batch.md) · [實作](../app.js#L6773) · [跨批與換帳號測試](../tests/frontend/quote-batches.test.mjs) · [故障瀏覽器測試](../tests/browser/quote-batches.test.mjs)
+[原始實驗](quote-batch.md) · [實作](../app.js#L6778) · [跨批與換帳號測試](../tests/frontend/quote-batches.test.mjs) · [故障瀏覽器測試](../tests/browser/quote-batches.test.mjs)
 
 ## 哪一批先完成，哪一批先提交
 
