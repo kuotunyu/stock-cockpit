@@ -152,6 +152,9 @@ async function capture(mobile) {
     await page.click("#marketPulse summary");
   }
   if (mobile) {
+    await nav("strategy");
+    await page.locator(".radar-row").first().waitFor();
+    await shot("mobile-strategy");
     await nav("more");
     await page.click("[data-go-screen=screener]");
     await capturePulse();
@@ -230,7 +233,7 @@ try {
   await capture(false);
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
-  assert.equal(gallery.size, 18);
+  assert.equal(gallery.size, 19);
   for (const [name, png] of gallery) {
     if (process.argv.includes("--alerts-only") && name !== "mobile-alerts") continue;
     await writeFile(join("docs/assets", name + ".png"), png);

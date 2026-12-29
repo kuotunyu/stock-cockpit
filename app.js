@@ -1298,7 +1298,7 @@ function renderReadableScoreExplainer(groupKey) {
 
 function getOvernightTopPick(groupKey) {
   const picks = overnightState.groups?.[groupKey] || [];
-  return picks[0] || null;
+  return picks.find(p => state.showSurveillance || !p.surveillance) || null;
 }
 
 function getDataTrustTone() {
@@ -1371,11 +1371,14 @@ function renderFocusPickCard(groupKey, pick) {
     return `
       <article class="today-focus-card is-empty">
         <span>${escapeHtml(meta.title)}</span>
-        <strong>目前沒有符合</strong>
+        <strong>${overnightState.groups?.[groupKey]?.length ? "已依設定隱藏" : "目前沒有符合"}</strong>
         <p>${escapeHtml(meta.hint)}</p>
       </article>
     `;
   }
+  const score = finiteNumberOrNull(pick.score);
+  const risks = [pick.fillRisk === "limit-up-locked" && "漲停鎖死", pick.surveillance && "注意／處置",
+    groupKey === "volumeDanger" && "過熱觀察", ...(pick.riskTags || [])].filter(Boolean);
   const reason = (pick.reasons || []).slice(0, 2).join("、") || meta.hint;
   return `
     <button class="today-focus-card" ${overnightPickAttributes(pick, groupKey)} type="button">
@@ -1383,6 +1386,10 @@ function renderFocusPickCard(groupKey, pick) {
       <strong><span class="focus-pick-name">${escapeHtml(pick.name)}</span><em class="${toneFromNet(pick.changePct)}">${formatSignedPercent(pick.changePct)}</em></strong>
       <p>${escapeHtml(reason)}</p>
       <small>${escapeHtml(pick.code)} / 分數 ${escapeHtml(String(pick.score ?? "--"))}</small>
+      <span class="focus-evidence">
+        ${score === null ? "" : `<meter aria-label="條件分數" min="0" max="100" value="${Math.min(100,Math.max(0,score))}"></meter>`}
+        <span class="${risks.length ? "has-risk" : ""}">${risks.length ? escapeHtml(risks.slice(0,2).join(" · ")) + (risks.length > 2 ? " +" + (risks.length-2) : "") : "未標記風險"}</span>
+      </span>
     </button>
   `;
 }
@@ -1398,9 +1405,10 @@ function renderTodayFocusPanel() {
       <header>
         <div>
           <span>${escapeHtml(signalLabel)} 訊號重點</span>
-          <strong>先看清單，再看風險</strong>
+          <strong class="focus-original">先看清單，再看風險</strong><strong class="focus-modern">隔日訊號比較</strong>
         </div>
-        <p>三組清單、自選股狀態與行情來源狀態，先集中看這裡。</p>
+        <p class="focus-original">三組清單、自選股狀態與行情來源狀態，先集中看這裡。</p>
+        <p class="focus-modern">各組第一檔 · 分數代表條件符合度，非勝率。爆量高危反映風險。</p>
       </header>
       <div class="today-focus-grid">
         ${renderFocusPickCard("strongContinuation", getOvernightTopPick("strongContinuation"))}
@@ -8054,16 +8062,16 @@ async function loadStrategyBoard({ notify = false, refresh = false } = {}) {
 
 function renderSwingCard(pick) {
   const changeTone = toneFromNet(pick.changePct);
-  const rr = Number(pick.plan?.rr);
+  const rr = finiteNumberOrNull(pick.plan?.rr);
   const rrTone = !Number.isFinite(rr) ? "rr-na" : rr >= 2 ? "rr-high" : rr >= 1 ? "rr-mid" : "rr-low";
   const score = Math.round(Number(pick.score) || 0);
   const scoreTier = score >= 80 ? "is-high" : score >= 65 ? "is-mid" : "is-base";
   const warns = (pick.scenario?.warns || [])
     .map((warn) => `<span class="swing-warn">${warn}</span>`)
     .join("");
-  const entry = Number(pick.plan?.entry);
-  const stop = Number(pick.plan?.structuralStop);
-  const target = Number(pick.plan?.target);
+  const entry = positivePriceOrNull(pick.plan?.entry) ?? NaN;
+  const stop = positivePriceOrNull(pick.plan?.structuralStop) ?? NaN;
+  const target = positivePriceOrNull(pick.plan?.target) ?? NaN;
   const risk = Math.max(0, entry - stop);
   const reward = Math.max(0, target - entry);
   const riskRewardBar = risk > 0 && reward > 0
@@ -8094,7 +8102,7 @@ function renderSwingCard(pick) {
   // 強勢續攻的停損在更下方（月線），5 日線遠在停損之上，回測 5 日線才是風險更小、盈虧比更好的買點。
   const scenarioKey = pick.scenario?.key;
   const closePrice = Number(pick.price);
-  const structStop = Number(pick.plan?.structuralStop);
+  const structStop = stop;
   const ma5 = Number(pick.indicators?.ma5);
   let entryTipBody;
   if (
@@ -8126,7 +8134,7 @@ function renderSwingCard(pick) {
   // 「划不划算」要用**淨**盈虧比判斷（門檻也是套在淨值上）。用毛值講「相當划算」會在
   // 高風險設定上失準：毛 2.0 但停損很近時，扣掉來回成本後可能只剩 1.3。
   // 兩個數字都顯示，讓使用者看得出成本吃掉多少。
-  const rrNet = Number(pick.plan?.rrNet);
+  const rrNet = finiteNumberOrNull(pick.plan?.rrNet);
   if (Number.isFinite(rr)) {
     const shown = Number.isFinite(rrNet) ? `盈虧比 ${rr.toFixed(1)}（淨 ${rrNet.toFixed(1)}）` : `盈虧比 ${rr.toFixed(1)}`;
     const judged = Number.isFinite(rrNet) ? rrNet : rr;
@@ -8435,8 +8443,15 @@ function renderSwingVerifyPanel() {
       if (measured) {
         const metric = s.metricCoverage?.netProfitRate;
         const rate = s.netProfitRate == null ? `累積中 ${metric?.validCount || 0}/${s.winRateMinSamples || 20}` : `${formatNumber(s.netProfitRate, 1)}%`;
-        return `<div class="sv-chip"><div class="sv-chip-top"><strong>${escapeHtml(swingScenarioName(s.scenario))}</strong>
+        const valid = finiteNumberOrNull(metric?.validCount);
+        const threshold = positivePriceOrNull(s.winRateMinSamples) ?? 20;
+        const evidence = valid !== null && valid >= 0 ? `<span class="sv-evidence">
+          <span>有效 ${valid} 筆 · 門檻 ${threshold} 筆</span>
+          <progress aria-label="有效樣本累積至門檻" max="${threshold}" value="${Math.min(valid,threshold)}"></progress>
+        </span>` : "";
+        return `<div class="sv-chip${s.scenario === strategyState.scenario ? " is-compared" : ""}"><div class="sv-chip-top"><strong>${escapeHtml(swingScenarioName(s.scenario))}</strong>
           <span class="sv-rate"><small>淨獲利率</small> ${rate}</span></div>
+          ${evidence}
           <small>成熟 ${s.matureCount || 0}・未成熟 ${s.immatureCount || 0}・未知 ${s.unknownCount || 0}；達標率 ${s.targetHitRate == null ? '--' : `${formatNumber(s.targetHitRate,1)}%`}；已估值 ${s.continuousResolved || 0}（達標 ${s.wins || 0}・停損 ${s.losses || 0}・超時 ${s.expired || 0}）・待補 ${s.pending || 0}</small>
           <small>${data.cohort?.headline?.identity?.returnBasis === 'cash-holding-return' ? '含息持有平均淨報酬' : '歷史平均淨報酬'} ${formatSignedPercent(s.avgResultPctNet)}・${verificationMetricNote(s.metricCoverage?.avgResultPctNet)}</small>
           ${s.holdingCoverage ? `<small>${holdingCoverageText(s.holdingCoverage)}</small>` : ''}
@@ -8511,7 +8526,88 @@ function renderSwingVerifyPanel() {
   `;
 }
 
+// 比較表僅重排畫面可見候選，保留正式榜單順序與原始計畫。
+const radarCompare = document.getElementById("radarCompare");
+let radarOrder = "rank";
+let lastRadarMarkup = "";
+
+function radarRows(picks, order) {
+  const rows = picks.filter(p => state.showSurveillance || !p.surveillance);
+  if (order === "net") rows.sort((a,b) => {
+    const left = finiteNumberOrNull(a.plan?.rrNet);
+    const right = finiteNumberOrNull(b.plan?.rrNet);
+    if (left === null || right === null) return Number(left === null) - Number(right === null);
+    return right - left;
+  });
+  return rows.slice(0,5);
+}
+
+function radarRow(pick) {
+  const plan = pick.plan || {};
+  const net = finiteNumberOrNull(plan.rrNet);
+  const [stop,entry,target] = [plan.structuralStop,plan.entry,plan.target].map(positivePriceOrNull);
+  const valid = stop !== null && entry !== null && target !== null && stop < entry && entry < target;
+  const marker = valid ? 100 * (entry - stop) / (target - stop) : null;
+  const price = n => n === null ? "—" : formatQuotePrice(n);
+  const flags = [pick.fillRisk === "limit-up-locked" && "漲停鎖死", pick.surveillance && "注意／處置",
+    Number.isFinite(plan.nearestResistance) && "前有壓力", ...(pick.scenario?.warns || [])].filter(Boolean);
+  return `<button class="radar-row" type="button" data-plan-jump="${escapeHtml(pick.code)}">
+    <span class="radar-id">${escapeHtml(pick.name)}<small>${escapeHtml(pick.code)}</small></span>
+    <span class="radar-levels">
+      <span><small>結構停損</small>${price(stop)}</span><span><small>進場</small>${price(entry)}</span><span><small>目標</small>${price(target)}</span>
+      ${valid ? `<i aria-hidden="true" style="--entry:${marker}%"></i>` : ""}
+    </span>
+    <span class="radar-net"><small>淨盈虧比</small>${net === null ? "—" : net.toFixed(2)}</span>
+    ${flags.length ? `<span class="radar-flags">${escapeHtml(flags.join(" · "))}</span>` : ""}
+  </button>`;
+}
+
+function renderRadarCompare() {
+  const { loaded, loading, error, picks, warnings } = strategyState;
+  const rows = loaded && !loading && !error ? radarRows(picks, radarOrder) : [];
+  radarCompare.hidden = !rows.length;
+  if (!rows.length) {
+    lastRadarMarkup = "";
+    radarCompare.replaceChildren();
+    return;
+  }
+  const warning = (warnings || []).filter(Boolean);
+  const markup = `<header><strong>計畫比較 · ${rows.length} 檔</strong>
+    <div role="group" aria-label="比較順序"><button type="button" data-radar-order="rank" aria-pressed="${radarOrder === "rank"}">榜單順序</button>
+    <button type="button" data-radar-order="net" aria-pressed="${radarOrder === "net"}">淨盈虧比</button></div></header>
+    ${warning.length ? `<p class="radar-flags">資料可能不完整 · ${escapeHtml(warning[0])}</p>` : ""}
+    ${rows.map(radarRow).join("")}
+    <p>最多列 5 檔，點列查看入選條件。色帶按價差比例繪製，淨盈虧比已扣模型交易成本。</p>`;
+  if (lastRadarMarkup !== markup) {
+    radarCompare.innerHTML = markup;
+    lastRadarMarkup = markup;
+  }
+}
+
+radarCompare.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.radarOrder) {
+    radarOrder = button.dataset.radarOrder;
+    renderRadarCompare();
+    radarCompare.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+    return;
+  }
+  const card = [...el.strategyBoard.querySelectorAll(".swing-card")].find(n => n.dataset.swingCode === button.dataset.planJump);
+  if (!card) return;
+  const why = card.querySelector(".swing-why");
+  why.open = true;
+  const summary = why.querySelector("summary");
+  if (summary.getClientRects().length) summary.focus({preventScroll:true});
+  else {
+    card.tabIndex = -1;
+    card.focus({preventScroll:true});
+  }
+  why.scrollIntoView({block:"center"});
+});
+
 function renderStrategyBoard() {
+  renderRadarCompare();
   // 場景勝率面板：進到策略雷達頁才 lazy 載入（10 分鐘內不重抓）。
   if (state.screen === "strategy") {
     loadSwingVerify();

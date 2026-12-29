@@ -27,6 +27,8 @@
 
 在「盤中選股」展開「看排行」，比較觀察池內的漲跌分布與產業強弱，點排行就能查個股。手機從「更多」進入。[桌面總覽](docs/assets/screen-pulse.png) · [手機排行](docs/assets/mobile-pulse.png) · [統計口徑](docs/appearance.md#盤中選股)
 
+隔日沖可對照三組訊號的入選條件和風險。策略雷達可按淨盈虧比比較計畫，點一列就能查看入選理由。[手機隔日沖](docs/assets/mobile-overview.png) · [桌面策略雷達](docs/assets/screen-strategy.png) · [手機計畫比較](docs/assets/mobile-strategy.png)
+
 **兩個可重現的效能實驗**　以下時間取第 95 百分位（p95），反映較慢的那批操作。
 
 - [1,000 檔同時改價](#一千檔同時改價)　排名固定時，畫面更新 p95 從 **339.2 降至 193.7 ms**。排名反轉時，結果反而慢了 26.9 ms。

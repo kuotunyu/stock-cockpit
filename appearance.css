@@ -1408,3 +1408,90 @@
     & .strategy-info { padding-inline: 8px; }
   }
 }
+
+/* UI-06 隔日訊號與波段計畫 */
+.today-focus-panel .focus-modern, .today-focus-card .focus-evidence, #radarCompare { display: none; }
+:root[data-theme="graphite"] {
+  & .today-focus-panel { padding: 12px; border: 1px solid var(--line); background: var(--ui-inset); }
+  & .today-focus-panel > header { align-items: center; gap: 8px; flex-wrap: wrap; }
+  & .today-focus-panel > header .focus-original { display: none; }
+  & .today-focus-panel > header .focus-modern { display: block; }
+  & .today-focus-panel > header strong { font-size: var(--fs-body); line-height: 1.45; }
+  & .today-focus-panel > header p { font-size: var(--fs-note); color: var(--muted-2); }
+  & .today-focus-grid { gap: 8px; }
+  & .today-focus-card:not(.is-watch) {
+    background: var(--panel); padding: 10px; gap: 5px; border-color: var(--line);
+    grid-template-rows: auto auto 1fr auto auto; align-items: start;
+  }
+  & button.today-focus-card:is(:hover,:focus-visible), & .radar-row:is(:hover,:focus-visible) { background: var(--panel-3); outline: 2px solid var(--orange); outline-offset: -2px; }
+  & .today-focus-card:not(.is-watch) p, & .today-focus-card:not(.is-watch) small { font-size: var(--fs-note); line-height: 1.4; color: var(--muted-2); }
+  & .today-focus-card .focus-evidence { display: grid; gap: 6px; }
+  & .focus-evidence meter { display: block; width: 100%; min-width: 0; height: 9px; }
+  & .focus-evidence meter::-webkit-meter-bar { border: 0; background: var(--line); }
+  & .focus-evidence meter::-webkit-meter-optimum-value { background: #81bdf2; }
+  & [data-overnight-group="volumeDanger"] meter::-webkit-meter-optimum-value { background: var(--orange); }
+  & .focus-evidence span { color: var(--muted); font-size: var(--fs-note); font-weight: 600; overflow-wrap: anywhere; }
+  & .focus-evidence .has-risk, & #radarCompare .radar-flags { color: var(--orange-2); }
+  & .overnight-group, & .swing-card, & #swingVerify { border-color: var(--line); background: var(--panel); }
+  & .swing-plan .swing-stat { background: var(--ui-inset); border-color: var(--line); }
+  & .swing-why summary { min-height: 44px; }
+  & #radarCompare:not([hidden]) {
+    display: grid; grid-template-columns: minmax(0,1fr); margin: 8px 14px 12px;
+    border-block: 1px solid var(--line); font-size: var(--fs-note); background: var(--panel);
+    overflow-wrap: anywhere; container-type: inline-size;
+  }
+  & #radarCompare header, & #radarCompare header div { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  & #radarCompare header { justify-content: space-between; padding-inline: 8px; }
+  & #radarCompare button { border: 0; background-color: transparent; min-height: 44px; color: var(--muted-2); font: inherit; cursor: pointer; }
+  & #radarCompare header button[aria-pressed=true] { color: var(--orange); box-shadow: inset 0 -2px currentColor; }
+  & #radarCompare p { margin: 0; padding: 8px; color: var(--muted); line-height: 1.5; }
+  & #radarCompare .radar-row {
+    display: grid; gap: 5px 16px; grid-template-columns: minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);
+    align-items: center; text-align: left; border-block: 1px solid var(--line); padding: 10px;
+    font-size: var(--fs-body); color: var(--text); font-weight: 700; background: var(--ui-inset);
+  }
+  & .radar-row small { display: block; font: 500 var(--fs-note)/1.5 var(--sans); color: var(--muted-2); }
+  & .radar-net, & .radar-levels { font-family: var(--mono); text-align: right; }
+  & .radar-levels { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+  & .radar-levels span:first-child { text-align: left; color: var(--down-text); }
+  & .radar-levels span:nth-child(2) { text-align: center; }
+  & .radar-levels span:nth-child(3) { color: var(--up-text); }
+  & .radar-levels i { grid-column: 1/-1; height: 5px; background: linear-gradient(to right,var(--green) var(--entry),var(--red) var(--entry)); position: relative; }
+  & .radar-levels i::after { content: ""; position: absolute; left: var(--entry); top: -3px; width: 2px; height: 11px; background: var(--text); }
+  & .radar-flags { grid-column: 1/-1; font-size: var(--fs-note); }
+  @container (max-width: 490px) {
+    & #radarCompare .radar-row { grid-template-columns: minmax(0,1fr) auto; }
+    & .radar-levels { grid-column: 1/-1; grid-row: 2; }
+    & .radar-id small { display: inline; margin-left: 6px; }
+    & .radar-net small { display: inline; margin-right: 6px; }
+  }
+  @media (max-width: 760px) {
+    & #radarCompare { margin-inline: 8px; }
+    & .today-focus-panel { padding: 8px; }
+    & .today-focus-card:not(.is-watch) { grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto; }
+    & .today-focus-card:not(.is-watch) strong, & .today-focus-card:not(.is-watch) p, & .focus-evidence { grid-column: 1/-1; }
+    & .today-focus-card:not(.is-watch) > small { grid-area: 1 / 2; }
+  }
+}
+
+.sv-chip .sv-evidence { display: none; }
+:root[data-theme="graphite"] .strategy-screen {
+  & .strategy-statpanel { background: var(--ui-inset); border-radius: 6px; }
+  & .strategy-statbar { gap: 6px 12px; padding: 8px; }
+  & .strategy-statbar .m { padding: 0; font-size: var(--fs-note); white-space: normal; overflow-wrap: anywhere; }
+  & .strategy-statbar .m-v, & .strategy-statbar .m-v2 { font-size: var(--fs-body); }
+  & .strategy-statbar .m-sep { display: none; }
+  & .sv-chip.is-compared { border-color: var(--orange); }
+  & .sv-chip .sv-evidence { display: grid; gap: 4px; font-size: var(--fs-note); color: var(--muted-2); }
+  & .sv-evidence progress { width: 100%; height: 8px; accent-color: #81bdf2; }
+  & .sv-evidence progress::-webkit-progress-bar { background: var(--line); }
+  & .sv-evidence progress::-webkit-progress-value { background: #81bdf2; }
+  @media (max-width: 760px) {
+    & .strategy-controlbar { flex-wrap: wrap; gap: 0; }
+    & .strategy-controlbar .segment-tabs { flex: 1 1 auto; }
+    & .strategy-controlbar .segment { padding-inline: 6px; font-size: var(--fs-note); }
+    & .strategy-controlbar .strategy-legend-toggle { margin-right: 6px; padding: 4px; font-size: var(--fs-badge); min-height: 44px; }
+    & .strategy-board-meta { margin-inline: 8px; }
+    & .strategy-statbar { justify-content: flex-start; }
+  }
+}
