@@ -175,6 +175,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 模擬上市與上櫃報表日期不一致、基本面快取過期及處置看板跨日
+node --test tests/backend/financial-reports.test.mjs tests/backend/fundamentals-source-status.test.mjs
+
 # 驗證跨年休市表、撤回公告，以及官方確認空月與查詢失敗的差別
 node --test tests/backend/market-evidence.test.mjs
 

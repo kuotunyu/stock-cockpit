@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1546-L1553)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1550-L1557)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -125,9 +125,18 @@
 
 [公告日程](../../dividend-schedule.mjs)與[公司行動結果](../../corporate-actions.mjs)各自檢查來源。公告缺日期時不以今天建立事件，已撤回的公告保留稽核紀錄，排除於歷史價格還原。伺服器仍管理歷史檔案的讀寫，模組在查詢時讀取目前的歷史資料，避免沿用載入前的舊物件。
 
+## 第十四階段實作
+
+兩位使用者同時要求同一天的法人明細，一位看 2330，另一位看 5347。[共用日報查詢](../../daily-report.mjs)只抓一份全市場資料，在回傳前才分別篩選。法人與融資券各自持有快取，期限分別是 5 與 10 分鐘。查詢日無有效列時最多往前找 6 個日曆日，保留要求日期和實際採用日期。查不到資料的原因可能是發布時間或上游失敗，因此警告只說明未取得資料。
+
+[法人](../../institutional-flows.mjs)與[信用交易](../../margin-trading.mjs)各自解析兩市場欄位。來源明示的報表日期若與查詢日不符，該市場回報警告，其他市場有效列仍可用。沒有明示日期的端點沿用查詢參數。[籌碼標籤](../../chip-signals.mjs)保留來源日期，沒有調整選股分數。
+
+[基本面](../../fundamentals.mjs)沿用過期的記憶體快取時，來源狀態、欄位新鮮度與警告同步標記舊值。[風險名單](../../market-risk.mjs)保留既有的來源期限，[處置看板](../../surveillance-board.mjs)某個來源抓取失敗時只沿用同一天成功的紀錄，並在回應中說明。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/financial-reports.test.mjs tests/backend/fundamentals-source-status.test.mjs tests/backend/institutional-margin.test.mjs
 node --test tests/backend/market-evidence.test.mjs tests/backend/history-failure-propagation.test.mjs tests/backend/observation-source-provenance.test.mjs
 node --test tests/backend/market-runtime.test.mjs tests/backend/fetch-timeout.test.mjs tests/backend/mis-budget.test.mjs
 node --test tests/backend/broker-clients.test.mjs tests/backend/broker-stream.test.mjs tests/browser/broker-wire.test.mjs

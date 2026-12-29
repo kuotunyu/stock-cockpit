@@ -41,6 +41,9 @@ test("第一次成功 → fresh；來源失敗但快取在 → stale 且 buildFu
 
   const body = await mod.buildFundamentals("2330");
   assert.equal(body.sourceStatus.revenue, "stale");
+  assert.equal(body.freshness.revenue.status, "stale");
+  assert.equal(body.revenue.stale, true);
+  assert.equal(body.freshness.revenue.asOf, first.get("2330").yearMonth);
   assert.ok(body.revenue?.latest, "資料仍在");
   assert.ok(body.warnings.some((w) => w.includes("月營收來源這輪更新失敗") && w.includes("最近一次成功")), body.warnings.join(" | "));
 });
