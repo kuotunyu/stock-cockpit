@@ -1,6 +1,6 @@
 # 系統架構與設計取捨
 
-[回到首頁](../README.md) · [架構決策紀錄](adr/README.md) · [行情時效](#盤中報價的時間) · [選股與驗證](#策略驗證與選股引擎) · [交易帳本](#交易帳本-v2-稅則與損益試算) · [測試指南](../tests/README.md)
+[回到首頁](../README.md) · [十五階段架構複審](architecture-review.md) · [架構決策紀錄](adr/README.md) · [行情時效](#盤中報價的時間) · [選股與驗證](#策略驗證與選股引擎) · [交易帳本](#交易帳本-v2-稅則與損益試算) · [測試指南](../tests/README.md)
 
 這個工具的使用規模是一台主機、少數帳號。前端用原生 JavaScript、Canvas 和 PWA，後端用 Node.js 原生 HTTP，行情來自 TWSE、TPEx、期交所等來源。兩個直接執行期相依套件是富邦行情 SDK 和供它使用的 [query-string 相容套件](../compat/query-string)。
 
