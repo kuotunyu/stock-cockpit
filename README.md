@@ -63,7 +63,7 @@
 
 </details>
 
-[完整介面圖集](docs/architecture.md#介面圖集) · [行情時間與價格來源](docs/architecture.md#盤中報價的時間) · [盤中延遲實測](docs/quote-latency.md) · [第 101 檔慢了，台積電要等多久？](docs/quote-batch.md)
+[完整介面圖集](docs/architecture.md#介面圖集) · [行情時間與價格來源](docs/architecture.md#盤中報價的時間) · [盤中延遲實測](docs/quote-latency.md) · [第 101 檔慢了，台積電要等多久？](docs/quote-incremental.md)
 
 ## 一次選股的兩份清單
 

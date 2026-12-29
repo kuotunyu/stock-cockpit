@@ -1,5 +1,7 @@
 # 第 101 檔慢了，台積電要等多久？
 
+> 後續版本已改為[逐批正式提交](quote-incremental.md)。下文保留第十六階段的基準與實驗結果。
+
 [量測計畫](quote-batch-plan.md) · [瀏覽器程式](../scripts/quote-latency-browser.mjs) · [桌機樣本](benchmarks/latency-chromium-1440-6c45fe2.json) · [手機尺寸樣本](benchmarks/latency-webkit-390-6c45fe2.json) · [重算測試](../tests/backend/quote-batch-profile.test.mjs)
 
 **明細可以先顯示，提醒仍等整輪。** 把 2330 放在首批，刻意讓第 101 檔多等 180 ms，預覽讓首檔雙幀時間的中位數在 Chromium 提早 172.4 ms，在 WebKit 提早 176 ms。兩組提醒判定仍約需 200 ms。
@@ -57,10 +59,10 @@ Windows，Chromium 153.0.8010.12（1440 × 900）與 WebKit 26.6（390 × 844）
 
 ## 離線重現
 
-使用 [6c45fe2 的實驗程式](../scripts/profile-quote-latency.mjs) 與已安裝的 Playwright 瀏覽器。從專案根目錄依序執行，結果寫到 `test-results/browser/`。加上 `--smoke` 可快速驗證流程，樣本數不足以比較效能。最後一行重算此處保存的樣本。
+使用[目前的實驗程式](../scripts/profile-quote-latency.mjs)、本機 Git 中第十六階段的 8a29b20 版本與已安裝的 Playwright 瀏覽器。從專案根目錄依序執行，結果寫到 `test-results/browser/`。加上 `--smoke` 可快速驗證流程，樣本數不足以比較效能。最後一行重算此處保存的樣本。
 
 ```sh
-node scripts/profile-quote-latency.mjs
-node scripts/profile-quote-latency.mjs --webkit --mobile
+node scripts/profile-quote-latency.mjs --historical
+node scripts/profile-quote-latency.mjs --historical --webkit --mobile
 node --test tests/backend/quote-batch-profile.test.mjs
 ```

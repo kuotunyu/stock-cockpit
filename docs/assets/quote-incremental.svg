@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 408" role="img" aria-labelledby="title desc">
+<title id="title">第 101 檔慢了，首檔何時判定提醒？</title>
+<desc id="desc">末批增加 180 毫秒的合成測試。桌機提醒中位數由 195.8 降至 16.6 毫秒，手機尺寸由 192 降至 32 毫秒。兩種模式整輪耗時仍接近 200 毫秒。</desc>
+<rect width="800" height="408" rx="16" fill="#0f1822"/>
+<g font-family="system-ui,sans-serif" fill="#f1f5f9" font-size="18">
+<text x="30" y="40" font-size="23" font-weight="700">第 101 檔延遲 180 ms</text>
+<text x="30" y="73" fill="#b4c3d5">首檔提醒判定 · 中位數</text>
+<circle cx="442" cy="66" r="6" fill="#ffbe71"/><text x="456" y="73">整輪提交</text>
+<circle cx="572" cy="66" r="6" fill="#56e4c7"/><text x="586" y="73">逐批提交</text>
+<path d="M693 55v21" stroke="#e5e7eb" stroke-width="3"/><text x="705" y="73">整輪完</text>
+<path d="M184.0 101V333" stroke="#354654"/><text x="184.0" y="359" text-anchor="middle" fill="#b6c7d6">0</text>
+<path d="M323.0 101V333" stroke="#354654"/><text x="323.0" y="359" text-anchor="middle" fill="#b6c7d6">50</text>
+<path d="M462.0 101V333" stroke="#354654"/><text x="462.0" y="359" text-anchor="middle" fill="#b6c7d6">100</text>
+<path d="M601.0 101V333" stroke="#354654"/><text x="601.0" y="359" text-anchor="middle" fill="#b6c7d6">150</text>
+<path d="M740.0 101V333" stroke="#354654"/><text x="740.0" y="359" text-anchor="middle" fill="#b6c7d6">200</text>
+<text x="30" y="145" font-weight="700">1440 px</text><text x="30" y="172" fill="#b6c7d6">Chromium</text>
+<rect x="184" y="120" width="557.9459999999999" height="16" fill="#304355" rx="6"/><rect x="184" y="120" width="544.324" height="16" fill="#ffbe71" rx="6"/><path d="M741.9459999999999 114v28" stroke="#e5e7eb" stroke-width="3"/><text x="728.324" y="113" text-anchor="end" fill="#ffbe71" font-weight="600">195.8</text>
+<rect x="184" y="168" width="555.1659999999999" height="16" fill="#304355" rx="6"/><rect x="184" y="168" width="46.147999999999996" height="16" fill="#56e4c7" rx="6"/><path d="M739.1659999999999 162v28" stroke="#e5e7eb" stroke-width="3"/><text x="230.148" y="161" text-anchor="end" fill="#56e4c7" font-weight="600">16.6</text>
+<text x="30" y="265" font-weight="700">390 px</text><text x="30" y="292" fill="#b6c7d6">WebKit</text>
+<rect x="184" y="240" width="558.78" height="16" fill="#304355" rx="6"/><rect x="184" y="240" width="533.76" height="16" fill="#ffbe71" rx="6"/><path d="M742.78 234v28" stroke="#e5e7eb" stroke-width="3"/><text x="717.76" y="233" text-anchor="end" fill="#ffbe71" font-weight="600">192</text>
+<rect x="184" y="288" width="547.66" height="16" fill="#304355" rx="6"/><rect x="184" y="288" width="88.95999999999998" height="16" fill="#56e4c7" rx="6"/><path d="M731.66 282v28" stroke="#e5e7eb" stroke-width="3"/><text x="272.96" y="281" text-anchor="end" fill="#56e4c7" font-weight="600">32</text>
+<text x="30" y="387" fill="#acbfd2" font-size="16">合成行情 · 每組 20 次 · 單位 ms · 灰色為判定後仍在等待的時間</text></g></svg>
