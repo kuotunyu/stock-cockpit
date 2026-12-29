@@ -12,6 +12,8 @@ const SHELL = [
   "./quote-alert-core.js",
   "./quote-renderer.js",
   "./styles.css",
+  "./appearance.js",
+  "./appearance.css",
   "./lucide.min.js",
   "./manifest.json",
   "./icon.svg",

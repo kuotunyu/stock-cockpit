@@ -41,7 +41,7 @@ export async function buildPages(out) {
     "faults.html", "faults.css", "faults.mjs", "fault-engine.mjs"]) {
     await writeFile(join(target, file), await asset("replay/" + file));
   }
-  for (const file of ["broker-stream.mjs", "date-utils.mjs", "styles.css", "portfolio-risk.js", "quote-alert-core.js", "quote-renderer.js", "lucide.min.js", "icon.svg", "fonts/LICENSE-IBM-PLEX.txt",
+  for (const file of ["broker-stream.mjs", "date-utils.mjs", "styles.css", "appearance.css", "appearance.js", "portfolio-risk.js", "quote-alert-core.js", "quote-renderer.js", "lucide.min.js", "icon.svg", "fonts/LICENSE-IBM-PLEX.txt",
     ...["Medium","SemiBold","Bold"].map(weight => "fonts/IBMPlexMono-" + weight + "-Latin1.woff2")]) {
     await writeFile(join(target, file), await asset(file));
   }
@@ -56,8 +56,10 @@ export async function buildPages(out) {
   const html = (await asset("index.html")).toString();
   const manifest = '<link rel="manifest" href="manifest.json" />';
   const script = '<script defer src="app.js"></script>';
-  if (!html.includes(manifest) || !html.includes(script)) throw Error("Review updated shell before deploying replay");
-  await writeFile(join(target, "terminal.html"), html.replace(manifest,
+  const appearance = '<script src="appearance.js"></script>';
+  if (![manifest, script, appearance].every(tag => html.includes(tag))) throw Error("Review updated shell before deploying replay");
+  const preview = html.replace(appearance, '<script src="appearance.js" data-preview></script>');
+  await writeFile(join(target, "terminal.html"), preview.replace(manifest,
     `<meta http-equiv="Content-Security-Policy" content="connect-src 'none';worker-src 'none';form-action 'none';object-src 'none';base-uri 'none'">
     <link rel="stylesheet" href="controls.css">`).replace(script, '<script type="module" src="frame.mjs"></script>'));
   await writeFile(join(target, "samples.mjs"), fixtures());

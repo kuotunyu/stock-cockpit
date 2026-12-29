@@ -9,8 +9,8 @@ import { createAppWindow } from "../helpers/dom-harness.mjs";
 const css = await readFile(new URL("../../styles.css", import.meta.url), "utf8");
 const appSource = await readFile(new URL("../../app.js", import.meta.url), "utf8");
 
-function token(name) {
-  const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
+function token(name, sheet = css) {
+  const match = sheet.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
   assert.ok(match, `找不到 token --${name}`);
   return match[1];
 }
@@ -28,6 +28,21 @@ function contrast(a, b) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+test("石墨外觀的行情、警告、選取列和輸入框維持可辨識的對比", async () => {
+  const graphite = await readFile(new URL("../../appearance.css", import.meta.url), "utf8");
+  const color = name => token(name, graphite);
+  for (const surface of ["bg", "panel", "panel-2", "panel-3", "ui-inset", "ui-selected"]) {
+    for (const ink of ["text", "muted", "muted-2", "up-text", "down-text", "flat-text", "orange", "orange-2", "error-text", "cyan"]) {
+      const ratio = contrast(color(ink), color(surface));
+      assert.ok(ratio >= 4.5, `${ink} on ${surface} = ${ratio.toFixed(2)}`);
+    }
+  }
+  for (const limit of ["up-surface", "down-surface", "flat-surface"]) {
+    assert.ok(contrast("#ffffff", color(limit)) >= 4.5, limit);
+  }
+  assert.ok(contrast(color("ui-control-edge"), color("ui-inset")) >= 3);
+});
+
 const rule = (selector) => {
   const start = css.indexOf(`${selector} {`);
   assert.ok(start >= 0, `找不到規則 ${selector}`);

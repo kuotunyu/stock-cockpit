@@ -36,7 +36,7 @@ export default [
     rules: baseRules,
   },
   {
-    files: ["app.js", "portfolio-risk.js", "quote-alert-core.js", "quote-renderer.js", "demo/*.js"],
+    files: ["app.js", "appearance.js", "portfolio-risk.js", "quote-alert-core.js", "quote-renderer.js", "demo/*.js"],
     languageOptions: {
       ecmaVersion: 2025,
       sourceType: "script",

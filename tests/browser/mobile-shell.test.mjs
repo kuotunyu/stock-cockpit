@@ -303,7 +303,7 @@ test("375px 底部導覽 5 籤每籤 ≥ 72px、左右滑動切頁、明細開�
     assert.ok(nav.shown.every((s) => s.width >= 72 && s.height >= 44), `每籤 ≥ 72px：${JSON.stringify(nav.shown)}`);
     assert.ok(nav.shown.every((s) => parseFloat(s.font) >= 13), "5 籤時標籤回到 13px");
     assert.match(nav.touchAction, /pan-y/, "內容區水平滑動交給切頁手勢");
-    assert.equal(nav.theme, "#1f2123", "狀態列色跟頂欄一致");
+    assert.equal(nav.theme, "#14181d", "狀態列色跟頂欄一致");
     // 合成 touch pointer 事件模擬滑動（Playwright 的 touchscreen 只有 tap）
     const swipe = (fromX, toX, y, selector) => page.evaluate(({ fromX, toX, y, selector }) => {
       const target = selector ? document.querySelector(selector) : document.querySelector("main.workspace");

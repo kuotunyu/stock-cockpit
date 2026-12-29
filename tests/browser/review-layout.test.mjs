@@ -6,7 +6,7 @@ import {createBrowserFixture,visibleNav} from '../helpers/browser-fixtures.mjs';
 test('七頁標題在各寬度完整且頂欄控制項不重疊', {timeout:120000}, async()=>{
   const f=await createBrowserFixture({scenario:'populated'});
   try {
-    for(const width of [1280,1040,1100,1366,1440,390]) {
+    for(const width of [1280,1040,1100,1366,1440,390,320]) {
       await f.page.setViewportSize({width,height:900});
       for(const screen of ['watchlist','overnight','screener','strategy','technical','surveillance','more']) {
         await visibleNav(f.page,screen).click();
@@ -89,7 +89,7 @@ test('200% 真實字級的頂欄與來源浮層可操作', {timeout:120000},asyn
   const f=await createBrowserFixture({scenario:'populated'});
   try {
     const {page}=f;
-    for(const width of [1040,1280,390]) {
+    for(const width of [1040,1280,1024,390,320]) {
       await page.setViewportSize({width,height:900});await visibleNav(page,'technical').click();
       await f.emulateTextZoom(2,['#screenTitle']);
       const out=await page.evaluate(()=>{

@@ -86,6 +86,7 @@ export async function assertExpectedLayout(page, { width, detailOpen = false }) 
     ["#searchOpen", "搜尋按鈕"],
     ["#filterOpen", "篩選按鈕"],
     ["#glossaryOpen", "名詞解釋按鈕"],
+    ["#themeToggle", "外觀切換按鈕"],
   ];
   const topbarItems = [];
   for (const [selector, label] of topbarSelectors) {
@@ -262,6 +263,13 @@ export async function createBrowserFixture({ scenario, setupFailure, browserType
             zoom.running = (async () => {
               while (zoom.pending) {
                 zoom.pending = false;
+                // Reset inherited text to its natural size before disabling the
+                // sheet. Otherwise WebKit may carry the previous zoomed parent
+                // into measurements of descendants after a viewport change.
+                if (sheet.cssRules.length) {
+                  sheet.deleteRule(0);
+                  await zoom.frames();
+                }
                 // WebKit replaces the stylesheet when the link media changes.
                 sheet.disabled = true;
                 // Chromium can retain the previous computed size through the first
@@ -270,13 +278,14 @@ export async function createBrowserFixture({ scenario, setupFailure, browserType
                 while (sheet.cssRules.length) sheet.deleteRule(0);
                 const nodes = [...document.body.querySelectorAll("*")];
                 const sizes = nodes.map(node => Number.parseFloat(getComputedStyle(node).fontSize));
+                sheet.insertRule(`body { --test-text-scale: ${zoom.factor}; }`);
                 nodes.forEach((node, index) => {
                   const size = sizes[index];
                   if (!Number.isFinite(size) || size <= 0) return;
                   zoom.bases.set(node, size);
                   // Keep fixture markers out of the product's data-* focus identity.
                   node.setAttribute("browser-text-zoom", String(index));
-                  sheet.insertRule(`[browser-text-zoom="${index}"]{font-size:${size * zoom.factor}px !important}`, sheet.cssRules.length);
+                  sheet.insertRule(`[browser-text-zoom="${index}"]{font-size:calc(${size}px * var(--test-text-scale, 1)) !important}`, sheet.cssRules.length);
                 });
                 sheet.disabled = false;
                 await zoom.frames();

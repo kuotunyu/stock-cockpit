@@ -401,7 +401,7 @@ button {
 }
 /* 依中央工作區寬度分列，三欄桌面也有足夠空間容納標題。 */
 @media (min-width: 761px) {
-  @container (max-width: 900px) {
+  @container (max-width: 1039px) {
     .topbar {
       grid-template-columns: auto minmax(0, 1fr) auto auto;
       grid-template-areas: "title title help actions" "market source source source";

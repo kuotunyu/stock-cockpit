@@ -1,4 +1,4 @@
-// 外殼常駐圖示（導覽 7 個＋頂欄 3 個）直接內嵌 SVG sprite，首屏不再等 lucide.min.js 解析＋createIcons 換圖。
+// 外殼常駐圖示（導覽 7 個＋頂欄 4 個）直接內嵌 SVG sprite，首屏不再等 lucide.min.js 解析＋createIcons 換圖。
 // sprite 的每個 symbol 必須與同一版 lucide 實際 render 出來的路徑一致，否則圖示會悄悄走樣、兩處長得不一樣。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ const SHELL_SLOTS = [".rail-nav .nav-action", ".bottom-nav .nav-action", ".top-a
 
 test("外殼導覽與頂欄按鈕用 sprite 引用，不再留 data-lucide 佔位", () => {
   const buttons = SHELL_SLOTS.flatMap((selector) => [...doc.querySelectorAll(selector)]);
-  assert.equal(buttons.length, 17, "rail 7＋bottom 7＋top 3");
+  assert.equal(buttons.length, 18, "rail 7＋bottom 7＋top 4");
   for (const button of buttons) {
     assert.equal(button.querySelector("i[data-lucide]"), null, button.outerHTML.slice(0, 80));
     const svg = button.querySelector("svg.ic");

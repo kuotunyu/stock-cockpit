@@ -1,0 +1,452 @@
+/* UI-01. The original sheet remains the baseline for geometry and for the classic theme.
+   These controls are the only additions shared by both themes. */
+.top-actions #themeToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted-2);
+  min-width: 44px;
+}
+#themeToggle span { display: none; }
+#themeToggle[aria-pressed="true"] .ic { color: var(--orange); }
+@container (min-width: 541px) {
+  .top-actions #themeToggle { width: auto; padding-inline: 10px; font-size: var(--fs-note); }
+  #themeToggle span { display: inline; }
+}
+/* The extra tool must not steal space from a 200% heading. Let the actions
+   wrap as one unit before starting the market/source line. */
+@container (max-width: 540px) {
+  .topbar .top-actions { gap: 0; }
+  .topbar { display: flex; flex-wrap: wrap; gap: 0 4px; }
+  .topbar h1 { flex: 1 0 auto; }
+  .topbar .screen-help, .topbar .top-actions { flex: none; }
+  .topbar .top-actions { display: flex; margin-left: auto; }
+  .topbar::after { content: ""; order: 1; flex-basis: 100%; height: 4px; }
+  .topbar .market-pill, .topbar .source-switch { order: 2; }
+  .topbar .market-pill { max-width: 100%; }
+  .topbar .source-switch { flex: 1 0 min(100%, 12em); }
+}
+@media (max-width: 340px) {
+  /* Keep the tools on the first row even for four-character titles. */
+  .topbar { padding-inline: 4px; }
+}
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.theme-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.theme-options button[aria-pressed="true"] {
+  color: var(--orange-2);
+  border-color: currentColor;
+}
+.theme-options button[aria-pressed="true"]::before { content: "✓"; }
+
+/* Graphite palette. Price directions, signal status and form errors have separate roles.
+   Keep red/green for marks, up/down-text for numbers, on-up/down for limit chips. */
+:root[data-theme="graphite"] {
+  --bg: #101317;
+  --panel: #14181d;
+  --panel-2: #191e24;
+  --panel-3: #232b34;
+  --ui-inset: #101419;
+  --ui-selected: #32291f;
+  --line: #303842;
+  --ui-control-edge: #637387;
+  --text: #f1f3f7;
+  --muted: #a3afbe;
+  --muted-2: #c8d3df;
+  --dim: #929faf;
+  --orange: #ffb34e;
+  --orange-2: #ffc06e;
+  --red: #ff686e;
+  --green: #38d2a0;
+  --up-text: #ff7d81;
+  --down-text: #4bdaab;
+  --flat-text: #ccd5df;
+  --up-surface: #a22d3b;
+  --down-surface: #0d6550;
+  --flat-surface: #46515e;
+  --cyan: #77baff;
+  --yellow: #ffda78;
+  --violet: #c7a2ff;
+  --ok-text: #79dfbd;
+  --warn-text: var(--orange-2);
+  --error-text: #ffacbc;
+  --info-text: var(--cyan);
+  --shadow: 0 16px 46px rgb(0 0 0 / 35%);
+
+  /* Keep the local font files and Chinese fallbacks from styles.css. */
+  --fs-body: 0.96875rem;
+  --fs-note: 0.875rem;
+  --fs-badge: 0.8125rem;
+  --ui-title: 1.375rem;
+  --ui-label: 1rem;
+  --ui-value: 1.25rem;
+  --ui-hero: 2.875rem;
+  --ui-s1: 4px;
+  --ui-s2: 8px;
+  --ui-s3: 12px;
+  --ui-s4: 16px;
+  --ui-s5: 20px;
+  --ui-s6: 24px;
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 8px;
+  --ui-radius-lg: 12px;
+}
+:root[data-theme="graphite"] body {
+  background: var(--bg);
+  font-family: var(--sans);
+  font-size: var(--ui-label);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="graphite"] .app-shell {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(.topbar, .rail-nav, .bottom-nav, .detail-top) {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(.topbar h1, .detail-top h2) {
+  font-size: var(--ui-title);
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+:root[data-theme="graphite"] .nav-action {
+  color: var(--muted);
+  font-weight: 600;
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] .nav-action.is-active {
+  color: var(--orange);
+  background: var(--ui-selected);
+}
+:root[data-theme="graphite"] :is(.icon-button, .ghost-button) {
+  color: var(--muted-2);
+  border-radius: var(--ui-radius-md);
+}
+:root[data-theme="graphite"] .topbar h1 { line-height: 1.5; }
+:root[data-theme="graphite"] .screen-help { color: var(--orange); }
+:root[data-theme="graphite"] .source-switch small {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="graphite"] :is(.source-switch-buttons, .source-pill) {
+  background: var(--ui-inset);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] .market-pill:not(.is-stale) {
+  border-color: var(--line);
+  border-radius: var(--ui-radius-md);
+  box-shadow: none;
+  background: var(--panel-2);
+  color: var(--flat-text);
+}
+:root[data-theme="graphite"] .market-pill.is-up:not(.is-stale) { color: var(--up-text); }
+:root[data-theme="graphite"] .market-pill.is-down:not(.is-stale) { color: var(--down-text); }
+:root[data-theme="graphite"] .refresh-bar {
+  background: var(--panel-2);
+  color: var(--muted-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-note);
+  font-weight: 500;
+}
+:root[data-theme="graphite"] .refresh-bar button { color: var(--orange); }
+
+@media (max-width: 760px) {
+  :root[data-theme="graphite"] { --ui-title: 1.1875rem; --ui-hero: 2.25rem; }
+}
+@media (min-width: 761px) {
+  :root[data-theme="graphite"] .topbar { padding: var(--ui-s3) var(--ui-s4); }
+}
+@media (min-width: 1040px) {
+  :root[data-theme="graphite"] body { padding: var(--ui-s6); }
+  :root[data-theme="graphite"] .app-shell { border-radius: var(--ui-radius-lg); }
+  :root[data-theme="graphite"] :is(.login-card, .quote-health, .trade-plan-modal) { padding: var(--ui-s5); }
+}
+
+/* Keep the setting legible when the browser reports a long install status. */
+.settings-panel button[data-setting="mobile"] {
+  grid-template-columns: 42px minmax(0, 1fr);
+  row-gap: 4px;
+}
+.settings-panel button[data-setting="mobile"] em {
+  grid-column: 2;
+  text-align: left;
+  white-space: normal;
+  font-family: var(--sans);
+  font-size: var(--fs-note);
+}
+
+
+/* Shared controls. Keep touch targets and the wrapping rules in the base sheet. */
+:root[data-theme="graphite"] :is(
+  .search-modal, .glossary-modal, .chart-zoom-modal, .filter-drawer, .trade-plan-modal,
+  .personal-backup-modal, .quote-health, .legend-modal, .login-card
+) {
+  background-color: var(--panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+:root[data-theme="graphite"] :is(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  select, textarea
+):not([aria-invalid="true"], :disabled) {
+  background-color: var(--ui-inset);
+  color: var(--text);
+  border-color: var(--ui-control-edge);
+  border-radius: var(--ui-radius-sm);
+}
+:root[data-theme="graphite"] :is(input, textarea)::placeholder { color: var(--dim); opacity: 1; }
+:root[data-theme="graphite"] :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--error-text); }
+:root[data-theme="graphite"] :is(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+:root[data-theme="graphite"] :is(.primary-button, .technical-search .primary-button):not(:disabled) {
+  background: var(--orange);
+  color: var(--bg);
+  border-radius: var(--ui-radius-md);
+  font-weight: 700;
+}
+:root[data-theme="graphite"] .primary-button:focus-visible { outline-color: var(--bg); outline-offset: -4px; }
+:root[data-theme="graphite"] :is(
+  .segment, .focus-switch button, .strategy-strip button, .technical-periods button, .chart-zoom-periods button,
+  .detail-tabs button, .detail-actions button, .mobile-nav-mode button, .source-switch-buttons button
+):not(:disabled, .is-disabled) {
+  background-color: var(--panel-2);
+  color: var(--muted-2);
+  border-color: var(--line);
+  font-weight: 600;
+}
+:root[data-theme="graphite"] :is(.segment, .technical-periods button, .detail-actions button) {
+  border-radius: var(--ui-radius-sm);
+}
+:root[data-theme="graphite"] :is(
+  .segment, .focus-switch button, .strategy-strip button, .technical-periods button, .chart-zoom-periods button,
+  .detail-tabs button, .mobile-nav-mode button, .source-switch-buttons button
+).is-active:not(:disabled, .is-disabled) {
+  background-color: var(--ui-selected);
+  color: var(--orange-2);
+  box-shadow: inset 0 -2px var(--orange);
+}
+:root[data-theme="graphite"] .strategy-strip button.is-active small { color: var(--orange-2); }
+:root[data-theme="graphite"] .segment-count { background: var(--panel-3); }
+:root[data-theme="graphite"] .is-active .segment-count { background: transparent; }
+:root[data-theme="graphite"] .segment-count.is-zero { opacity: 1; color: var(--muted); }
+@media (hover: hover) {
+  :root[data-theme="graphite"] :is(.icon-button, .segment, .detail-actions button, .technical-periods button):not(:disabled, .is-active):hover {
+    background: var(--panel-3);
+    color: var(--text);
+  }
+  :root[data-theme="graphite"] .primary-button:not(:disabled):hover { background: var(--orange-2); }
+}
+
+/* Quotes. Keep the direction and quality markers independent of selection. */
+:root[data-theme="graphite"] :is(.watch-tabs, .watch-brief, .mobile-sort, .segment-tabs, .screen-head, .table-head) {
+  background-color: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] .watch-tabs button { font-size: var(--ui-label); }
+:root[data-theme="graphite"] .watch-tabs button:not(.is-active, .is-editing) { font-weight: 500; }
+:root[data-theme="graphite"] .watch-tabs .ghost-button { border-radius: 0; }
+@container (max-width: 760px) {
+  :root[data-theme="graphite"] .watch-tabs button { font-size: var(--fs-note); }
+  :root[data-theme="graphite"] .watch-tabs .ghost-button { background: var(--panel-2); }
+}
+:root[data-theme="graphite"] .watch-tabs button[data-watch-list]:not(.is-active) em { background: var(--panel-3); }
+:root[data-theme="graphite"] .watch-brief {
+  padding: var(--ui-s3);
+  background: var(--ui-inset);
+}
+:root[data-theme="graphite"] .watch-quick-filters { gap: var(--ui-s1); margin-top: var(--ui-s2); }
+:root[data-theme="graphite"] .watch-quick-filters .segment { gap: var(--ui-s1); }
+:root[data-theme="graphite"] .watch-brief-hint { color: var(--muted); }
+:root[data-theme="graphite"] .table-head .quote-column-header > :is(button, span) {
+  color: var(--muted-2);
+  font-size: var(--fs-body);
+  font-weight: 500;
+}
+:root[data-theme="graphite"] .table-head .quote-column-header > button.is-sorted { color: var(--orange); font-weight: 700; }
+:root[data-theme="graphite"] .stock-row:not(.is-skeleton) {
+  background-color: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] .stock-row:nth-child(even):not(.is-skeleton) { background-color: var(--panel-2); }
+@media (hover: hover) {
+  :root[data-theme="graphite"] .stock-row:hover:not(.is-selected, .is-skeleton) { background-color: var(--panel-3); }
+}
+:root[data-theme="graphite"] .stock-row.is-selected:not(.is-skeleton) {
+  background-color: var(--ui-selected);
+  box-shadow: inset 3px 0 var(--orange);
+}
+:root[data-theme="graphite"] .stock-name > span:not([class]) { color: var(--muted); }
+:root[data-theme="graphite"] .stock-reason:not(.watch-insight) { color: var(--muted); font-weight: 500; }
+:root[data-theme="graphite"] .flow-pill { border-width: 1px; border-radius: var(--ui-radius-sm); }
+:root[data-theme="graphite"] .quote-price .price-chip { font-weight: 700; }
+:root[data-theme="graphite"] .quote-change { font-weight: 600; }
+:root[data-theme="graphite"] :is(.metric-stack, .quote-value, .price-hero, .chart-metric strong) {
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 1040px) {
+  :root[data-theme="graphite"] .stock-name strong { font-size: var(--ui-value); }
+  :root[data-theme="graphite"] .stock-name > span:not([class]) { font-size: var(--fs-note); }
+  :root[data-theme="graphite"] .quote-value { font-size: var(--ui-title); }
+  :root[data-theme="graphite"] .quote-change { font-size: var(--ui-label); }
+  :root[data-theme="graphite"] .stock-row .metric-stack { font-size: 1.125rem; font-weight: 500; }
+  :root[data-theme="graphite"] .stock-reason { font-size: var(--fs-note); }
+}
+
+/* Detail and technical charts. Chart marks use the same properties as the canvas. */
+:root[data-theme="graphite"] :is(.detail-panel, .chart-box, .indicator-blocks, .technical-screen) {
+  background: var(--bg);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(.detail-tabs, .chart-metric, .price-alert-box, .technical-summary article, .technical-chart-card) {
+  background-color: var(--panel-2);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(.chart-metric, .price-alert-box, .technical-summary article, .technical-chart-card) {
+  border-radius: var(--ui-radius-md);
+}
+:root[data-theme="graphite"] .price-hero { background: var(--panel); }
+:root[data-theme="graphite"] .price-hero:not(.is-stale) { border-color: var(--line); }
+:root[data-theme="graphite"] .price-hero .price-hero-main {
+  flex-wrap: wrap;
+  row-gap: var(--ui-s1);
+  background: transparent;
+  color: var(--flat-text);
+}
+:root[data-theme="graphite"] .price-hero.is-up .price-hero-main { color: var(--up-text); }
+:root[data-theme="graphite"] .price-hero.is-down .price-hero-main { color: var(--down-text); }
+:root[data-theme="graphite"] .price-hero strong { font-size: var(--ui-hero); }
+:root[data-theme="graphite"] .price-hero span { font-size: var(--ui-label); margin-left: auto; white-space: normal; }
+:root[data-theme="graphite"] .detail-top p { font-size: var(--fs-note); }
+:root[data-theme="graphite"] .detail-tabs button { font-size: var(--ui-label); }
+:root[data-theme="graphite"] :is(.technical-summary span, .technical-search label, .chart-metric em) {
+  color: var(--muted-2);
+  font-weight: 600;
+}
+:root[data-theme="graphite"] .technical-chart-card { background: var(--panel); }
+:root[data-theme="graphite"] .technical-chart-card header { border-color: var(--line); }
+:root[data-theme="graphite"] .technical-chart-marker.is-legend { background: var(--panel); border-color: var(--line); }
+:root[data-theme="graphite"] .technical-chart-marker.is-legend strong { font-weight: 600; }
+:root[data-theme="graphite"] :is(.technical-chart-marker.is-ma-short, .zoom-legend-item.is-ma5) { color: var(--cyan); }
+:root[data-theme="graphite"] :is(.technical-chart-marker.is-ma-mid, .zoom-legend-item.is-ma20) { color: var(--yellow); }
+:root[data-theme="graphite"] .technical-chart-marker:is(.is-ma-short, .is-ma-mid) strong { color: inherit; }
+:root[data-theme="graphite"] .technical-chart-marker.is-volume::before {
+  background: linear-gradient(90deg, var(--red) 0 48%, var(--green) 52% 100%);
+}
+/* 選股與個人工作區。先分出底板、內容與讀值，再標示選取和焦點。 */
+:root[data-theme="graphite"] :is(.overnight-groups, .more-screen, .surv-toolbar, .surv-meta) {
+  background: var(--bg);
+}
+:root[data-theme="graphite"] :is(
+  .today-focus-panel, .overnight-summary, .overnight-group, .overnight-empty, .swing-card, .swing-verify,
+  .verify-panel, .verify-history, .more-status > div, .settings-panel button, .more-detail,
+  .hold-summary > div, .hold-row, .trade-row, .trade-form, .login-card
+) {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(
+  .overnight-group > header, .overnight-overview-more, .overnight-field-guide span,
+  .strategy-statpanel, .strategy-search-form, .swing-risk-toggle, .verify-history-row, .alert-history li
+) {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(
+  .overnight-summary-facts > span, .pick-quote > span, .swing-stat, .more-detail dl div,
+  .user-list-panel .user-row, .personal-backup-panel-grid article, .personal-backup-preview,
+  .api-provider-grid article, .api-step-list li
+) {
+  background: var(--ui-inset);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(
+  .overnight-group-meta, .today-focus-card p, .today-focus-panel > header p, .swing-stat span,
+  .more-detail p, .user-list-panel span, .user-list-panel p, .login-note, .login-brand p
+) { color: var(--muted-2); }
+:root[data-theme="graphite"] :is(.trade-date, .swing-stat-sub strong, .strategy-meta-note, .surv-asof) {
+  color: var(--muted);
+}
+:root[data-theme="graphite"] :is(.hold-summary strong, .alert-overview b, .alert-filters b, .trade-date) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 排名保留琥珀色數字，收斂重複邊框，風險和漲跌另依既有語意。 */
+:root[data-theme="graphite"] :is(.pick-rank, .swing-rank-badge:not(.is-high, .is-mid)) {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] :is(.pick-rank, .swing-rank-badge) em {
+  color: var(--orange);
+  background: var(--ui-selected);
+}
+:root[data-theme="graphite"] .today-focus-card:not(.is-watch) {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+:root[data-theme="graphite"] .today-focus-card > span { color: var(--info-text); }
+:root[data-theme="graphite"] .overnight-group.is-focused { border-color: var(--orange); }
+:root[data-theme="graphite"] :is(.overnight-pick, .overnight-overview-more):is(:hover, :focus-visible),
+:root[data-theme="graphite"] .swing-card:is(:hover, :focus-within) {
+  background: var(--panel-3);
+  box-shadow: inset 3px 0 var(--orange);
+}
+:root[data-theme="graphite"] :is(button.today-focus-card, .settings-panel button):is(:hover, :focus-visible, .is-active) {
+  background: var(--ui-selected);
+  border-color: var(--orange);
+}
+
+/* 看板左側的處置狀態色、提醒中心的近價標記均獨立於篩選狀態。 */
+:root[data-theme="graphite"] .surv-tabs { border-color: var(--line); }
+:root[data-theme="graphite"] :is(.surv-tabs, .alert-filters, .alert-tests) button {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--muted-2);
+}
+:root[data-theme="graphite"] .surv-tabs button em {
+  background: var(--panel-3);
+  color: var(--text);
+  border-radius: var(--ui-radius-sm);
+}
+:root[data-theme="graphite"] .surv-tabs button.is-active,
+:root[data-theme="graphite"] .alert-filters button[aria-pressed="true"] {
+  background: var(--ui-selected);
+  color: var(--orange);
+  box-shadow: inset 0 -2px var(--orange);
+}
+:root[data-theme="graphite"] .surv-tabs button.is-active em {
+  background: var(--orange);
+  color: var(--bg);
+}
+:root[data-theme="graphite"] .surv-card.is-selected { background: var(--ui-selected); }
+:root[data-theme="graphite"] .center-alert {
+  background: var(--ui-inset);
+  border-radius: var(--ui-radius-md);
+  padding-inline: var(--ui-s3);
+}
+:root[data-theme="graphite"] .center-alert.is-near { background: var(--ui-selected); }
+:root[data-theme="graphite"] :is(.alert-monitor.is-ok strong, .alert-overview span:first-of-type b) {
+  color: var(--ok-text);
+}

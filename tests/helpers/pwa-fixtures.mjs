@@ -8,7 +8,7 @@ import { apiResponse } from './browser-fixtures.mjs';
 
 const root = new URL('../../', import.meta.url);
 const artifacts = resolve('test-results/browser');
-const files = ['index.html', 'app.js', 'sw.js', 'portfolio-risk.js', 'quote-alert-core.js', 'quote-renderer.js', 'styles.css', 'lucide.min.js',
+const files = ['index.html', 'app.js', 'sw.js', 'portfolio-risk.js', 'quote-alert-core.js', 'quote-renderer.js', 'styles.css', 'appearance.css', 'appearance.js', 'lucide.min.js',
   'manifest.json', 'icon.svg', 'fonts/IBMPlexMono-Medium-Latin1.woff2',
   'fonts/IBMPlexMono-SemiBold-Latin1.woff2', 'fonts/IBMPlexMono-Bold-Latin1.woff2'];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',

@@ -21,6 +21,16 @@ for (const engine of engines) for (const width of [390,1440]) {
     page.setDefaultTimeout(6500);
     const errors = [];
     page.on("pageerror",e=>errors.push(e.message));
+    // 外觀腳本早於 frame.mjs 的記憶體儲存替身執行，單查 storage.length 抓不到提前讀取。
+    await page.addInitScript(()=>{
+      if (window===window.top) return;
+      window.siteStorageAccesses = 0;
+      const storage = window.localStorage;
+      Object.defineProperty(window,"localStorage",{configurable:true,get(){
+        window.siteStorageAccesses++;
+        return storage;
+      }});
+    });
     await page.route("**/*",route=>{
       const url = new URL(route.request().url());
       if (url.origin!=="https://example.invalid" || !url.pathname.startsWith("/stock/replay/")) {
@@ -32,7 +42,17 @@ for (const engine of engines) for (const width of [390,1440]) {
     });
     await page.goto("https://example.invalid/stock/replay/");
     await page.waitForSelector("#play:enabled");
+    const appearance = target=>target.evaluate(()=>[document.documentElement.dataset.theme,
+      window.siteStorageAccesses, localStorage.getItem("stock1.theme.v1")]);
+    const initial = page.frames()[1];
+    assert.deepEqual(await appearance(initial),["graphite",0,null]);
+    if (mobile) await initial.tap("#themeToggle");
+    else await initial.click("#themeToggle");
+    assert.deepEqual(await appearance(initial),["classic",0,null]);
+    await page.reload();
+    await page.waitForSelector("#play:enabled");
     const frame = page.frames()[1];
+    assert.deepEqual(await appearance(frame),["graphite",0,null]);
     const first = frame.locator('#watchRows .stock-row[data-code="2330"]');
     await first.waitFor();
     assert.match(await frame.locator("body").innerText(),/09:59:40/);
@@ -93,6 +113,7 @@ for (const engine of engines) for (const width of [390,1440]) {
     await page.waitForSelector("#play:enabled");
     await at("09:59:40");
     await page.frames()[1].locator("#watchRows .stock-row").first().waitFor();
+    assert.deepEqual(await appearance(page.frames()[1]),["graphite",0,null]);
     assert.equal(await page.frames()[1].evaluate(()=>tradesState.records.length),0);
     assert.deepEqual(errors,[]);
   });

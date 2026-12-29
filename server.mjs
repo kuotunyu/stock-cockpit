@@ -368,6 +368,8 @@ const publicStaticFiles = new Map([
   ["/quote-alert-core.js", "quote-alert-core.js"],
   ["/quote-renderer.js", "quote-renderer.js"],
   ["/styles.css", "styles.css"],
+  ["/appearance.js", "appearance.js"],
+  ["/appearance.css", "appearance.css"],
   ["/lucide.min.js", "lucide.min.js"],
   ["/sw.js", "sw.js"],
   ["/manifest.json", "manifest.json"],

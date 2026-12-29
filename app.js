@@ -4729,7 +4729,7 @@ const detailDesktopMedia = window.matchMedia("(min-width: 1040px)");
 // 手機明細 sheet 的狀態（M3）：full＝把手拉滿 92%（預設半屏 58%）；alertHelpOpen＝到價提醒的 ⓘ 說明是否展開。
 const detailSheetState = { full: false, alertHelpOpen: false };
 
-// 手機導覽（M5，2026-09-13）：底部預設 5 籤（盤中選股／處置看板收進「更多 → 手機介面」，7 籤保留為設定）、
+// 手機導覽（M5，2026-09-13）：底部預設 5 籤（盤中選股／處置看板收進「更多 → 外觀與手機」，7 籤保留為設定）、
 // 左右滑動切頁、加到主畫面。桌機側欄（.rail-nav）永遠 7 顆，不受這個設定影響。
 const NAV_TABS_KEY = "stock1.navTabs.v1";
 const NAV_HIDDEN_IN_5 = ["screener", "surveillance"];
@@ -6310,6 +6310,12 @@ function renderMobileSettingsPanel() {
   const install = pwaInstallSummary();
   return `
     <div class="mobile-settings">
+      <h3>看盤外觀</h3>
+      <div class="theme-options" role="group" aria-label="看盤外觀">
+        <button type="button" data-theme-choice="graphite" aria-pressed="${document.documentElement.dataset.theme === "graphite"}">石墨</button>
+        <button type="button" data-theme-choice="classic" aria-pressed="${document.documentElement.dataset.theme === "classic"}">原版</button>
+      </div>
+      <p>也可點頂欄的調色盤。瀏覽器會記住外觀，重播或無法儲存時只套用於本頁。</p>
       <h3>底部導覽</h3>
       <p>手機（760px 以下）預設 5 籤：隔日沖、策略雷達、自選股、技術分析、更多；盤中選股與處置看板可從更多頁上方的「看盤工具」進入。桌機側欄不受影響。</p>
       <div class="mobile-nav-mode" role="group" aria-label="底部導覽籤數">
@@ -6586,8 +6592,8 @@ function renderMorePanel() {
     {
       key: "mobile",
       icon: "smartphone",
-      title: "手機介面",
-      desc: "底部籤數、滑動切頁、加到主畫面",
+      title: "外觀與手機",
+      desc: "看盤外觀、底部籤數、加到主畫面",
       status: `${navTabsMode()} 籤・${pwaInstallSummary().status}`,
     },
   ];
@@ -9602,6 +9608,26 @@ function renderTechnicalSurveillance() {
 }
 
 // K 棒實體：漲＝空心（只描邊）、跌＝實心。台灣看盤軟體的常見約定，也是紅綠色弱下除顏色以外的
+// Canvas 不會隨 CSS 變數自動換色。每張圖重畫前讀一次，不在逐根繪製或游標移動時讀樣式。
+// 原版的圖底與漲跌色依圖表而異，保留各自的預設值。
+function chartPalette() {
+  const root = document.documentElement;
+  const style = root.dataset.theme === "graphite" ? window.getComputedStyle(root) : null;
+  const token = name => style?.getPropertyValue(name).trim();
+  const up = token("--red");
+  const down = token("--green");
+  const muted = token("--muted");
+  return {
+    background: token("--bg"),
+    up: up || "#ff2621", down: down || "#21df63",
+    wickUp: up || "#ff4a45", bodyUp: up || "#ff3430", bodyDown: down || "#16c95b",
+    oscUp: up || "#ff605c", oscDown: down || "#29d7b1",
+    ma5: token("--cyan") || "#2db7ff", ma20: token("--yellow") || "#ffd94d",
+    volumeMa: token("--orange-2") || "#ffb454",
+    axis: muted || "#8aa0b5", label: muted || "#9fb2c6",
+  };
+}
+
 // 第二編碼——--red 與 --green 在色弱視覺下明度相近，細細的 K 棒單靠色相分不出方向。
 // 呼叫前 strokeStyle／fillStyle 已設成該方向的顏色；空心用**該圖自己的底色**把實體填掉再描邊
 //（技術圖底是 #0d1218、明細圖是 #151617，寫死一個色會在另一張圖上留一塊比背景亮的灰塊）。
@@ -9654,7 +9680,7 @@ function ensureDetailHistory(code) {
     });
 }
 
-function drawDetailHistoryChart(context, stock, candles, width, height) {
+function drawDetailHistoryChart(context, stock, candles, width, height, palette) {
   const chartTop = 24;
   const chartBottom = height - 76;
   const chartHeight = chartBottom - chartTop;
@@ -9682,7 +9708,7 @@ function drawDetailHistoryChart(context, stock, candles, width, height) {
     context.stroke();
   }
   drawTechnicalLabelLane(context, plotRight, chartTop, chartBottom, width);
-  context.fillStyle = "#9fb2c6";
+  context.fillStyle = palette.label;
   context.font = "700 11px 'Stock1 Plex Mono', IBM Plex Mono, monospace";
   context.textAlign = "left";
   context.fillText(`日K ${candles.length} 根 / 官方歷史`, left, 14);
@@ -9690,8 +9716,8 @@ function drawDetailHistoryChart(context, stock, candles, width, height) {
   candles.forEach((candle, index) => {
     const x = indexToX(index);
     const up = candle.close >= candle.open;
-    context.strokeStyle = up ? "#ff2621" : "#21df63";
-    context.fillStyle = up ? "#ff2621" : "#21df63";
+    context.strokeStyle = up ? palette.up : palette.down;
+    context.fillStyle = context.strokeStyle;
     context.lineWidth = 1;
     context.beginPath();
     context.moveTo(x, priceToY(candle.high));
@@ -9699,7 +9725,7 @@ function drawDetailHistoryChart(context, stock, candles, width, height) {
     context.stroke();
     const yOpen = priceToY(candle.open);
     const yClose = priceToY(candle.close);
-    drawCandleBody(context, up, x - candleWidth / 2, Math.min(yOpen, yClose), candleWidth, Math.max(2, Math.abs(yClose - yOpen)), DETAIL_CHART_BG);
+    drawCandleBody(context, up, x - candleWidth / 2, Math.min(yOpen, yClose), candleWidth, Math.max(2, Math.abs(yClose - yOpen)), palette.background || DETAIL_CHART_BG);
   });
 
   const closes = candles.map((row) => row.close);
@@ -9717,18 +9743,21 @@ function drawDetailHistoryChart(context, stock, candles, width, height) {
     });
     context.stroke();
   };
-  drawSeries(ma5, "#2db7ff");
-  drawSeries(ma20, "#ffd94d");
+  drawSeries(ma5, palette.ma5);
+  drawSeries(ma20, palette.ma20);
 
   const maxVolume = Math.max(...candles.map((row) => Number(row.volumeLots) || 0), 1);
+  context.save();
+  context.globalAlpha = 0.7;
   candles.forEach((candle, index) => {
     const x = indexToX(index);
     const bar = ((Number(candle.volumeLots) || 0) / maxVolume) * 46;
-    context.fillStyle = candle.close >= candle.open ? "rgba(255, 38, 33, 0.7)" : "rgba(33, 223, 99, 0.7)";
+    context.fillStyle = candle.close >= candle.open ? palette.up : palette.down;
     context.fillRect(x - candleWidth / 2, height - 16 - bar, candleWidth, bar);
   });
 
-  context.fillStyle = "#8aa0b5";
+  context.restore();
+  context.fillStyle = palette.axis;
   context.font = "700 11px 'Stock1 Plex Mono', IBM Plex Mono, monospace";
   context.textAlign = "left";
   context.fillText(String(candles[0]?.date || "").slice(5), left, height - 4);
@@ -9797,21 +9826,19 @@ function drawChart(stock) {
   const metrics = prepareCanvas(canvas);
   if (!metrics) return;
   const { context, width, height } = metrics;
+  const palette = chartPalette();
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = palette.background || DETAIL_CHART_BG;
+  context.fillRect(0, 0, width, height);
 
   const historyEntry = detailHistoryCache.get(stock.code);
   if (historyEntry?.candles?.length) {
-    context.clearRect(0, 0, width, height);
-    context.fillStyle = DETAIL_CHART_BG;
-    context.fillRect(0, 0, width, height);
-    drawDetailHistoryChart(context, stock, historyEntry.candles, width, height);
+    drawDetailHistoryChart(context, stock, historyEntry.candles, width, height, palette);
     return;
   }
   // 備援：官方日K還沒載入時，畫「實際觀測到的價格」折線。
   // 不再用 sine 波偽造K棒影線與成交量柱——沒有的資料就不畫。
   const values = (stock.spark || []).map(Number).filter(Number.isFinite);
-  context.clearRect(0, 0, width, height);
-  context.fillStyle = DETAIL_CHART_BG;
-  context.fillRect(0, 0, width, height);
   if (!values.length) return;
 
   const min = Math.min(...values) * 0.995;
@@ -9836,12 +9863,12 @@ function drawChart(stock) {
     context.stroke();
   }
   drawTechnicalLabelLane(context, plotRight, chartTop, chartBottom, width);
-  context.fillStyle = "#9fb2c6";
+  context.fillStyle = palette.label;
   context.font = "700 11px 'Stock1 Plex Mono', IBM Plex Mono, monospace";
   context.textAlign = "left";
   context.fillText("盤中觀測價（官方日K載入中）", left, 15);
 
-  context.strokeStyle = values.at(-1) >= values[0] ? "#ff2621" : "#21df63";
+  context.strokeStyle = values.at(-1) >= values[0] ? palette.up : palette.down;
   context.lineWidth = 2.4;
   context.lineJoin = "round";
   context.beginPath();
@@ -10640,8 +10667,9 @@ function drawTechnicalChart(data, options = {}) {
   const metrics = prepareCanvas(canvas);
   if (!metrics) return null;
   const { context, width, height } = metrics;
+  const palette = chartPalette();
   context.clearRect(0, 0, width, height);
-  context.fillStyle = TECHNICAL_CHART_BG;
+  context.fillStyle = palette.background || TECHNICAL_CHART_BG;
   context.fillRect(0, 0, width, height);
 
   if (!data?.candles?.length) {
@@ -10707,7 +10735,7 @@ function drawTechnicalChart(data, options = {}) {
     context.stroke();
   }
   drawTechnicalLabelLane(context, plotRight, top, priceBottom, width);
-  context.fillStyle = "#8aa0b5";
+  context.fillStyle = palette.axis;
   context.font = `700 ${fontPx(11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   context.textAlign = "right";
   for (const tickPrice of niceTicks(min, max, 5)) {
@@ -10734,8 +10762,8 @@ function drawTechnicalChart(data, options = {}) {
   drawTechnicalTrendLine(context, data.trendLines?.resistance, indexToX, priceToY, candles.length, "#ff8093", "壓力", { labelX, plotRight, top, bottom: priceBottom, compact: true, showTick: false });
   drawTechnicalFibonacci(context, data.fibonacci, left, plotRight, priceToY, { labelX, plotRight, top, bottom: priceBottom, compact: true, showTicks: false });
 
-  if (!options.hiddenLines?.has("MA5")) drawTechnicalSeries(context, visible.map((item) => item.maShort), lx, priceToY, "#2db7ff", 1.7);
-  if (!options.hiddenLines?.has("MA20")) drawTechnicalSeries(context, visible.map((item) => item.maMid), lx, priceToY, "#ffd94d", 1.7);
+  if (!options.hiddenLines?.has("MA5")) drawTechnicalSeries(context, visible.map((item) => item.maShort), lx, priceToY, palette.ma5, 1.7);
+  if (!options.hiddenLines?.has("MA20")) drawTechnicalSeries(context, visible.map((item) => item.maMid), lx, priceToY, palette.ma20, 1.7);
 
   visible.forEach((candle, i) => {
     const x = lx(i);
@@ -10744,25 +10772,28 @@ function drawTechnicalChart(data, options = {}) {
     const yHigh = priceToY(candle.high);
     const yLow = priceToY(candle.low);
     const up = candle.close >= candle.open;
-    context.strokeStyle = up ? "#ff4a45" : "#21df63";
-    context.fillStyle = up ? "#ff3430" : "#16c95b";
+    context.strokeStyle = up ? palette.wickUp : palette.down;
+    context.fillStyle = up ? palette.bodyUp : palette.bodyDown;
     context.lineWidth = 1;
     context.beginPath();
     context.moveTo(x, yHigh);
     context.lineTo(x, yLow);
     context.stroke();
-    drawCandleBody(context, up, x - candleWidth / 2, Math.min(yOpen, yClose), candleWidth, Math.max(2, Math.abs(yClose - yOpen)), TECHNICAL_CHART_BG);
+    drawCandleBody(context, up, x - candleWidth / 2, Math.min(yOpen, yClose), candleWidth, Math.max(2, Math.abs(yClose - yOpen)), palette.background || TECHNICAL_CHART_BG);
   });
 
   if (clipPrice) context.restore();
 
   const maxVolume = Math.max(...visible.map((item) => item.volumeLots || 0), 1);
+  context.save();
+  context.globalAlpha = 0.52;
   visible.forEach((candle, i) => {
     const x = lx(i);
     const barHeight = ((candle.volumeLots || 0) / maxVolume) * (volumeBottom - volumeTop);
-    context.fillStyle = candle.close >= candle.open ? "rgba(255, 52, 48, 0.52)" : "rgba(33, 223, 99, 0.52)";
+    context.fillStyle = candle.close >= candle.open ? palette.bodyUp : palette.down;
     context.fillRect(x - candleWidth / 2, volumeBottom - barHeight, candleWidth, barHeight);
   });
+  context.restore();
   // 均量線（5）：用絕對索引計算，視窗左緣也連續。放大檢視才畫，避免內嵌小圖變亂。
   if (options.enlarged) {
     const volToY = (v) => volumeBottom - (Math.max(0, v) / maxVolume) * (volumeBottom - volumeTop);
@@ -10776,19 +10807,19 @@ function drawTechnicalChart(data, options = {}) {
       }
       return count ? sum / count : null;
     });
-    drawTechnicalSeries(context, volMa, lx, volToY, "#ffb454", 1.5);
+    drawTechnicalSeries(context, volMa, lx, volToY, palette.volumeMa, 1.5);
   }
-  context.fillStyle = "#9fb2c6";
+  context.fillStyle = palette.label;
   context.font = `700 ${fontPx(11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   context.textAlign = "left";
   context.fillText("Volume", left, volumeTop - 6);
   if (options.enlarged) {
     const volW = context.measureText("Volume").width;
-    context.fillStyle = "#ffb454";
+    context.fillStyle = palette.volumeMa;
     context.fillText("均量5", left + volW + fontPx(10), volumeTop - 6);
   }
 
-  context.fillStyle = "#8aa0b5";
+  context.fillStyle = palette.axis;
   context.font = `700 ${fontPx(11)}px 'Stock1 Plex Mono', IBM Plex Mono, monospace`;
   context.textAlign = "center";
   let previousTickRight = -Infinity;
@@ -10830,7 +10861,7 @@ function drawTechnicalChart(data, options = {}) {
       const macdToY = (value) => macdMid - (value / macdAbs) * ((macdBottom - macdTop) * 0.44);
       macdInfo = { mid: macdMid, toY: macdToY };
       // 標題（數值改由游標層顯示，跟著被檢視那根）
-      context.fillStyle = "#9fb2c6";
+      context.fillStyle = palette.label;
       context.font = `700 ${fontPx(10)}px 'Stock1 Plex Mono', IBM Plex Mono, Microsoft JhengHei, sans-serif`;
       context.textAlign = "left";
       context.fillText("MACD 8,17,9", left, macdTop - fontPx(5));
@@ -10847,7 +10878,7 @@ function drawTechnicalChart(data, options = {}) {
         if (!Number.isFinite(hist)) return;
         const x = lx(i);
         const y = macdToY(hist);
-        context.fillStyle = hist >= 0 ? "#ff605c" : "#29d7b1";
+        context.fillStyle = hist >= 0 ? palette.oscUp : palette.oscDown;
         context.fillRect(x - candleWidth / 2, Math.min(macdMid, y), candleWidth, Math.max(1, Math.abs(macdMid - y)));
       });
       drawTechnicalSeries(context, visible.map((item) => item.macd?.dif), lx, macdToY, "#f2f7fc", 1.6);
@@ -10893,10 +10924,10 @@ function drawTechnicalChart(data, options = {}) {
   }
   // MA5/MA20 最新值也掛右軸（線色小籤、和頂部圖例同色），與收/壓/撐共用同一套避讓。
   if (!options.hiddenLines?.has("MA5") && Number.isFinite(last?.maShort)) {
-    laneMarkers.push({ label: "MA5", value: laneValue(last.maShort), price: last.maShort, color: "#2db7ff" });
+    laneMarkers.push({ label: "MA5", value: laneValue(last.maShort), price: last.maShort, color: palette.ma5 });
   }
   if (!options.hiddenLines?.has("MA20") && Number.isFinite(last?.maMid)) {
-    laneMarkers.push({ label: "MA20", value: laneValue(last.maMid), price: last.maMid, color: "#ffd94d" });
+    laneMarkers.push({ label: "MA20", value: laneValue(last.maMid), price: last.maMid, color: palette.ma20 });
   }
   if (data.fibonacci?.active) {
     data.fibonacci.levels.forEach((level) => {
@@ -11944,8 +11975,9 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
   const metrics = prepareCanvas(canvas);
   if (!metrics) return null;
   const { context, width, height } = metrics;
+  const palette = chartPalette();
   context.clearRect(0, 0, width, height);
-  context.fillStyle = "#0b1016";
+  context.fillStyle = palette.background || "#0b1016";
   context.fillRect(0, 0, width, height);
 
   if (!data?.candles?.length) {
@@ -11990,7 +12022,7 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
   drawTechnicalCanvasLegend(context, [
     { label: "DIF 白線", color: "#f2f7fc", width: 3 },
     { label: "DEA 紫線", color: "#a78bfa", width: 3 },
-    { label: "OSC 柱", color: "#ff605c", width: 5 },
+    { label: "OSC 柱", color: palette.oscUp, width: 5 },
   ], left + 162, 16, plotRight - 8);
 
   drawTechnicalGrid(context, left, right, top, bottom, width, 3);
@@ -12006,7 +12038,7 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
     const hist = candle.macd?.histogram;
     if (!Number.isFinite(hist)) return;
     const x = indexToX(index);
-    context.fillStyle = hist >= 0 ? "#ff605c" : "#29d7b1";
+    context.fillStyle = hist >= 0 ? palette.oscUp : palette.oscDown;
     context.fillRect(x - candleWidth / 2, Math.min(macdMid, macdToY(hist)), candleWidth, Math.max(1, Math.abs(macdMid - macdToY(hist))));
   });
   drawTechnicalSeries(context, candles.map((item) => item.macd?.dif), indexToX, macdToY, "#f2f7fc", 2);
@@ -12018,7 +12050,7 @@ function drawTechnicalMacdChart(data, viewStart = 0) {
       label: "柱",
       value: formatTechnicalValue(last.histogram, 2),
       price: last.histogram,
-      color: last.histogram >= 0 ? "#ff605c" : "#29d7b1",
+      color: last.histogram >= 0 ? palette.oscUp : palette.oscDown,
       primary: true,
     });
   }
@@ -15102,7 +15134,7 @@ document.addEventListener("click", async (event) => {
     activateScreen(nav.dataset.screen);
     return;
   }
-  // 「更多 → 手機介面」的盤中選股／處置看板入口（5 籤模式下這兩頁不在底部導覽）
+  // 「更多 → 外觀與手機」的盤中選股／處置看板入口（5 籤模式下這兩頁不在底部導覽）
   const goScreen = event.target.closest("[data-go-screen]");
   if (goScreen) {
     activateScreen(goScreen.dataset.goScreen);
@@ -15418,7 +15450,7 @@ function swipeBlockedAt(target) {
   main.addEventListener("pointercancel", () => { swipe = null; }, { passive: true });
 })();
 
-// PWA 安裝：留住 beforeinstallprompt，等使用者在「更多 → 手機介面」按下才 prompt（不在開頁時跳）
+// PWA 安裝：留住 beforeinstallprompt，等使用者在「更多 → 外觀與手機」按下才 prompt（不在開頁時跳）
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   pwaState.deferredPrompt = event;
@@ -15629,6 +15661,13 @@ function watchCanvasDpr() {
 initCanvasResizeObserver();
 watchCanvasDpr();
 window.addEventListener("resize", () => scheduleCanvasRedraw("detail", "technical", "zoom"));
+
+// 外觀切換只需重畫像素，保留目前畫面、表單草稿與行情訂閱。
+document.addEventListener("stock1:appearance", event => {
+  scheduleCanvasRedraw("detail", "technical", "zoom");
+  const name = document.documentElement.dataset.theme === "classic" ? "原版" : "石墨";
+  showToast("已切換至" + name + "外觀" + (event.detail.temporary ? "，僅本頁有效" : ""));
+});
 
 window.addEventListener("popstate", (event) => {
   // 手機返回鍵：先關個股詳情，再退回上一個主畫面。

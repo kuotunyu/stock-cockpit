@@ -20,7 +20,8 @@
 
 | 檔案／目錄 | 責任 |
 |---|---|
-| `index.html`、`app.js`、`styles.css` | 七個主畫面、前端狀態與渲染、Canvas 圖表、桌面／手機樣式；原生 JS，無打包流程 |
+| `index.html`、`app.js`、`styles.css` | 七個主畫面、前端狀態與渲染、Canvas 圖表、桌面／手機樣式。原生 JS，無打包流程 |
+| [appearance.js](../appearance.js)、[appearance.css](../appearance.css) | [看盤外觀](appearance.md)的偏好讀取、切換控制、色票、字級、間距和共用元件 |
 | `server.mjs` | 原生 HTTP API、收盤資料與事件查詢、券商服務組裝、選股排程、交易商品查證與提交 |
 | [trade-costs.mjs](../trade-costs.mjs) | 商品與當沖資格判定、手續費及證交稅估算 |
 | [trade-ledger.mjs](../trade-ledger.mjs) | 驗證交易輸入、保留費稅來源、排序與遷移紀錄、重算權益股數 |

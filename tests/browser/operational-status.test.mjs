@@ -29,19 +29,32 @@ test('保存、正式零訊號與補驗受阻保持分列，查詢與鍵盤收�
     assert.equal(await page.locator('.operational-reasons').evaluate(node => node.open), false);
     for (const width of [375, 768, 1280, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
+      let naturalSizes;
       for (const zoom of [1, 2]) {
-        await fixture.emulateTextZoom(zoom, ['#operationalStatusToggle', '.operational-rows dt', '.operational-rows dd', '.operational-status button']);
+        const measured = await fixture.emulateTextZoom(zoom, ['#operationalStatusToggle', '.operational-rows dt', '.operational-rows dd', '.operational-status button']);
+        if (zoom === 1) naturalSizes = measured.map(item => item.after);
+        else assert.deepEqual(measured.map(item => item.before), naturalSizes, '換尺寸後 200% 應以本尺寸原始字級為基準');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}/${zoom} 無橫向溢出`);
-        for (const row of await panel.locator('.operational-rows > div').all()) {
-          assert.equal(await row.isVisible(), true); const box = await row.boundingBox(); assert.ok(box.width > 0 && box.height > 0);
-          assert.equal(await row.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, '狀態列不截斷');
+        // Read every box from one render. A poll between isVisible and boundingBox
+        // can detach the row being measured, especially under WebKit text zoom.
+        const rows = await panel.locator('.operational-rows > div').evaluateAll(nodes => nodes.map(node => {
+          const { width, height } = node.getBoundingClientRect();
+          return { width, height, visible: getComputedStyle(node).visibility === 'visible',
+            fits: node.scrollWidth <= node.clientWidth + 1 };
+        }));
+        assert.ok(rows.length > 0);
+        for (const row of rows) {
+          assert.ok(row.visible && row.width > 0 && row.height > 0);
+          assert.equal(row.fits, true, '狀態列不截斷');
         }
         await summary.focus(); await page.evaluate(() => renderLiveDataUpdate());
         assert.equal(await page.evaluate(() => document.activeElement.id), 'operationalStatusToggle');
         assert.equal(await panel.evaluate(node => node.open), true);
         await page.mouse.move(0, 0);
         await page.waitForFunction(() => !document.querySelector('#toastStack .toast'));
-        await panel.scrollIntoViewIfNeeded(); await fixture.captureSnapshot(`operational-status-${width}-${zoom * 100}`);
+        // 背景輪詢會替換整段內容。在同一個瀏覽器工作中取得並捲動當前節點。
+        await panel.evaluate(node => node.scrollIntoView({ block: 'nearest' }));
+        await fixture.captureSnapshot(`operational-status-${width}-${zoom * 100}`);
       }
     }
     const requests = [];

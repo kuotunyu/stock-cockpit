@@ -108,7 +108,7 @@ async function capture(mobile) {
     if (url.origin !== new URL(base).origin) return r.abort();
     if (url.pathname.startsWith("/api/")) return r.fulfill(response(url, r.request().method(), broker));
     const file = url.pathname.slice(1) || "index.html";
-    if (/^(index.html|app.js|manifest.json|icon.svg|styles.css|lucide.min.js|portfolio-risk.js|quote-alert-core.js|quote-renderer.js|fonts\/[\w.-]+\.woff2)$/.test(file)) return r.fulfill({ path: file });
+    if (/^(index.html|app.js|manifest.json|icon.svg|styles.css|appearance.css|appearance.js|lucide.min.js|portfolio-risk.js|quote-alert-core.js|quote-renderer.js|fonts\/[\w.-]+\.woff2)$/.test(file)) return r.fulfill({ path: file });
     return r.fulfill({ path: join(site, file) });
   });
   const shot = async name => {

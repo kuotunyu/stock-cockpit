@@ -8,7 +8,12 @@ test('T11 navigation labels remain distinct at 375px and 200% text', {timeout:90
   await f.captureSnapshot('t11-nav-before-or-after-375-text200');
   const geometry=await page.locator('.bottom-nav .nav-label-wide').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,text:n.textContent};}));
   assert.equal(geometry.length,7);for(const [i,r]of geometry.entries()){assert.ok(r.width>0&&r.height>0);assert.ok(r.left>=0&&r.right<=375,JSON.stringify(r));for(const other of geometry.slice(i+1))assert.ok(r.right<=other.left||other.right<=r.left||r.bottom<=other.top||other.bottom<=r.top,JSON.stringify({r,other}));}
-  await visibleNav(page,'more').click();await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  await visibleNav(page,'more').click();
+  await page.evaluate(async () => {
+    // The new settings rows need the same 200% text before measuring the scroll limit.
+    while (window.__stock1BrowserTextZoom.running) await window.__stock1BrowserTextZoom.running;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
   const b=await page.evaluate(()=>({nav:document.querySelector('.bottom-nav').getBoundingClientRect().top,last:document.querySelector('[data-screen-panel="more"]').getBoundingClientRect().bottom}));assert.ok(b.last<=b.nav+1,JSON.stringify(b));
   for(const width of [375,768,1280,1440])for(const factor of [1,2]){
    await page.setViewportSize({width,height:1000});const selector=width<1040?'.bottom-nav .nav-label-wide':'.rail-nav .nav-action span';await f.emulateTextZoom(factor,[selector]);
