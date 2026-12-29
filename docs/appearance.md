@@ -52,6 +52,15 @@
 
 同一份合成行情、最近 60 根日 K，Chromium 在 390 × 844 視窗量得原版的 K 棒橫向繪圖範圍為 178px，石墨為 233px。320 × 844 則從 108px 增至 163px。量測使用 `candleWorkspace.geometry.chartWidth`，不含兩側座標及價位標籤。字體、警示內容與螢幕高度會影響首屏可見範圍。
 
+## 盤中選股
+
+桌面選左側「盤中選股」，手機預設從「更多 → 看盤工具 → 盤中選股」進入。石墨版頂部顯示觀察池，切回原版會隱藏這區。下方策略列的序號跟著目前排序變動。
+
+- **範圍**　分母是已載入的股票，包含自選、預設與訊號股票。下方篩選不影響觀察池，也不能用這批股票推算全市場漲跌家數。
+- **時間**　盤中只計入當日、本輪已確認且通過時效檢查的成交。斷線、缺價、備援、參考價或缺漲跌幅都不當成平盤。休市取可用成交或收盤中日期最新的同一天，最後成交可能早於收盤。
+- **看排行**　漲跌幅度依絕對值排序，保留方向。也能依總量或週轉率排前五檔，缺少該欄的股票不參加該項排名。點一列開啟明細。漲跌幅絕對值或週轉率達 5% 的檔數採聯集，每檔只算一次。
+- **族群強弱**　每檔等權，產業旁的數字是樣本數。長條以當次最大絕對平均漲跌幅為尺度，向右為漲、向左為跌。未知產業仍計入整體。重播的行情與分類皆為示範資料。
+
 ## 維護方式
 
 - [styles.css](../styles.css) 提供原版樣式與共用排版。[appearance.css](../appearance.css) 先定義兩版共用的切換控制，再用 `:root[data-theme="graphite"]` 限定新版色票及元件。新增樣式時分清文字色、圖形色和漲跌停底色。
@@ -61,6 +70,8 @@
 - [Market Replay 建置](../scripts/build-pages.mjs) 在外觀腳本加上 `data-preview`。展示重新整理後回到石墨，不存取站台外觀偏好。正式站的 [離線外殼](../sw.js) 同時快取外觀腳本與樣式。
 
 ## 驗證
+
+`node --test tests/backend/quote-providers.test.mjs tests/frontend/market-pulse.test.mjs tests/browser/market-pulse.test.mjs` 可驗證產業資料、觀察池計算、手機導覽與外觀切換。
 
 ```sh
 node --test tests/frontend/candle-comparison.test.mjs tests/frontend/chart-workspace-layout.test.mjs

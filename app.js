@@ -5361,6 +5361,7 @@ function mergeOfficialQuote(stock, quote) {
   stock.official = true;
   stock.source = quote.source;
   stock.sourceKind = quote.sourceKind;
+  stock.quoteIndustry = typeof quote.industry === "string" ? quote.industry.trim() : "";
   stock.technicalPeriod = quote.sourceKind === "technical-history" ? quote.technicalPeriod : null;
   stock.priceOrigin = quote.priceOrigin || null;
   stock.exchange = quote.exchange;
@@ -9259,6 +9260,113 @@ function renderStrategies() {
     </button>`)
     .join("");
 }
+
+// 觀察池包含自選、預設與策略股票，範圍不隨下方選股條件改變。
+const marketPulse = document.getElementById("marketPulse");
+let poolSort = "move";
+let lastLeaderMarkup = "";
+
+function poolSnapshot(pool, now, open) {
+  const today = getTaiwanIsoDate(new Date(now));
+  let day = open ? today : "";
+  const rows = [];
+  for (const stock of pool) {
+    const stamp = Stock1Risk.quoteStamp(stock.asOf);
+    if (!stamp || stamp.day > today || (stamp.timed && stamp.ms > now + CLOCK_TOLERANCE_MS)
+      || stock.priceOrigin === "yahoo" || referencePrice(stock) || !Number.isFinite(stock.change) || !positivePriceOrNull(stock.price)
+      || stock.quoteMissing || stock.riskQuote?.price === null) continue;
+    if (open) {
+      if (stamp.day !== today || !hasWatchTrade(stock) || quoteRoundStatus(stock, now, true).warning) continue;
+    } else {
+      const close = stock.sourceKind === "daily-close" || stock.priceOrigin === "broker-close";
+      if (!close && !hasWatchTrade(stock)) continue;
+      if (stamp.day > day) day = stamp.day;
+    }
+    rows.push({ stock, day: stamp.day });
+  }
+  const eligible = rows.filter(row => row.day === day).map(row => row.stock);
+  let up = 0, down = 0, sum = 0;
+  for (const stock of eligible) {
+    if (stock.change > 0) up++;
+    if (stock.change < 0) down++;
+    sum += stock.change;
+  }
+  const count = eligible.length;
+  return { day, eligible, count, up, down, flat: count - up - down, mean: count ? sum / count : null };
+}
+
+function poolRankings(eligible, mode) {
+  const groups = new Map();
+  const leaders = [];
+  let unknown = 0;
+  for (const stock of eligible) {
+    if (stock.quoteIndustry) {
+      const group = groups.get(stock.quoteIndustry) || { name: stock.quoteIndustry, sum: 0, count: 0 };
+      group.sum += stock.change;
+      group.count++;
+      groups.set(group.name, group);
+    } else unknown++;
+    const value = mode === "volume" ? stock.total : mode === "turnover" ? stock.turnover : Math.abs(stock.change);
+    if (Number.isFinite(value) && value >= 0) leaders.push({ stock, value });
+  }
+  const sectors = [...groups.values()].map(g => ({ ...g, mean: g.sum / g.count }))
+    .sort((a,b) => b.mean - a.mean || a.name.localeCompare(b.name,"zh-Hant"));
+  leaders.sort((a,b) => b.value - a.value || a.stock.code.localeCompare(b.stock.code));
+  return { sectors, unknown, leaders: leaders.slice(0,5) };
+}
+
+function renderMarketPulse() {
+  if (state.screen !== "screener" || document.documentElement.dataset.theme !== "graphite") return;
+  const now = marketNow();
+  const open = isTaiwanMarketSession(new Date(now));
+  const { day, eligible, count, up, down, flat, mean } = poolSnapshot(stocks, now, open);
+  const label = open ? "盤中" : day ? compactDateLabel(day) : "最近";
+  const title = marketPulse.querySelector("#poolCount");
+  title.textContent = label + "觀察池 " + count + "/" + stocks.length;
+  const averageNode = marketPulse.querySelector("#poolMean");
+  averageNode.textContent = count ? "平均 " + formatSignedPercent(mean) : "暫無可比報價";
+  averageNode.className = toneFromNet(mean);
+  marketPulse.querySelector(".pulse-caption b").textContent = marketPulse.open ? "收合" : "看排行";
+  const bars = marketPulse.querySelector(".pool-track").children;
+  [up,flat,down].forEach((n,i) => { bars[i].style.flexGrow = String(n); });
+  const counts = marketPulse.querySelector(".pool-counts").children;
+  ["漲 " + up, "平 " + flat, "跌 " + down, "未納入 " + (stocks.length - count)].forEach((v,i) => { counts[i].textContent = v; });
+  if (!marketPulse.open) return;
+  const { sectors, unknown, leaders } = poolRankings(eligible, poolSort);
+  const max = Math.max(0.01, ...sectors.map(g => Math.abs(g.mean)));
+  const groups = document.getElementById("poolGroups");
+  groups.innerHTML = sectors.map(g => `<div class="${toneFromNet(g.mean)}"><span>${escapeHtml(g.name)} · ${g.count}</span><i aria-hidden="true"></i><b>${formatSignedPercent(g.mean)}</b></div>`).join("") || "尚無可比較的產業資料";
+  [...groups.children].forEach((row,i) => row.style.setProperty("--size", Math.abs(sectors[i].mean) / max * 50 + "%"));
+  const rank = document.getElementById("poolLeaders");
+  const prior = document.activeElement?.dataset?.poolCode;
+  const markup = leaders.map(({stock:s,value},i) => {
+    const metric = poolSort === "volume" ? formatNumber(value) + " 張" : poolSort === "turnover" ? formatNumber(value,2) + "%" : formatQuotePrice(s.price);
+    return `<button type="button" data-pool-code="${escapeHtml(s.code)}"><small>${i+1}</small><span>${escapeHtml(s.code)} ${escapeHtml(s.name)}</span><span>${metric}</span><b class="${toneFromNet(s.change)}">${formatSignedPercent(s.change)}</b></button>`;
+  }).join("") || "沒有可排行的資料";
+  if (markup !== lastLeaderMarkup) {
+    lastLeaderMarkup = markup;
+    rank.innerHTML = markup;
+    if (prior) ([...rank.children].find(n => n.dataset.poolCode === prior) || marketPulse.querySelector("summary")).focus({preventScroll:true});
+  }
+  const unusual = eligible.filter(s => Math.abs(s.change) >= 5 || s.turnover >= 5).length;
+  document.getElementById("poolBasis").textContent = "漲跌達 5% 或週轉率達 5% 共 " + unusual + " 檔。" + (open ? "只計入本輪確認的盤中成交。" : "只計入同一日期的最後成交或收盤。")
+    + "觀察池獨立於下方篩選，不代表全市場。產業旁為檔數，未知 " + unknown + " 檔。漲跌幅度依絕對值排序，排行最多五檔。";
+}
+
+marketPulse.addEventListener("toggle", renderMarketPulse);
+marketPulse.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.poolSort) {
+    poolSort = button.dataset.poolSort;
+    marketPulse.querySelectorAll("[data-pool-sort]").forEach(node => node.setAttribute("aria-pressed", String(node === button)));
+    renderMarketPulse();
+  } else if (button.dataset.poolCode) {
+    state.selectedCode = state.technicalCode = button.dataset.poolCode;
+    render();
+    openDetailPanel([...marketPulse.querySelectorAll("[data-pool-code]")].find(n => n.dataset.poolCode === state.selectedCode) || marketPulse.querySelector("summary"));
+  }
+});
 
 function renderStrategyInfo() {
   if (!el.strategyInfo) return;
@@ -14433,6 +14541,7 @@ function renderActiveScreen({ live = false } = {}) {
   }
 
   if (state.screen === "screener") {
+    renderMarketPulse();
     renderStrategies();
     document.querySelectorAll("[data-universe]").forEach((button) => {
       button.classList.toggle("is-active", button.dataset.universe === state.universe);
@@ -16096,6 +16205,7 @@ document.addEventListener("stock1:watch-density", event => {
 
 // 外觀切換只需重畫像素，保留目前畫面、表單草稿與行情訂閱。
 document.addEventListener("stock1:appearance", event => {
+  renderMarketPulse();
   scheduleCanvasRedraw("detail", "technical", "zoom");
   const name = document.documentElement.dataset.theme === "classic" ? "原版" : "石墨";
   showToast("已切換至" + name + "外觀" + (event.detail.temporary ? "，僅本頁有效" : ""));
@@ -17010,6 +17120,7 @@ document.getElementById("qhRetry").addEventListener("click", () => {
 });
 function refreshWatchWarnings() {
   if (document.hidden) return;
+  if (state.screen === "screener") renderMarketPulse();
   if (state.screen === "more" && state.morePanel === "alerts") {
     const list = document.getElementById("alertCenterList");
     if (!list) return;

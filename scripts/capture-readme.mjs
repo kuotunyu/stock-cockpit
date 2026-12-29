@@ -144,10 +144,23 @@ async function capture(mobile) {
   await page.goto(base + "?screen=overnight");
   await page.waitForFunction(() => quoteMonitor.received && !marketDataController);
   await shot(mobile ? "mobile-overview" : "screen-overnight");
+  async function capturePulse() {
+    await page.click("#marketPulse summary");
+    await page.locator("#poolLeaders button").first().waitFor();
+    await page.locator("#poolGroups div").first().waitFor();
+    await shot(mobile ? "mobile-pulse" : "screen-pulse");
+    await page.click("#marketPulse summary");
+  }
+  if (mobile) {
+    await nav("more");
+    await page.click("[data-go-screen=screener]");
+    await capturePulse();
+  }
   if (!mobile) for (const screen of ["screener", "strategy", "surveillance"]) {
     await nav(screen);
     if (screen === "surveillance") await page.click("[data-surv-tab=inDisposition]");
     await shot("screen-" + screen);
+    if (screen === "screener") await capturePulse();
   }
   await nav("technical");
   await page.fill("#technicalCode", "2330");
@@ -217,7 +230,7 @@ try {
   await capture(false);
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
-  assert.equal(gallery.size, 16);
+  assert.equal(gallery.size, 18);
   for (const [name, png] of gallery) {
     if (process.argv.includes("--alerts-only") && name !== "mobile-alerts") continue;
     await writeFile(join("docs/assets", name + ".png"), png);

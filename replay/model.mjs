@@ -1,6 +1,8 @@
 export const OPEN = Date.parse("2026-09-07T01:00:00Z");
 export const END = 16200;
 export const disconnected = t => t >= 10800 && t < 10840;
+// 重播的固定示範分類，不用於正式行情。
+const sampleIndustries = ["半導體","電子製造","半導體","電子零組件","金融","航運","","半導體","美妝","電子製造","半導體","金融","半導體","光電","通信"];
 export const symbols = [
   ["2330","台積電",1190,5], ["2317","鴻海",201,0.5], ["2454","聯發科",1420,5],
   ["2308","台達電",812,1], ["2881","富邦金",84,0.1], ["2603","長榮",194,0.5],
@@ -41,7 +43,7 @@ export function quote(symbol, seconds) {
   const bar = series[Math.floor(seconds/5)];
   const change = round(bar.price-previousClose);
   const volumeLots = 30+Math.floor(seconds*(3.7-i/6));
-  return {code,name,exchange,previousClose,...bar,open:series[0].price,change,changePct:round(change*100/previousClose),
+  return {code,name,exchange,previousClose,industry:sampleIndustries[i],...bar,open:series[0].price,change,changePct:round(change*100/previousClose),
     volumeLots,unitLots:1+i,turnoverPct:round(volumeLots/15000),source:"合成行情",sourceKind:"realtime",
     priceOrigin:"mis-z",priceStale:false,asOf:new Date(OPEN+seconds*1000).toISOString()};
 }

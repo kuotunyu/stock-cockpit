@@ -119,6 +119,28 @@
         </section>
 
         <section class="screen screener-screen" data-screen-panel="screener">
+          <details id="marketPulse">
+            <summary>
+              <span class="pulse-caption"><strong id="poolCount">觀察池</strong><span id="poolMean"></span><b>看排行</b></span>
+              <span class="pool-track" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="pool-counts"><span></span><span></span><span></span><span></span></span>
+            </summary>
+            <div class="pool-body">
+              <div class="pool-industries">
+                <h3>族群強弱 <small>等權平均</small></h3>
+                <div id="poolGroups"></div>
+              </div>
+              <div class="pool-leaders">
+                <div class="pool-sort" role="group" aria-label="觀察池排行依據">
+                  <button type="button" data-pool-sort="move" aria-pressed="true">漲跌幅度</button>
+                  <button type="button" data-pool-sort="volume" aria-pressed="false">總量</button>
+                  <button type="button" data-pool-sort="turnover" aria-pressed="false">週轉率</button>
+                </div>
+                <div id="poolLeaders"></div>
+              </div>
+              <p id="poolBasis"></p>
+            </div>
+          </details>
           <div class="screen-head compact">
             <p class="screen-scope-note"><span class="scope-note-text"><strong data-screener-scope-lead>最近行情</strong><span data-screener-scope-cadence>動能</span><span class="scope-extra"> · 僅依已載入的股票估算</span></span><button type="button" class="scope-note-toggle" data-scope-note-toggle aria-expanded="true">收合</button></p>
             <div class="segment-tabs" role="tablist" aria-label="選股模式">

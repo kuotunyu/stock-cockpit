@@ -56,7 +56,10 @@ test("供應商實例各自快取清單與 MIS 列，同一實例的重疊查詢
     return createQuoteProviders({
       ...feed, dataSourceLabels: { official: "官方", broker: "券商" },
       normalizeDataSource: source => source, getReferenceData: async () => reference,
-      getCompanyDirectory: async () => ({ issuedShares: new Map() }),
+      getCompanyDirectory: async () => ({
+        issuedShares: new Map(),
+        companyMeta: new Map([[ref.code, { industry: "半導體業" }]])
+      }),
       peekDividendSchedule: () => null, computeTurnoverPct: () => null,
     }).getDataProvider("official");
   }
@@ -65,5 +68,6 @@ test("供應商實例各自快取清單與 MIS 列，同一實例的重疊查詢
   const read = async provider => (await provider.getQuotes([ref.code])).quotes[0].price;
   assert.deepEqual(await Promise.all([read(a), read(a), read(b)]), [101, 101, 102]);
   assert.equal(await read(a), 101);
+  assert.equal((await a.getQuotes([ref.code])).quotes[0].industry, "半導體業");
   assert.equal(calls, 2);
 });

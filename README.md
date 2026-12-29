@@ -25,6 +25,8 @@
 
 在技術分析頁按「比較」，再用左右鍵或手指滑到另一根 K 棒，即可對照兩個日期的收盤價。放大後能鎖定十字游標，逐根看價量與 MACD。[桌面兩點比較](docs/assets/screen-technical.png) · [手機放大圖](docs/assets/mobile-zoom.png) · [讀圖方式](docs/appearance.md#技術分析工作區)
 
+在「盤中選股」展開「看排行」，比較觀察池內的漲跌分布與產業強弱，點排行就能查個股。手機從「更多」進入。[桌面總覽](docs/assets/screen-pulse.png) · [手機排行](docs/assets/mobile-pulse.png) · [統計口徑](docs/appearance.md#盤中選股)
+
 **兩個可重現的效能實驗**　以下時間取第 95 百分位（p95），反映較慢的那批操作。
 
 - [1,000 檔同時改價](#一千檔同時改價)　排名固定時，畫面更新 p95 從 **339.2 降至 193.7 ms**。排名反轉時，結果反而慢了 26.9 ms。

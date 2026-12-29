@@ -182,6 +182,8 @@ export function createQuoteProviders({
     const dividendMap = peekDividendSchedule();
     const todayCompact = toTaipeiCompactDate();
     for (const quote of quotes) {
+      const industry = companyDirectory.companyMeta?.get(quote.code)?.industry;
+      if (industry) quote.industry = industry;
       quote.issuedShares = issuedShares.get(quote.code) ?? null;
       quote.turnoverPct = computeTurnoverPct(quote.volumeLots, quote.issuedShares);
       const upcoming = dividendMap?.get(quote.code)?.[0] || null; // 最近一筆未來除權息
