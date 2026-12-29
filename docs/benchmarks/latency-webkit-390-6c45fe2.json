@@ -1,0 +1,491 @@
+{
+  "node": "v24.20.0",
+  "platform": "win32",
+  "arch": "x64",
+  "engine": "webkit",
+  "version": "26.6",
+  "width": 390,
+  "repeats": 20,
+  "summary": [
+    {
+      "size": 1,
+      "lag": 0,
+      "mode": "whole",
+      "n": 20,
+      "frame": [
+        58,
+        73
+      ],
+      "decision": [
+        15,
+        32
+      ],
+      "complete": [
+        23,
+        41
+      ]
+    },
+    {
+      "size": 1,
+      "lag": 0,
+      "mode": "preview",
+      "n": 20,
+      "frame": [
+        57,
+        63
+      ],
+      "decision": [
+        14,
+        30
+      ],
+      "complete": [
+        22,
+        38
+      ]
+    },
+    {
+      "size": 25,
+      "lag": 0,
+      "mode": "whole",
+      "n": 20,
+      "frame": [
+        57,
+        71
+      ],
+      "decision": [
+        14,
+        32
+      ],
+      "complete": [
+        22,
+        39
+      ]
+    },
+    {
+      "size": 25,
+      "lag": 0,
+      "mode": "preview",
+      "n": 20,
+      "frame": [
+        58,
+        74
+      ],
+      "decision": [
+        15,
+        32
+      ],
+      "complete": [
+        24,
+        41
+      ]
+    },
+    {
+      "size": 100,
+      "lag": 0,
+      "mode": "whole",
+      "n": 20,
+      "frame": [
+        57,
+        72
+      ],
+      "decision": [
+        15,
+        33
+      ],
+      "complete": [
+        23,
+        42
+      ]
+    },
+    {
+      "size": 100,
+      "lag": 0,
+      "mode": "preview",
+      "n": 20,
+      "frame": [
+        58,
+        72
+      ],
+      "decision": [
+        15,
+        34
+      ],
+      "complete": [
+        23,
+        42
+      ]
+    },
+    {
+      "size": 101,
+      "lag": 0,
+      "mode": "whole",
+      "n": 20,
+      "frame": [
+        68,
+        78
+      ],
+      "decision": [
+        16,
+        34
+      ],
+      "complete": [
+        27,
+        43
+      ]
+    },
+    {
+      "size": 101,
+      "lag": 0,
+      "mode": "preview",
+      "n": 20,
+      "frame": [
+        72,
+        86
+      ],
+      "decision": [
+        21,
+        39
+      ],
+      "complete": [
+        30,
+        49
+      ]
+    },
+    {
+      "size": 101,
+      "lag": 180,
+      "mode": "whole",
+      "n": 20,
+      "frame": [
+        232,
+        247
+      ],
+      "decision": [
+        192,
+        203
+      ],
+      "complete": [
+        201,
+        212
+      ]
+    },
+    {
+      "size": 101,
+      "lag": 180,
+      "mode": "preview",
+      "n": 20,
+      "frame": [
+        56,
+        64
+      ],
+      "decision": [
+        200,
+        203
+      ],
+      "complete": [
+        208,
+        215
+      ]
+    },
+    {
+      "size": 300,
+      "lag": 180,
+      "mode": "whole",
+      "n": 20,
+      "frame": [
+        249,
+        258
+      ],
+      "decision": [
+        201,
+        209
+      ],
+      "complete": [
+        211,
+        220
+      ]
+    },
+    {
+      "size": 300,
+      "lag": 180,
+      "mode": "preview",
+      "n": 20,
+      "frame": [
+        56,
+        63
+      ],
+      "decision": [
+        202,
+        206
+      ],
+      "complete": [
+        210,
+        216
+      ]
+    }
+  ],
+  "samples": [
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":-1,"batches":[{"count":1,"sent":1,"ok":true,"received":12}],"applied":13,"preview":null,"dom":23,"frame":58,"decision":14,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":-1,"batches":[{"count":1,"sent":1,"ok":true,"received":10}],"applied":11,"preview":null,"dom":29,"frame":73,"decision":12,"checks":1,"fired":1,"complete":29,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":0,"batches":[{"count":1,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":40,"frame":62,"decision":32,"checks":1,"fired":1,"complete":40,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":0,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":1,"batches":[{"count":1,"sent":1,"ok":true,"received":12}],"applied":13,"preview":null,"dom":22,"frame":48,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":1,"batches":[{"count":1,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":19,"frame":53,"decision":11,"checks":1,"fired":1,"complete":19,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":2,"batches":[{"count":1,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":19,"frame":55,"decision":11,"checks":1,"fired":1,"complete":19,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":2,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":20,"frame":58,"decision":14,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":3,"batches":[{"count":1,"sent":0,"ok":true,"received":16}],"applied":17,"preview":null,"dom":30,"frame":74,"decision":21,"checks":1,"fired":1,"complete":30,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":3,"batches":[{"count":1,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":41,"frame":62,"decision":32,"checks":1,"fired":1,"complete":41,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":4,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":4,"batches":[{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":13,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":5,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":58,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":5,"batches":[{"count":1,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":25,"frame":58,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":6,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":26,"frame":73,"decision":18,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":6,"batches":[{"count":1,"sent":1,"ok":true,"received":29}],"applied":29,"preview":null,"dom":38,"frame":63,"decision":30,"checks":1,"fired":1,"complete":38,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":7,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":7,"batches":[{"count":1,"sent":0,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":8,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":25,"frame":58,"decision":15,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":8,"batches":[{"count":1,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":20,"frame":55,"decision":12,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":9,"batches":[{"count":1,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":20,"frame":56,"decision":12,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":9,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":29,"frame":74,"decision":16,"checks":1,"fired":1,"complete":29,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":10,"batches":[{"count":1,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":18,"frame":54,"decision":11,"checks":1,"fired":1,"complete":18,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":10,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":59,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":11,"batches":[{"count":1,"sent":1,"ok":true,"received":29}],"applied":30,"preview":null,"dom":40,"frame":60,"decision":32,"checks":1,"fired":1,"complete":40,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":11,"batches":[{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":57,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":12,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":20,"frame":58,"decision":14,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":12,"batches":[{"count":1,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":24,"frame":58,"decision":16,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":13,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":24,"frame":56,"decision":16,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":13,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":14,"preview":null,"dom":22,"frame":58,"decision":15,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":14,"batches":[{"count":1,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":41,"frame":62,"decision":32,"checks":1,"fired":1,"complete":41,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":14,"batches":[{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":56,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":15,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":59,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":15,"batches":[{"count":1,"sent":0,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":58,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":16,"batches":[{"count":1,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":20,"frame":56,"decision":12,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":16,"batches":[{"count":1,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":17,"batches":[{"count":1,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":24,"frame":59,"decision":16,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":17,"batches":[{"count":1,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":40,"frame":63,"decision":32,"checks":1,"fired":1,"complete":40,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":18,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":56,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":18,"batches":[{"count":1,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":25,"frame":44,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"preview","lag":0,"fault":"none","iteration":19,"batches":[{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":18,"frame":57,"decision":13,"checks":1,"fired":1,"complete":18,"error":false,"finalPrice":"1230","history":1},
+    {"size":1,"mode":"whole","lag":0,"fault":"none","iteration":19,"batches":[{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":58,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":-1,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":14,"preview":null,"dom":23,"frame":56,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":-1,"batches":[{"count":25,"sent":1,"ok":true,"received":9}],"applied":9,"preview":null,"dom":18,"frame":53,"decision":11,"checks":1,"fired":1,"complete":18,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":0,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":0,"batches":[{"count":25,"sent":0,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":1,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":1,"batches":[{"count":25,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":24,"frame":57,"decision":15,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":2,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":58,"decision":15,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":2,"batches":[{"count":25,"sent":9,"ok":true,"received":19}],"applied":19,"preview":null,"dom":31,"frame":65,"decision":21,"checks":1,"fired":1,"complete":31,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":3,"batches":[{"count":25,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":25,"frame":70,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":3,"batches":[{"count":25,"sent":0,"ok":true,"received":18}],"applied":19,"preview":null,"dom":28,"frame":71,"decision":20,"checks":1,"fired":1,"complete":28,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":4,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":4,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":58,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":5,"batches":[{"count":25,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":20,"frame":55,"decision":12,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":5,"batches":[{"count":25,"sent":0,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":6,"batches":[{"count":25,"sent":1,"ok":true,"received":30}],"applied":30,"preview":null,"dom":39,"frame":61,"decision":32,"checks":1,"fired":1,"complete":39,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":6,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":56,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":7,"batches":[{"count":25,"sent":1,"ok":true,"received":26}],"applied":26,"preview":null,"dom":37,"frame":58,"decision":27,"checks":1,"fired":1,"complete":37,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":7,"batches":[{"count":25,"sent":2,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":8,"batches":[{"count":25,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":58,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":8,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":57,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":9,"batches":[{"count":25,"sent":1,"ok":true,"received":8}],"applied":8,"preview":null,"dom":21,"frame":76,"decision":9,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":9,"batches":[{"count":25,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":21,"frame":55,"decision":12,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":10,"batches":[{"count":25,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":20,"frame":58,"decision":12,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":10,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":24,"frame":57,"decision":15,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":11,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":56,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":11,"batches":[{"count":25,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":23,"frame":57,"decision":12,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":12,"batches":[{"count":25,"sent":0,"ok":true,"received":11}],"applied":12,"preview":null,"dom":22,"frame":57,"decision":13,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":12,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":13,"batches":[{"count":25,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":43,"frame":65,"decision":35,"checks":1,"fired":1,"complete":43,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":13,"batches":[{"count":25,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":21,"frame":56,"decision":13,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":14,"batches":[{"count":25,"sent":1,"ok":true,"received":26}],"applied":26,"preview":null,"dom":38,"frame":60,"decision":29,"checks":1,"fired":1,"complete":38,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":14,"batches":[{"count":25,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":29,"frame":74,"decision":16,"checks":1,"fired":1,"complete":29,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":15,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":13,"preview":null,"dom":25,"frame":71,"decision":15,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":15,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":16,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":14,"preview":null,"dom":26,"frame":72,"decision":15,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":16,"batches":[{"count":25,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":41,"frame":62,"decision":32,"checks":1,"fired":1,"complete":41,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":17,"batches":[{"count":25,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":26,"frame":73,"decision":17,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":17,"batches":[{"count":25,"sent":1,"ok":true,"received":12}],"applied":13,"preview":null,"dom":21,"frame":58,"decision":14,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":18,"batches":[{"count":25,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":18,"batches":[{"count":25,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":40,"frame":62,"decision":32,"checks":1,"fired":1,"complete":40,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"preview","lag":0,"fault":"none","iteration":19,"batches":[{"count":25,"sent":1,"ok":true,"received":14}],"applied":15,"preview":null,"dom":27,"frame":73,"decision":17,"checks":1,"fired":1,"complete":27,"error":false,"finalPrice":"1230","history":1},
+    {"size":25,"mode":"whole","lag":0,"fault":"none","iteration":19,"batches":[{"count":25,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":40,"frame":62,"decision":33,"checks":1,"fired":1,"complete":40,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":1,"ok":true,"received":27}],"applied":27,"preview":null,"dom":40,"frame":61,"decision":29,"checks":1,"fired":1,"complete":40,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":0,"batches":[{"count":100,"sent":2,"ok":true,"received":11}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":13,"preview":null,"dom":22,"frame":57,"decision":15,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":2,"batches":[{"count":100,"sent":1,"ok":true,"received":32}],"applied":32,"preview":null,"dom":42,"frame":63,"decision":34,"checks":1,"fired":1,"complete":42,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":2,"batches":[{"count":100,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":22,"frame":56,"decision":13,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":26,"frame":59,"decision":17,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":30}],"applied":30,"preview":null,"dom":46,"frame":92,"decision":33,"checks":1,"fired":1,"complete":46,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":31}],"applied":32,"preview":null,"dom":42,"frame":63,"decision":34,"checks":1,"fired":1,"complete":42,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":25,"frame":72,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":6,"batches":[{"count":100,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":25,"frame":58,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":6,"batches":[{"count":100,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":58,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":7,"batches":[{"count":100,"sent":1,"ok":true,"received":29}],"applied":33,"preview":null,"dom":48,"frame":81,"decision":38,"checks":1,"fired":1,"complete":48,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":7,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":56,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":14}],"applied":15,"preview":null,"dom":25,"frame":60,"decision":17,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":24,"frame":58,"decision":15,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":10,"batches":[{"count":100,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":58,"decision":16,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":10,"batches":[{"count":100,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":24,"frame":59,"decision":16,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":32}],"applied":32,"preview":null,"dom":42,"frame":63,"decision":34,"checks":1,"fired":1,"complete":42,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":12,"batches":[{"count":100,"sent":1,"ok":true,"received":8}],"applied":8,"preview":null,"dom":18,"frame":53,"decision":10,"checks":1,"fired":1,"complete":18,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":12,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":56,"decision":14,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":55,"decision":14,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":55,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":20,"frame":57,"decision":13,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":31}],"applied":32,"preview":null,"dom":41,"frame":62,"decision":33,"checks":1,"fired":1,"complete":41,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":25,"frame":58,"decision":17,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":24,"frame":59,"decision":16,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":16,"batches":[{"count":100,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":26,"frame":72,"decision":17,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":16,"batches":[{"count":100,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":23,"frame":58,"decision":16,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":17,"batches":[{"count":100,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":21,"frame":55,"decision":14,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":17,"batches":[{"count":100,"sent":1,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":57,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":18,"batches":[{"count":100,"sent":1,"ok":true,"received":16}],"applied":16,"preview":null,"dom":27,"frame":72,"decision":18,"checks":1,"fired":1,"complete":27,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":18,"batches":[{"count":100,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":21,"frame":54,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"preview","lag":0,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":15}],"applied":15,"preview":null,"dom":26,"frame":58,"decision":17,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":100,"mode":"whole","lag":0,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":11}],"applied":11,"preview":null,"dom":21,"frame":56,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":2,"ok":true,"received":15},{"count":1,"sent":2,"ok":true,"received":20}],"applied":20,"preview":16,"dom":20,"frame":72,"decision":22,"checks":1,"fired":1,"complete":31,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":22,"frame":56,"decision":14,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":14}],"applied":14,"preview":null,"dom":25,"frame":59,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":19}],"applied":19,"preview":14,"dom":18,"frame":73,"decision":21,"checks":1,"fired":1,"complete":31,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":11},{"count":1,"sent":1,"ok":true,"received":15}],"applied":16,"preview":11,"dom":15,"frame":70,"decision":18,"checks":1,"fired":1,"complete":26,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":null,"dom":24,"frame":58,"decision":14,"checks":1,"fired":1,"complete":24,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":2,"batches":[{"count":100,"sent":2,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":13}],"applied":13,"preview":null,"dom":23,"frame":58,"decision":15,"checks":1,"fired":1,"complete":23,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":2,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":8,"ok":true,"received":18}],"applied":19,"preview":14,"dom":18,"frame":72,"decision":21,"checks":1,"fired":1,"complete":29,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":3,"batches":[{"count":100,"sent":9,"ok":true,"received":40},{"count":1,"sent":9,"ok":true,"received":46}],"applied":46,"preview":41,"dom":46,"frame":78,"decision":48,"checks":1,"fired":1,"complete":56,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":20,"frame":71,"decision":13,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":4,"batches":[{"count":100,"sent":2,"ok":true,"received":14},{"count":1,"sent":2,"ok":true,"received":14}],"applied":14,"preview":null,"dom":25,"frame":58,"decision":16,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":11},{"count":1,"sent":1,"ok":true,"received":16}],"applied":16,"preview":12,"dom":15,"frame":59,"decision":18,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":20}],"applied":20,"preview":14,"dom":20,"frame":62,"decision":23,"checks":1,"fired":1,"complete":31,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":5,"batches":[{"count":100,"sent":2,"ok":true,"received":20},{"count":1,"sent":2,"ok":true,"received":20}],"applied":20,"preview":null,"dom":31,"frame":52,"decision":22,"checks":1,"fired":1,"complete":31,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":6,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":20,"frame":57,"decision":12,"checks":1,"fired":1,"complete":20,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":6,"batches":[{"count":100,"sent":2,"ok":true,"received":14},{"count":1,"sent":2,"ok":true,"received":27}],"applied":27,"preview":14,"dom":20,"frame":75,"decision":29,"checks":1,"fired":1,"complete":36,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":7,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":18}],"applied":18,"preview":13,"dom":18,"frame":71,"decision":20,"checks":1,"fired":1,"complete":29,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":7,"batches":[{"count":100,"sent":2,"ok":true,"received":31},{"count":1,"sent":3,"ok":true,"received":31}],"applied":31,"preview":null,"dom":42,"frame":63,"decision":33,"checks":1,"fired":1,"complete":42,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":8,"batches":[{"count":100,"sent":2,"ok":true,"received":14},{"count":1,"sent":2,"ok":true,"received":26}],"applied":26,"preview":null,"dom":38,"frame":64,"decision":29,"checks":1,"fired":1,"complete":38,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":2,"ok":true,"received":17}],"applied":17,"preview":12,"dom":17,"frame":70,"decision":19,"checks":1,"fired":1,"complete":30,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":19}],"applied":19,"preview":14,"dom":18,"frame":71,"decision":21,"checks":1,"fired":1,"complete":30,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":true,"received":10}],"applied":10,"preview":null,"dom":27,"frame":72,"decision":12,"checks":1,"fired":1,"complete":27,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":10,"batches":[{"count":100,"sent":2,"ok":true,"received":14},{"count":1,"sent":2,"ok":true,"received":14}],"applied":14,"preview":null,"dom":27,"frame":70,"decision":17,"checks":1,"fired":1,"complete":27,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":10,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":1,"sent":1,"ok":true,"received":27}],"applied":27,"preview":20,"dom":26,"frame":85,"decision":29,"checks":1,"fired":1,"complete":38,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":11,"batches":[{"count":100,"sent":2,"ok":true,"received":10},{"count":1,"sent":2,"ok":true,"received":15}],"applied":15,"preview":10,"dom":15,"frame":67,"decision":18,"checks":1,"fired":1,"complete":28,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":1,"sent":2,"ok":true,"received":9}],"applied":9,"preview":null,"dom":21,"frame":68,"decision":11,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":12,"batches":[{"count":100,"sent":2,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":32}],"applied":32,"preview":null,"dom":42,"frame":77,"decision":34,"checks":1,"fired":1,"complete":42,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":12,"batches":[{"count":100,"sent":1,"ok":true,"received":19},{"count":1,"sent":1,"ok":true,"received":24}],"applied":24,"preview":19,"dom":24,"frame":77,"decision":27,"checks":1,"fired":1,"complete":36,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":2,"ok":true,"received":25}],"applied":25,"preview":13,"dom":17,"frame":72,"decision":27,"checks":1,"fired":1,"complete":37,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":13,"batches":[{"count":100,"sent":2,"ok":true,"received":12},{"count":1,"sent":2,"ok":true,"received":12}],"applied":12,"preview":null,"dom":25,"frame":70,"decision":15,"checks":1,"fired":1,"complete":25,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":14,"batches":[{"count":100,"sent":2,"ok":true,"received":32},{"count":1,"sent":2,"ok":true,"received":32}],"applied":32,"preview":null,"dom":46,"frame":69,"decision":34,"checks":1,"fired":1,"complete":46,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":1,"ok":true,"received":36}],"applied":36,"preview":32,"dom":36,"frame":86,"decision":39,"checks":1,"fired":1,"complete":49,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":1,"sent":1,"ok":true,"received":21}],"applied":21,"preview":16,"dom":21,"frame":77,"decision":23,"checks":1,"fired":1,"complete":44,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":23},{"count":1,"sent":1,"ok":true,"received":23}],"applied":23,"preview":null,"dom":35,"frame":77,"decision":26,"checks":1,"fired":1,"complete":35,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":16,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":1,"ok":true,"received":31}],"applied":31,"preview":null,"dom":43,"frame":78,"decision":34,"checks":1,"fired":1,"complete":43,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":16,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":19}],"applied":19,"preview":14,"dom":19,"frame":72,"decision":21,"checks":1,"fired":1,"complete":30,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":17,"batches":[{"count":100,"sent":1,"ok":true,"received":32},{"count":1,"sent":2,"ok":true,"received":37}],"applied":37,"preview":32,"dom":36,"frame":94,"decision":39,"checks":1,"fired":1,"complete":49,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":17,"batches":[{"count":100,"sent":2,"ok":true,"received":20},{"count":1,"sent":2,"ok":true,"received":20}],"applied":20,"preview":null,"dom":31,"frame":78,"decision":22,"checks":1,"fired":1,"complete":31,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":18,"batches":[{"count":100,"sent":2,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":32}],"applied":32,"preview":null,"dom":43,"frame":80,"decision":34,"checks":1,"fired":1,"complete":43,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":18,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":1,"sent":1,"ok":true,"received":12}],"applied":12,"preview":8,"dom":12,"frame":55,"decision":13,"checks":1,"fired":1,"complete":21,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":0,"fault":"none","iteration":19,"batches":[{"count":100,"sent":2,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":18}],"applied":18,"preview":14,"dom":18,"frame":70,"decision":20,"checks":1,"fired":1,"complete":28,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":0,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":13}],"applied":13,"preview":null,"dom":22,"frame":56,"decision":15,"checks":1,"fired":1,"complete":22,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":true,"received":196}],"applied":196,"preview":11,"dom":15,"frame":54,"decision":199,"checks":1,"fired":1,"complete":206,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":1,"ok":true,"received":21},{"count":1,"sent":1,"ok":true,"received":190}],"applied":190,"preview":null,"dom":200,"frame":234,"decision":192,"checks":1,"fired":1,"complete":200,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":188}],"applied":188,"preview":null,"dom":197,"frame":222,"decision":190,"checks":1,"fired":1,"complete":197,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":1,"sent":2,"ok":true,"received":199}],"applied":199,"preview":8,"dom":13,"frame":53,"decision":201,"checks":1,"fired":1,"complete":215,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":1,"ok":true,"received":199}],"applied":199,"preview":12,"dom":17,"frame":56,"decision":203,"checks":1,"fired":1,"complete":210,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":32},{"count":1,"sent":1,"ok":true,"received":190}],"applied":190,"preview":null,"dom":199,"frame":220,"decision":192,"checks":1,"fired":1,"complete":199,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":2,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":true,"received":201}],"applied":201,"preview":null,"dom":211,"frame":234,"decision":203,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":2,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":1,"ok":true,"received":188}],"applied":188,"preview":13,"dom":17,"frame":59,"decision":192,"checks":1,"fired":1,"complete":201,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":1,"ok":true,"received":199}],"applied":200,"preview":13,"dom":18,"frame":57,"decision":202,"checks":1,"fired":1,"complete":210,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":30},{"count":1,"sent":1,"ok":true,"received":188}],"applied":188,"preview":null,"dom":198,"frame":233,"decision":190,"checks":1,"fired":1,"complete":198,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":11},{"count":1,"sent":1,"ok":true,"received":185}],"applied":185,"preview":null,"dom":196,"frame":218,"decision":187,"checks":1,"fired":1,"complete":196,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":186}],"applied":186,"preview":13,"dom":17,"frame":58,"decision":189,"checks":1,"fired":1,"complete":197,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":32},{"count":1,"sent":1,"ok":true,"received":191}],"applied":191,"preview":34,"dom":39,"frame":63,"decision":193,"checks":1,"fired":1,"complete":201,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":30},{"count":1,"sent":1,"ok":true,"received":191}],"applied":191,"preview":null,"dom":201,"frame":225,"decision":193,"checks":1,"fired":1,"complete":201,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":6,"batches":[{"count":100,"sent":1,"ok":true,"received":29},{"count":1,"sent":1,"ok":true,"received":190}],"applied":191,"preview":null,"dom":201,"frame":238,"decision":193,"checks":1,"fired":1,"complete":201,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":6,"batches":[{"count":100,"sent":1,"ok":true,"received":11},{"count":1,"sent":2,"ok":true,"received":200}],"applied":200,"preview":11,"dom":15,"frame":55,"decision":202,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":7,"batches":[{"count":100,"sent":1,"ok":true,"received":9},{"count":1,"sent":1,"ok":true,"received":196}],"applied":196,"preview":9,"dom":13,"frame":53,"decision":198,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":7,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":189}],"applied":189,"preview":null,"dom":205,"frame":240,"decision":191,"checks":1,"fired":1,"complete":205,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":185}],"applied":185,"preview":null,"dom":194,"frame":221,"decision":187,"checks":1,"fired":1,"complete":194,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":1,"sent":1,"ok":true,"received":198}],"applied":198,"preview":8,"dom":12,"frame":54,"decision":201,"checks":1,"fired":1,"complete":209,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":true,"received":200}],"applied":200,"preview":10,"dom":14,"frame":57,"decision":202,"checks":1,"fired":1,"complete":209,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":2,"ok":true,"received":197}],"applied":197,"preview":null,"dom":209,"frame":232,"decision":200,"checks":1,"fired":1,"complete":209,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":10,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":1,"ok":true,"received":202}],"applied":202,"preview":null,"dom":212,"frame":250,"decision":204,"checks":1,"fired":1,"complete":212,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":10,"batches":[{"count":100,"sent":1,"ok":true,"received":9},{"count":1,"sent":2,"ok":true,"received":197}],"applied":197,"preview":9,"dom":13,"frame":53,"decision":200,"checks":1,"fired":1,"complete":208,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":32},{"count":1,"sent":2,"ok":true,"received":192}],"applied":192,"preview":32,"dom":38,"frame":64,"decision":195,"checks":1,"fired":1,"complete":203,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":32},{"count":1,"sent":2,"ok":true,"received":190}],"applied":190,"preview":null,"dom":200,"frame":224,"decision":192,"checks":1,"fired":1,"complete":200,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":12,"batches":[{"count":100,"sent":1,"ok":true,"received":11},{"count":1,"sent":2,"ok":true,"received":197}],"applied":197,"preview":null,"dom":210,"frame":247,"decision":199,"checks":1,"fired":1,"complete":210,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":12,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":1,"ok":true,"received":200}],"applied":200,"preview":12,"dom":16,"frame":57,"decision":202,"checks":1,"fired":1,"complete":210,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":1,"ok":true,"received":190}],"applied":190,"preview":32,"dom":37,"frame":63,"decision":192,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":30},{"count":1,"sent":1,"ok":true,"received":190}],"applied":190,"preview":null,"dom":200,"frame":225,"decision":192,"checks":1,"fired":1,"complete":200,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":7},{"count":1,"sent":1,"ok":true,"received":198}],"applied":198,"preview":null,"dom":207,"frame":229,"decision":200,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":32},{"count":1,"sent":2,"ok":true,"received":189}],"applied":189,"preview":32,"dom":37,"frame":55,"decision":191,"checks":1,"fired":1,"complete":200,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":1,"ok":true,"received":188}],"applied":188,"preview":31,"dom":35,"frame":63,"decision":190,"checks":1,"fired":1,"complete":198,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":1,"sent":1,"ok":true,"received":189}],"applied":189,"preview":null,"dom":203,"frame":238,"decision":192,"checks":1,"fired":1,"complete":203,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":16,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":188}],"applied":189,"preview":null,"dom":201,"frame":238,"decision":191,"checks":1,"fired":1,"complete":201,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":16,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":202}],"applied":203,"preview":14,"dom":18,"frame":42,"decision":206,"checks":1,"fired":1,"complete":222,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":17,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":1,"sent":1,"ok":true,"received":196}],"applied":196,"preview":8,"dom":12,"frame":51,"decision":199,"checks":1,"fired":1,"complete":208,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":17,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":198}],"applied":198,"preview":null,"dom":209,"frame":232,"decision":200,"checks":1,"fired":1,"complete":209,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":18,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":1,"sent":2,"ok":true,"received":201}],"applied":201,"preview":null,"dom":212,"frame":234,"decision":203,"checks":1,"fired":1,"complete":212,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":18,"batches":[{"count":100,"sent":2,"ok":true,"received":12},{"count":1,"sent":2,"ok":true,"received":199}],"applied":199,"preview":13,"dom":17,"frame":56,"decision":201,"checks":1,"fired":1,"complete":209,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":29},{"count":1,"sent":2,"ok":true,"received":189}],"applied":189,"preview":30,"dom":34,"frame":76,"decision":200,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":190}],"applied":190,"preview":null,"dom":200,"frame":224,"decision":192,"checks":1,"fired":1,"complete":200,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":2,"ok":true,"received":7},{"count":100,"sent":2,"ok":true,"received":12},{"count":100,"sent":2,"ok":true,"received":196}],"applied":196,"preview":8,"dom":12,"frame":54,"decision":201,"checks":1,"fired":1,"complete":210,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":-1,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":201}],"applied":201,"preview":null,"dom":219,"frame":254,"decision":206,"checks":1,"fired":1,"complete":219,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":100,"sent":2,"ok":true,"received":17},{"count":100,"sent":2,"ok":true,"received":191}],"applied":192,"preview":null,"dom":207,"frame":252,"decision":197,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":0,"batches":[{"count":100,"sent":2,"ok":true,"received":17},{"count":100,"sent":2,"ok":true,"received":22},{"count":100,"sent":2,"ok":true,"received":191}],"applied":191,"preview":17,"dom":22,"frame":63,"decision":197,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":1,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":100,"sent":1,"ok":true,"received":21},{"count":100,"sent":2,"ok":true,"received":189}],"applied":189,"preview":17,"dom":21,"frame":62,"decision":195,"checks":1,"fired":1,"complete":208,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":1,"batches":[{"count":100,"sent":2,"ok":true,"received":21},{"count":100,"sent":2,"ok":true,"received":21},{"count":100,"sent":2,"ok":true,"received":195}],"applied":195,"preview":null,"dom":211,"frame":247,"decision":200,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":2,"batches":[{"count":100,"sent":2,"ok":true,"received":20},{"count":100,"sent":2,"ok":true,"received":20},{"count":100,"sent":2,"ok":true,"received":192}],"applied":192,"preview":null,"dom":211,"frame":250,"decision":199,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":2,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":100,"sent":2,"ok":true,"received":22},{"count":100,"sent":2,"ok":true,"received":188}],"applied":188,"preview":17,"dom":21,"frame":59,"decision":193,"checks":1,"fired":1,"complete":204,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":100,"sent":2,"ok":true,"received":21},{"count":100,"sent":2,"ok":true,"received":191}],"applied":191,"preview":16,"dom":21,"frame":62,"decision":197,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":3,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":100,"sent":2,"ok":true,"received":10},{"count":100,"sent":2,"ok":true,"received":200}],"applied":201,"preview":null,"dom":216,"frame":249,"decision":206,"checks":1,"fired":1,"complete":216,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":100,"sent":2,"ok":true,"received":8},{"count":100,"sent":2,"ok":true,"received":198}],"applied":198,"preview":null,"dom":211,"frame":247,"decision":203,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":4,"batches":[{"count":100,"sent":1,"ok":true,"received":11},{"count":100,"sent":1,"ok":true,"received":16},{"count":100,"sent":1,"ok":true,"received":199}],"applied":200,"preview":11,"dom":15,"frame":56,"decision":204,"checks":1,"fired":1,"complete":212,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":100,"sent":1,"ok":true,"received":19},{"count":100,"sent":1,"ok":true,"received":200}],"applied":200,"preview":14,"dom":19,"frame":55,"decision":205,"checks":1,"fired":1,"complete":216,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":5,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":100,"sent":1,"ok":true,"received":10},{"count":100,"sent":1,"ok":true,"received":199}],"applied":199,"preview":null,"dom":213,"frame":249,"decision":204,"checks":1,"fired":1,"complete":213,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":6,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":100,"sent":2,"ok":true,"received":13},{"count":100,"sent":3,"ok":true,"received":201}],"applied":202,"preview":null,"dom":215,"frame":253,"decision":206,"checks":1,"fired":1,"complete":215,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":6,"batches":[{"count":100,"sent":2,"ok":true,"received":10},{"count":100,"sent":2,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":195}],"applied":196,"preview":10,"dom":14,"frame":52,"decision":200,"checks":1,"fired":1,"complete":209,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":7,"batches":[{"count":100,"sent":2,"ok":true,"received":10},{"count":100,"sent":2,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":199}],"applied":199,"preview":10,"dom":14,"frame":56,"decision":204,"checks":1,"fired":1,"complete":213,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":7,"batches":[{"count":100,"sent":2,"ok":true,"received":16},{"count":100,"sent":2,"ok":true,"received":16},{"count":100,"sent":2,"ok":true,"received":190}],"applied":190,"preview":null,"dom":208,"frame":255,"decision":194,"checks":1,"fired":1,"complete":208,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":20},{"count":100,"sent":1,"ok":true,"received":32},{"count":100,"sent":2,"ok":true,"received":195}],"applied":195,"preview":null,"dom":211,"frame":253,"decision":201,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":8,"batches":[{"count":100,"sent":1,"ok":true,"received":29},{"count":100,"sent":1,"ok":true,"received":36},{"count":100,"sent":2,"ok":true,"received":188}],"applied":188,"preview":29,"dom":36,"frame":65,"decision":194,"checks":1,"fired":1,"complete":208,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":19},{"count":100,"sent":2,"ok":true,"received":31},{"count":100,"sent":2,"ok":true,"received":195}],"applied":195,"preview":21,"dom":27,"frame":62,"decision":199,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":9,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":203}],"applied":203,"preview":null,"dom":216,"frame":252,"decision":208,"checks":1,"fired":1,"complete":216,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":10,"batches":[{"count":100,"sent":2,"ok":true,"received":20},{"count":100,"sent":2,"ok":true,"received":21},{"count":100,"sent":2,"ok":true,"received":198}],"applied":199,"preview":null,"dom":210,"frame":232,"decision":203,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":10,"batches":[{"count":100,"sent":1,"ok":true,"received":9},{"count":100,"sent":1,"ok":true,"received":13},{"count":100,"sent":1,"ok":true,"received":203}],"applied":203,"preview":9,"dom":13,"frame":55,"decision":207,"checks":1,"fired":1,"complete":216,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":100,"sent":1,"ok":true,"received":13},{"count":100,"sent":1,"ok":true,"received":198}],"applied":198,"preview":8,"dom":12,"frame":54,"decision":202,"checks":1,"fired":1,"complete":210,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":11,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":100,"sent":2,"ok":true,"received":26},{"count":100,"sent":2,"ok":true,"received":199}],"applied":200,"preview":null,"dom":217,"frame":263,"decision":205,"checks":1,"fired":1,"complete":217,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":12,"batches":[{"count":100,"sent":2,"ok":true,"received":9},{"count":100,"sent":2,"ok":true,"received":9},{"count":100,"sent":2,"ok":true,"received":198}],"applied":201,"preview":null,"dom":220,"frame":247,"decision":209,"checks":1,"fired":1,"complete":220,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":12,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":100,"sent":1,"ok":true,"received":19},{"count":100,"sent":1,"ok":true,"received":201}],"applied":201,"preview":15,"dom":19,"frame":56,"decision":206,"checks":1,"fired":1,"complete":214,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":100,"sent":2,"ok":true,"received":21},{"count":100,"sent":2,"ok":true,"received":199}],"applied":199,"preview":15,"dom":20,"frame":56,"decision":203,"checks":1,"fired":1,"complete":211,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":13,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":192}],"applied":192,"preview":null,"dom":203,"frame":225,"decision":196,"checks":1,"fired":1,"complete":203,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":16},{"count":100,"sent":2,"ok":true,"received":186}],"applied":186,"preview":null,"dom":202,"frame":247,"decision":193,"checks":1,"fired":1,"complete":202,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":14,"batches":[{"count":100,"sent":1,"ok":true,"received":13},{"count":100,"sent":1,"ok":true,"received":26},{"count":100,"sent":1,"ok":true,"received":201}],"applied":201,"preview":14,"dom":17,"frame":57,"decision":205,"checks":1,"fired":1,"complete":213,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":15,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":1,"ok":true,"received":20},{"count":100,"sent":1,"ok":true,"received":191}],"applied":191,"preview":16,"dom":19,"frame":61,"decision":195,"checks":1,"fired":1,"complete":203,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":15,"batches":[{"count":100,"sent":2,"ok":true,"received":31},{"count":100,"sent":2,"ok":true,"received":31},{"count":100,"sent":2,"ok":true,"received":191}],"applied":191,"preview":null,"dom":203,"frame":227,"decision":195,"checks":1,"fired":1,"complete":203,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":16,"batches":[{"count":100,"sent":7,"ok":true,"received":20},{"count":100,"sent":8,"ok":true,"received":20},{"count":100,"sent":8,"ok":true,"received":208}],"applied":208,"preview":null,"dom":221,"frame":255,"decision":212,"checks":1,"fired":1,"complete":221,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":16,"batches":[{"count":100,"sent":2,"ok":true,"received":9},{"count":100,"sent":2,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":200}],"applied":200,"preview":10,"dom":15,"frame":56,"decision":204,"checks":1,"fired":1,"complete":212,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":17,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":1,"ok":true,"received":20},{"count":100,"sent":1,"ok":true,"received":190}],"applied":190,"preview":16,"dom":20,"frame":38,"decision":195,"checks":1,"fired":1,"complete":207,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":17,"batches":[{"count":100,"sent":2,"ok":true,"received":9},{"count":100,"sent":2,"ok":true,"received":10},{"count":100,"sent":2,"ok":true,"received":199}],"applied":199,"preview":null,"dom":214,"frame":258,"decision":204,"checks":1,"fired":1,"complete":214,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":18,"batches":[{"count":100,"sent":1,"ok":true,"received":15},{"count":100,"sent":2,"ok":true,"received":28},{"count":100,"sent":2,"ok":true,"received":186}],"applied":186,"preview":null,"dom":198,"frame":220,"decision":190,"checks":1,"fired":1,"complete":198,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":18,"batches":[{"count":100,"sent":1,"ok":true,"received":12},{"count":100,"sent":1,"ok":true,"received":20},{"count":100,"sent":2,"ok":true,"received":201}],"applied":201,"preview":15,"dom":20,"frame":57,"decision":205,"checks":1,"fired":1,"complete":213,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"preview","lag":180,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":8},{"count":100,"sent":1,"ok":true,"received":12},{"count":100,"sent":1,"ok":true,"received":198}],"applied":198,"preview":8,"dom":12,"frame":54,"decision":204,"checks":1,"fired":1,"complete":213,"error":false,"finalPrice":"1230","history":1},
+    {"size":300,"mode":"whole","lag":180,"fault":"none","iteration":19,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":100,"sent":2,"ok":true,"received":27},{"count":100,"sent":2,"ok":true,"received":186}],"applied":186,"preview":null,"dom":198,"frame":230,"decision":190,"checks":1,"fired":1,"complete":198,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"reverse","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":201},{"count":1,"sent":2,"ok":true,"received":13}],"applied":201,"preview":null,"dom":211,"frame":235,"decision":203,"checks":1,"fired":1,"complete":212,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"preview","lag":180,"fault":"reverse","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":194},{"count":1,"sent":1,"ok":true,"received":7}],"applied":198,"preview":194,"dom":198,"frame":254,"decision":200,"checks":1,"fired":1,"complete":208,"error":false,"finalPrice":"1230","history":1},
+    {"size":101,"mode":"whole","lag":180,"fault":"failure","iteration":0,"batches":[{"count":100,"sent":2,"ok":true,"received":11},{"count":1,"sent":2,"ok":false,"received":199}],"applied":null,"preview":null,"dom":null,"frame":null,"decision":null,"checks":0,"fired":0,"complete":212,"error":true,"finalPrice":"1210","history":0},
+    {"size":101,"mode":"preview","lag":180,"fault":"failure","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":10},{"count":1,"sent":1,"ok":false,"received":196}],"applied":null,"preview":11,"dom":14,"frame":55,"decision":null,"checks":0,"fired":0,"complete":207,"error":true,"finalPrice":"1210","history":0},
+    {"size":101,"mode":"whole","lag":180,"fault":"fallback","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":1,"ok":true,"received":191}],"applied":191,"preview":null,"dom":201,"frame":236,"decision":193,"checks":1,"fired":0,"complete":201,"error":false,"finalPrice":"1230","history":0},
+    {"size":101,"mode":"preview","lag":180,"fault":"fallback","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":14},{"count":1,"sent":1,"ok":true,"received":190}],"applied":190,"preview":null,"dom":200,"frame":233,"decision":192,"checks":1,"fired":0,"complete":200,"error":false,"finalPrice":"1230","history":0},
+    {"size":101,"mode":"whole","lag":180,"fault":"missing","iteration":0,"batches":[{"count":100,"sent":2,"ok":true,"received":18},{"count":1,"sent":2,"ok":true,"received":191}],"applied":null,"preview":null,"dom":null,"frame":null,"decision":194,"checks":1,"fired":0,"complete":201,"error":false,"finalPrice":"1210","history":0},
+    {"size":101,"mode":"preview","lag":180,"fault":"missing","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":31},{"count":1,"sent":2,"ok":true,"received":190}],"applied":null,"preview":null,"dom":null,"frame":null,"decision":192,"checks":1,"fired":0,"complete":201,"error":false,"finalPrice":"1210","history":0},
+    {"size":101,"mode":"whole","lag":180,"fault":"old","iteration":0,"batches":[{"count":100,"sent":2,"ok":true,"received":13},{"count":1,"sent":2,"ok":true,"received":198}],"applied":null,"preview":null,"dom":null,"frame":null,"decision":201,"checks":1,"fired":0,"complete":209,"error":false,"finalPrice":"1210","history":0},
+    {"size":101,"mode":"preview","lag":180,"fault":"old","iteration":0,"batches":[{"count":100,"sent":1,"ok":true,"received":16},{"count":1,"sent":2,"ok":true,"received":192}],"applied":null,"preview":null,"dom":null,"frame":null,"decision":196,"checks":1,"fired":0,"complete":206,"error":false,"finalPrice":"1210","history":0}
+  ]
+}
