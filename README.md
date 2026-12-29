@@ -35,7 +35,7 @@
 <p align="center">
   <a href="docs/assets/screen-mobile.png"><img src="docs/assets/screen-mobile.png" width="31%" alt="自選股，依漲跌、變價與報價狀態篩選"></a>
   <a href="docs/assets/mobile-stream.png"><img src="docs/assets/mobile-stream.png" width="31%" alt="富邦逐筆成交 1,215 元，與稍早的 1,210 元快照分開顯示"></a>
-  <a href="docs/assets/mobile-alerts.png"><img src="docs/assets/mobile-alerts.png" width="31%" alt="提醒中心列出等待中、接近目標及已觸發的提醒"></a>
+  <a href="docs/assets/mobile-alerts.png"><img src="docs/assets/mobile-alerts.png" width="31%" alt="提醒中心列出每檔上次有效判定時間、來源、判定時價齡和需留意的提醒"></a>
 </p>
 
 - **官方行情**　盤中前景約每 10 秒查詢完整清單，最多 25 檔優先重查。背景只查待觸發提醒，最快每 30 秒一次。
@@ -50,7 +50,9 @@
 
 ![向上穿越的四筆成交。斷線前 99 元，重連後 101 元重新取樣，再從 99 元升到 101 元才觸發提醒。](docs/assets/alert-crossing.svg)
 
-「更多 → 提醒中心」保留每條提醒最近 10 次的時間、成交價與來源。參考價、收盤價和 Yahoo 備援不觸發提醒。斷線期間不補播，輪詢間短暫穿越也可能漏掉。
+「更多 → 提醒中心」的[監看狀態](docs/alert-monitoring.md)列出每檔上次有效判定時間、判定時價齡與可能漏報的時段。點「需留意」可查看查詢失敗、資料過舊或手動快照等原因。監看狀態只保留在本分頁。
+
+每條提醒保留最近 10 次觸發的時間、成交價與來源。參考價、收盤價和 Yahoo 備援不觸發提醒。斷線期間不補播，輪詢間短暫穿越也可能漏掉。
 
 <details>
 <summary>開啟富邦逐筆與查看驗收範圍</summary>

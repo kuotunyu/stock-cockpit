@@ -67,13 +67,70 @@
       && next.timed && next.ms < prior.ms;
   }
 
+  // 這些原因與 evaluateAlert 共用，單獨用於說明為何無法判定。
+  function alertInputIssue(alert, stock, now, trade = false, stamp = quoteStamp(stock?.asOf)) {
+    if (positivePriceOrNull(stock?.price) === null || (!trade && stock.quoteMissing)) return "本輪缺價";
+    if (stock.priceStale) return "收盤或過期價格";
+    if (!trade && nonTradePrice(stock)) return referencePrice(stock) ? "參考價" : "備援或非成交價";
+    const issue = quoteIssue(stamp, now);
+    if (issue) return { unknown: "成交時間不明", ahead: "成交時間超前", late: "報價超過 2 分鐘" }[issue];
+    const created = Date.parse(alert.createdAt);
+    if (!Number.isFinite(created)) return "啟用時間不明";
+    return stamp.ms < created ? "成交早於提醒啟用" : "";
+  }
+
+  // 監看提示門檻與觸發規則分開。只保存最近的判定及最近一次盤中缺口。
+  const sameDay = (a, b) => Math.floor((a + 28800000) / 86400000) === Math.floor((b + 28800000) / 86400000);
+  function checkDeadline(last) {
+    return Math.min(last.at + (last.background ? 90000 : 30000),
+      last.quoted + (last.source === "stream" ? TRADE_MAX_AGE_MS : QUOTE_TOLERANCE_MS));
+  }
+
+  function monitorGap(previous, now, open) {
+    if (!open) return null;
+    const last = previous?.last;
+    const gap = previous?.gap && sameDay(previous.gap.start, now) ? previous.gap : null;
+    if (!gap?.pending && last?.open && last.source !== "broker" && sameDay(last.at, now) && now > checkDeadline(last)) {
+      return { start: checkDeadline(last), pending: true, reason: "未及時取得可判定資料" };
+    }
+    return gap;
+  }
+
+  function observeMonitor(previous, { now, open, reason = "", source, quoted, background = false }) {
+    const last = previous?.last;
+    let gap = monitorGap(previous, now, open);
+    if (reason) {
+      if (open && !gap?.pending) gap = { start: now, pending: true, reason };
+      return { last, gap, reason, issueAt: now };
+    }
+    if (gap?.pending) gap = open && now >= gap.start ? { ...gap, pending: false, end: now } : null;
+    return { last: { at: now, quoted, source, open, background }, gap, reason: "" };
+  }
+
+  function monitorStatus(entry, { now, open, offline, source, cross, sampled }) {
+    const last = entry?.last;
+    if (!open) return { tone: "idle", label: "非盤中" };
+    if (offline) return { tone: "risk", label: "裝置離線" };
+    if (entry?.reason && sameDay(entry.issueAt, now)) return { tone: "risk", label: entry.reason };
+    if (source === "broker") return { tone: "risk", label: "券商快照僅手動更新" };
+    if (!last?.open || last.source !== source || !sameDay(last.at, now)) {
+      return { tone: "wait", label: source === "stream" ? "等待首筆逐筆成交" : "等待有效報價" };
+    }
+    if (now < last.at - CLOCK_TOLERANCE_MS || last.quoted > now + CLOCK_TOLERANCE_MS) {
+      return { tone: "risk", label: "時鐘異常" };
+    }
+    if (source === "stream" && now - last.quoted > TRADE_MAX_AGE_MS) return { tone: "risk", label: "逐筆逾 30 秒無新成交" };
+    if (now - last.quoted > QUOTE_TOLERANCE_MS) return { tone: "risk", label: "報價超過 2 分鐘" };
+    if (now > checkDeadline(last)) return { tone: "risk", label: "判定中斷" };
+    if (cross && (!sampled || now - last.quoted > CROSS_GAP_MS)) return { tone: "wait", label: "等待穿越重新取樣" };
+    return { tone: "ok", label: "監看中" };
+  }
+
   // sample 為 null 時清除穿越基準。重複或倒序的同來源封包則保留原樣本。
   function evaluateAlert({ alert, stock, prior, now, selectedSource, trade = false }) {
     const price = positivePriceOrNull(stock?.price);
     const stamp = quoteStamp(stock?.asOf);
-    const created = Date.parse(alert.createdAt);
-    if (price === null || stock.priceStale || (!trade && nonTradePrice(stock))
-      || quoteIssue(stamp, now) || !Number.isFinite(created) || stamp.ms < created) {
+    if (alertInputIssue(alert, stock, now, trade, stamp)) {
       return { sample: null, record: null };
     }
     const down = alert.op === "<=";
@@ -96,6 +153,6 @@
   root.Stock1Quotes = Object.freeze({
     CLOCK_TOLERANCE_MS, TRADE_MAX_AGE_MS, finiteNumberOrNull, positivePriceOrNull,
     referencePrice, nonTradePrice, eligibleSnapshot, clockBounds, clockOffset,
-    timeIssue, quoteIssue, olderQuote, evaluateAlert
+    timeIssue, quoteIssue, olderQuote, evaluateAlert, alertInputIssue, observeMonitor, monitorGap, monitorStatus
   });
 })(globalThis);

@@ -10537,6 +10537,31 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 /* 提醒中心 */
 #alertCenterTitle { scroll-margin-top: 46px; }
 #alertCenterList { display: grid; gap: 8px; min-width: 0; }
+#alertGuide summary {
+  color: var(--muted-2); cursor: pointer; font-weight: 600;
+  padding-block: 12px; min-height: 44px; font-size: var(--fs-note);
+}
+#alertGuide[open] { padding-bottom: 8px; }
+#alertGuide summary:focus-visible { outline: 2px solid var(--info-text); outline-offset: -2px; }
+.alert-overview {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline;
+  border-block: 1px solid var(--line); padding: 12px 0; margin: 0 0 12px;
+  color: var(--muted-2); font-variant-numeric: tabular-nums;
+}
+.alert-overview strong { flex: 1 0 100%; color: var(--text); }
+.alert-overview b { color: var(--text); margin-left: 3px; }
+.alert-overview span:first-of-type b { color: #74dbce; }
+.alert-overview span:last-of-type b { color: var(--warn-text); }
+.alert-monitor {
+  grid-column: 1 / -1; display: flex; align-items: baseline; flex-wrap: wrap;
+  gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--line);
+  font-size: var(--fs-note); line-height: 1.5; font-variant-numeric: tabular-nums;
+  color: var(--muted-2); overflow-wrap: anywhere;
+}
+.alert-monitor strong { color: var(--text); }
+.alert-monitor.is-ok strong { color: #74dbce; }
+.alert-monitor.is-risk strong, .alert-monitor span:nth-of-type(3) { color: var(--warn-text); }
+.alert-monitor span:nth-of-type(3) { flex-basis: 100%; }
 .alert-filters, .alert-tests { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .alert-filters button, .alert-tests button {
   min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 7px;
@@ -10569,6 +10594,7 @@ details[data-overnight-warnings-fold] > .overnight-warning {
 .alert-history strong { color: var(--text); }
 @media (max-width: 600px) {
   .alert-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .alert-filters [data-alert-filter=risk] { grid-column: 1 / -1; }
   .alert-filters button { padding: 4px; white-space: normal; }
   .alert-tests span { margin-left: 0; }
 }

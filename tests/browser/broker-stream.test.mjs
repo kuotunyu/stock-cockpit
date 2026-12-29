@@ -34,13 +34,23 @@ test("富邦逐筆：前景單檔穿越、斷線重取樣與來源切換", { tim
     const button = page.locator("#streamToggle");
     await button.click();
     assert.equal(await page.evaluate(() => window.feed.url), "/api/broker/stream?code=2330");
-    await page.evaluate(() => { feed.send(); feed.send(99, 5000); feed.onerror(); });
+    await page.evaluate(() => { feed.send(); feed.send(99, 5000); });
+    const health = () => page.evaluate(() => alertMonitoringView(priceAlertsState.alerts[0], marketNow(), true));
+    assert.equal((await health()).tone, "ok");
+    await page.evaluate(() => {
+      feed.onmessage({ data: JSON.stringify({ kind:"heartbeat" }) });
+    });
+    assert.equal(await page.evaluate(() => alertMonitoringView(priceAlertsState.alerts[0], marketNow()+26000, true).tone), "risk");
+    await page.evaluate(() => feed.onerror());
+    assert.match((await health()).label, /逐筆連線中斷/);
     assert.match(await page.innerText("#streamState"), /重試/);
     assert.equal(await page.evaluate(() => crossSamples.has("2330")), false);
     await button.click();
     await button.click();
     await page.evaluate(() => { feed.send(); feed.send(101, 4000); });
     assert.equal(await page.evaluate(() => priceAlertsState.alerts[0].active), true);
+    assert.equal((await health()).tone, "ok");
+    assert.ok((await health()).lines.some(line => line.includes("可能漏報")));
     await page.evaluate(() => { feed.send(98, 3000); feed.send(102, 2000); });
     assert.equal(await page.innerText("#streamPrice"), "102");
     assert.equal(await page.innerText("#detailPrice"), snapshot);

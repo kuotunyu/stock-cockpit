@@ -2315,6 +2315,7 @@ function clearUserScopedState({ renderNow = true } = {}) {
 
   window.clearTimeout(alertSyncTimer);
   alertSyncTimer = 0;
+  alertMonitoring.clear();
   priceAlertsState.alerts = [];
   alertFilter = "all";
   crossSamples.clear();
@@ -2632,6 +2633,28 @@ const priceAlertsState = {
 };
 const alertWrite = { pending: null };
 const crossSamples = new Map();
+// 分頁內的診斷資料，不進入同步、備份或通知內容。
+const alertMonitoring = new Map();
+function monitorKey(alert) {
+  return JSON.stringify([alert.createdAt, alert.code, alert.op, alert.price, Boolean(alert.cross)]);
+}
+function monitorFor(alert) {
+  const entry = alertMonitoring.get(alert.id);
+  return entry?.key === monitorKey(alert) ? entry : null;
+}
+function observeAlert(alert, event) {
+  alertMonitoring.set(alert.id, {
+    ...Stock1Quotes.observeMonitor(monitorFor(alert), event), key: monitorKey(alert),
+  });
+}
+function pauseMonitoring(reason, code = null) {
+  const now = marketNow();
+  const open = isTaiwanMarketSession(new Date(now));
+  for (const alert of priceAlertsState.alerts) {
+    if (alert.active && !alert.triggeredAt && (!code || alert.code === code)) observeAlert(alert, { now, open, reason });
+  }
+}
+
 const expandedAlertHistory = new Set();
 let alertSyncTimer = 0;
 let alertMutationVersion = 0;
@@ -2655,6 +2678,7 @@ async function loadAlertsFromServer() {
     ) return;
     crossSamples.clear();
     expandedAlertHistory.clear();
+    alertMonitoring.clear();
     priceAlertsState.alerts = Array.isArray(payload.alerts) ? payload.alerts : [];
     priceAlertsState.rev = Number(payload.rev) || 0;
     priceAlertsState.loaded = true;
@@ -2771,6 +2795,7 @@ function addPriceAlert(code, op, price, { silent = false, note = "", cross = fal
 }
 
 function removePriceAlert(id) {
+  alertMonitoring.delete(id);
   crossSamples.delete(id);
   expandedAlertHistory.delete(id);
   const before = priceAlertsState.alerts.length;
@@ -2825,6 +2850,7 @@ function rearmAlert(id) {
   alert.active = true;
   alert.createdAt = new Date(marketNow()).toISOString();
   alert.triggeredAt = "";
+  alertMonitoring.delete(id);
   crossSamples.delete(id);
   scheduleAlertSync();
   alertFilter = "waiting";
@@ -2835,12 +2861,14 @@ function rearmAlert(id) {
 
 // 每次報價更新後跑：現價越過目標 → toast＋音效，標記已觸發（一次性，不重複吵）。
 // priceStale（無即時成交、顯示昨收）的檔位跳過，避免用昨收誤觸發。
-function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null, scope = null } = {}) {
+function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null, scope = null, failure = "" } = {}) {
   if (!priceAlertsState.alerts.length || networkOffline) { crossSamples.clear(); return 0; }
   const now = marketNow();
   const eligible = eligibleCodes
     ? new Set([...eligibleCodes].map((code) => normalizeStockCodeInput(code)).filter(Boolean))
     : null;
+  const open = isTaiwanMarketSession(new Date(now));
+  const source = trade ? "stream" : getSelectedSource();
   const byCode = trade ? null : new Map(stocks.map((stock) => [stock.code, stock]));
   let fired = 0;
   for (const alert of priceAlertsState.alerts) {
@@ -2848,15 +2876,25 @@ function checkPriceAlerts(eligibleCodes = null, { renderNow = true, trade = null
     if (scope && !scope.has(alert.code)) continue;
     if (trade ? alert.code !== trade.code : brokerTape?.code === alert.code) continue;
     // 行情 loader 會傳入「本輪確實取得即時價」的代號；API 漏回某檔時不可沿用全域舊價誤觸。
+    const stock = trade || byCode.get(alert.code);
     if (eligible && !eligible.has(normalizeStockCodeInput(alert.code))) {
+      const reason = failure || (stock?.sourceKind === "daily-close" && !stock.quoteMissing
+        ? "收盤價格" : Stock1Quotes.alertInputIssue(alert, stock, now) || "本輪無有效成交");
+      observeAlert(alert, { now, open, reason });
       crossSamples.delete(alert.id);
       continue;
     }
-    const stock = trade || byCode.get(alert.code);
+    const prior = crossSamples.get(alert.id);
     const { sample, record } = Stock1Quotes.evaluateAlert({
-      alert, stock, prior: crossSamples.get(alert.id), now,
+      alert, stock, prior, now,
       selectedSource: getSelectedSource(), trade: Boolean(trade)
     });
+    // 同一筆或倒序的穿越樣本不刷新最後有效判定。
+    if (!sample || sample !== prior) {
+      const reason = Stock1Quotes.alertInputIssue(alert, stock, now, Boolean(trade));
+      observeAlert(alert, { now, open, source, reason, background: document.hidden,
+        quoted: reason ? null : Stock1Risk.quoteStamp(stock.asOf).ms });
+    }
     if (sample) crossSamples.set(alert.id, sample);
     else crossSamples.delete(alert.id);
     if (!record) continue;
@@ -2973,7 +3011,7 @@ async function refreshBackgroundPriceAlerts() {
     const batch = codes.slice(0, 100); // 後端單次上限 100 檔
     const payload = await fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${getSourceQuery()}`);
     if (!isCurrentAuthScope(scope) || !document.hidden || getSelectedSource() !== "official") return;
-    if (!payload?.ok || !Array.isArray(payload.quotes)) { crossSamples.clear(); return; }
+    if (!payload?.ok || !Array.isArray(payload.quotes)) { crossSamples.clear(); pauseMonitoring("背景查詢失敗"); return; }
     const byCode = new Map(stocks.map((stock) => [stock.code, stock]));
     payload.quotes.forEach((quote) => {
       const existing = byCode.get(quote.code);
@@ -2985,7 +3023,7 @@ async function refreshBackgroundPriceAlerts() {
     // 把幾檔講成整個市場的即時檔數，也會讓「最後更新時間」蓋掉真正的全市場時間。
     checkPriceAlerts(eligibleAlertQuoteCodes(payload.quotes), { renderNow: false });
   } catch {
-    if (isCurrentAuthScope(scope)) crossSamples.clear();
+    if (isCurrentAuthScope(scope) && document.hidden && getSelectedSource() === "official") { crossSamples.clear(); pauseMonitoring("背景查詢失敗"); }
     // 背景失敗保持安靜：使用者看不到這個分頁，跳 toast 沒有意義；
     // 回到前景時 refreshLiveData 會用同一套門檻重新判斷一次。
   } finally {
@@ -6322,26 +6360,70 @@ function renderAlertHistory(alert) {
     <ol ${open ? "" : "hidden"}>${rows}</ol></div>`;
 }
 
+function alertMonitoringView(alert, now, open) {
+  if (!alert.active || alert.triggeredAt) return null;
+  const entry = monitorFor(alert);
+  const source = brokerTape?.code === alert.code ? "stream" : getSelectedSource();
+  const status = Stock1Quotes.monitorStatus(entry, {
+    now, open, source, offline: networkOffline, cross: alert.cross, sampled: crossSamples.has(alert.id),
+  });
+  const last = entry?.last;
+  const gap = Stock1Quotes.monitorGap(entry, now, open);
+  const clock = ms => new Date(ms + 28800000).toISOString().slice(5, 19).replace("T", " ");
+  const lines = [];
+  if (last) {
+    const label = last.source === "stream" ? "券商逐筆" : last.source === "broker" ? "券商快照" : last.background ? "背景查價" : "官方輪詢";
+    const lag = last.at - last.quoted;
+    const difference = lag < 0 ? "成交時間超前" : "判定時價齡";
+    lines.push(`上次有效判定 ${clock(last.at)} · ${label}`, `${difference} ${(Math.abs(lag) / 1000).toFixed(1)} 秒 · 成交 ${clock(last.quoted).slice(6)}`);
+  } else lines.push("本頁尚無有效判定");
+  if (gap) {
+    const end = gap.pending ? "現在" : clock(gap.end).slice(6);
+    lines.push(`可能漏報 ${clock(gap.start).slice(6)} 至 ${end}${status.label === gap.reason ? "" : " · " + gap.reason}`);
+  } else if (status.tone === "risk") {
+    lines.push("監看有缺口，可能錯過短暫到價");
+  }
+  return { ...status, lines };
+}
+
+function renderAlertMonitoring(view) {
+  if (!view) return "";
+  return `<div class="alert-monitor is-${view.tone}">
+    <strong>${escapeHtml(view.label)}</strong>
+    ${view.lines.map(line => `<span>${escapeHtml(line)}</span>`).join("")}
+  </div>`;
+}
+
 function renderAlertCenter() {
-  const now = new Date();
+  const now = new Date(marketNow());
   const open = isTaiwanMarketSession(now);
   const byCode = new Map(stocks.map(s => [s.code, s]));
-  const entries = priceAlertsState.alerts.map(a => alertCenterEntry(a, byCode.get(a.code), now.getTime(), open));
+  const entries = priceAlertsState.alerts.map(a => ({
+    ...alertCenterEntry(a, byCode.get(a.code), now.getTime(), open),
+    monitoring: alertMonitoringView(a, now.getTime(), open),
+  }));
+  const active = entries.filter(row => row.monitoring);
+  const healthy = active.filter(row => row.monitoring.tone === "ok").length;
+  const risks = active.filter(row => row.monitoring.tone === "risk").length;
   const rank = { near: 0, waiting: 1, done: 2, paused: 3 };
   entries.sort((a,b) => rank[a.group] - rank[b.group] || (a.group === "done"
     ? Date.parse(b.alert.triggeredAt) - Date.parse(a.alert.triggeredAt) : a.gap - b.gap));
-  const match = (row, key) => key === "all" || row.group === key || (key === "waiting" && row.group === "near");
-  const filters = [["all","全部"], ["waiting","等待中"], ["near","接近目標"], ["done","已觸發"]];
+  const match = (row, key) => key === "risk" ? row.monitoring?.tone === "risk" : key === "all" || row.group === key || (key === "waiting" && row.group === "near");
+  const filters = [["all","全部"], ["waiting","等待中"], ["near","接近目標"], ["done","已觸發"], ["risk","需留意"]];
   const visible = entries.filter(row => match(row, alertFilter));
   const empty = !authState.user ? "登入後可建立和同步提醒。" : entries.length ? "這個分類目前沒有提醒。" :
     priceAlertsState.loaded ? "還沒有提醒。在個股明細輸入目標價即可新增。" : "尚未取得提醒清單。";
   return `
+    ${active.length ? `<section class="alert-overview" aria-label="提醒監看概況">
+      <strong>${open ? "盤中監看" : "非盤中"} · 本分頁 · 台北時間</strong>
+      <span>監看中 <b>${healthy}</b></span><span>${open ? "等待資料" : "休市"} <b>${active.length - healthy - risks}</b></span><span>需留意 <b>${risks}</b></span>
+    </section>` : ""}
     <div class="alert-filters" role="group" aria-label="提醒分類">
       ${filters.map(([key, label]) => `<button type="button" data-alert-filter="${key}" aria-pressed="${alertFilter === key}">${label} <b>${entries.filter(row => match(row, key)).length}</b></button>`).join("")}
     </div>
-    <p class="alert-explain">接近目標包含在等待中，距目標價 1% 以內，僅計入兩分鐘內的盤中報價。</p>
+    <p class="alert-explain">接近目標指盤中兩分鐘內的報價距目標 1% 以內。</p>
     <div class="alert-manage">
-      ${visible.map(({alert,stock,group,text}) => {
+      ${visible.map(({alert,stock,group,text,monitoring}) => {
         const code = escapeHtml(alert.code);
         const condition = alertDirection(alert) + " " + formatQuotePrice(alert.price);
         return `<div class="center-alert is-${group}">
@@ -6355,6 +6437,7 @@ function renderAlertCenter() {
             ${!alert.active ? `<button type="button" data-alert-rearm="${escapeHtml(alert.id)}" aria-label="重新啟用 ${code} ${condition} 提醒">重新啟用</button>` : ""}
             <button class="alert-del" data-alert-remove="${escapeHtml(alert.id)}" type="button" aria-label="刪除 ${code} ${condition} 提醒及紀錄">刪除</button>
           </div>
+          ${renderAlertMonitoring(monitoring)}
           ${renderAlertHistory(alert)}
         </div>`;
       }).join("") || `<p class="alert-manage-empty">${empty}</p>`}
@@ -6544,8 +6627,7 @@ function renderMorePanel() {
         <span class="more-kicker">訊號提醒 · 隔日沖 ${signalCount ? `${signalCount} 檔` : "尚無訊號"}</span>
         <h2 id="alertCenterTitle" tabindex="-1">提醒中心</h2>
       </header>
-      <p>${currentSource === "broker" ? "券商快照手動更新，明細可開啟單檔逐筆監看。背景不監看。" : "盤中前景約每 10 秒查詢，背景最快每 30 秒一次。關閉瀏覽器後不會收到提醒。"} 每次啟用只提醒一次。</p>
-      <p class="alert-explain">穿越需連續兩筆同來源報價，間隔最多 60 秒。斷線後重新取樣，可能錯過查詢間的變動。每條保留最近 10 筆，刪除提醒也會刪除紀錄。時間差包含輪詢等待及裝置時差。</p>
+      <p>${currentSource === "broker" ? "券商快照需手動更新。逐筆只監看前景單檔。" : "前景約 10 秒查一次，背景最快 30 秒。關閉分頁後停止監看。"}</p>
       <div class="alert-tests">
         <button type="button" data-test-sound>試聽音效</button>
         ${notificationPermission === "granted" ? '<button type="button" data-test-notification>測試桌面通知</button>' : ""}
@@ -6554,9 +6636,13 @@ function renderMorePanel() {
       ${notificationPermission === "default"
         ? `<button class="more-primary" data-action="enable-alert-notifications" type="button">開啟桌面通知</button>`
         : ""}
-      ${notificationPermission === "denied"
-        ? `<p class="more-note">瀏覽器已封鎖這個網站的通知權限，App 這邊無法自己打開；要恢復請到瀏覽器網址列左側的鎖頭圖示 → 網站設定 → 通知，改成「允許」。</p>`
-        : ""}
+      <details id="alertGuide" ${document.getElementById("alertGuide")?.open ? "open" : ""}>
+        <summary>監看規則與通知權限</summary>
+        <p>每次啟用只提醒一次。穿越需連續兩筆同來源成交，間隔最多 60 秒。斷線後重新取樣。輪詢之間可能錯過短暫到價，沒有補播。</p>
+        <p>本分頁記錄最後一次有效判定及最近一次盤中缺口，重整後重計。前景逾 30 秒、背景逾 90 秒未判定會提示。價齡包含輪詢等待與時鐘差，無法確認缺口中是否到價。</p>
+        <p>每條提醒保留最近 10 筆觸發紀錄，刪除提醒也會刪除紀錄。判定成功不保證收到桌面通知。</p>
+        ${notificationPermission === "denied" ? "<p>如需桌面通知，請到瀏覽器的網站設定允許通知。</p>" : ""}
+      </details>
       <div id="alertCenterList">${renderAlertCenter()}</div>
     ` : "",
     risk: `
@@ -6661,7 +6747,7 @@ function planLiveQuotes(trackedCodes) {
 }
 
 // 每一批只處理自己請求的股票。失敗或缺列會保留舊價並中斷該檔的穿越基準。
-function commitOfficialBatch(batch, quotes) {
+function commitOfficialBatch(batch, quotes, failure) {
   const scope = new Set(batch);
   const byCode = new Map(stocks.map(stock => [stock.code, stock]));
   const accepted = [];
@@ -6682,7 +6768,7 @@ function commitOfficialBatch(batch, quotes) {
   markMissingQuotes(scope, accepted, byCode);
   recordWatchRound(accepted, marketNow(), scope);
   if (!document.hidden) {
-    checkPriceAlerts(eligibleAlertQuoteCodes(accepted), { renderNow: false, scope });
+    checkPriceAlerts(eligibleAlertQuoteCodes(accepted), { renderNow: false, scope, failure });
   } else {
     // 切到背景時前景請求不再判定。被中斷的樣本不可拿來穿越。
     for (const alert of priceAlertsState.alerts) if (scope.has(alert.code)) crossSamples.delete(alert.id);
@@ -6743,7 +6829,7 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
       }
       if (!incremental) return payload;
       if (!current()) return null;
-      const accepted = commitOfficialBatch(batch, payload?.quotes || []);
+      const accepted = commitOfficialBatch(batch, payload?.quotes || [], payload ? "" : "本批查詢失敗");
       finished++;
       monitor.progress = { finished, total: batches.length, failed: failedCount };
       if (finished < batches.length && !document.hidden && (live || renderNow)) renderLiveDataUpdate();
@@ -6802,7 +6888,7 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
     monitor.progress = null;
     monitor.failedCount = 0;
     monitor.failures++;
-    if (monitor === quoteMonitor) { watchRound.clear(); crossSamples.clear(); }
+    if (monitor === quoteMonitor) { watchRound.clear(); crossSamples.clear(); pauseMonitoring("行情查詢失敗"); }
     if (source === "broker") {
       switchToOfficialFallback(error.message || "券商行情失敗", { notify: true, refresh: true });
       return false;
@@ -12509,6 +12595,7 @@ function stopBrokerTape(reason = "") {
   clearTimeout(tape.timer);
   tape.feed?.close();
   clearTapeSamples(tape.code);
+  if (!networkOffline) pauseMonitoring("逐筆已停止，快照需手動更新", tape.code);
   document.getElementById("streamTrade").hidden = true;
   document.getElementById("streamToggle").textContent = "開啟串流";
   document.getElementById("streamState").textContent = reason || "已停止，提醒改由手動更新判斷";
@@ -12537,6 +12624,10 @@ function startBrokerTape() {
   const code = stock.code;
   const tape = { code, scope: captureAuthScope(), retries: 0, last: 0 };
   brokerTape = tape;
+  // 開始逐筆後不沿用快照的健康狀態。重連前的缺口保留到下一筆成交。
+  for (const alert of priceAlertsState.alerts) {
+    if (alert.code === code && monitorFor(alert)?.last?.source === "broker") alertMonitoring.delete(alert.id);
+  }
   document.getElementById("streamToggle").textContent = "停止串流";
   const current = () => brokerTape === tape && isCurrentAuthScope(tape.scope) && !document.hidden
     && !networkOffline && getSelectedSource() === "broker" && getSelectedStock()?.code === code;
@@ -12556,6 +12647,7 @@ function startBrokerTape() {
       tape.feed = null;
       feed.close();
       clearTapeSamples(code);
+      pauseMonitoring("逐筆連線中斷", code);
       document.getElementById("streamTrade").hidden = true;
       if (!current() || tape.retries >= 3) return stopBrokerTape("串流中斷，請關閉其他訂閱並重新整理券商行情");
       const seconds = 6 * 2 ** tape.retries++;
@@ -12570,6 +12662,7 @@ function startBrokerTape() {
     const pause = slowClock => {
       arm();
       tape.blocked = true;
+      pauseMonitoring(slowClock || "逐筆超過 30 秒", code);
       clearTapeSamples(code);
       status.textContent = slowClock ? slowClock + "，提醒暫停 · 請校正電腦時鐘"
         : "收到的成交已落後超過 30 秒，不用於提醒 · 請確認時鐘與連線";
@@ -14479,7 +14572,7 @@ document.addEventListener("click", async (event) => {
       }
     }
     if (sourceState.selected !== nextSource) {
-      if (getSelectedSource() !== nextSource) crossSamples.clear();
+      if (getSelectedSource() !== nextSource) { crossSamples.clear(); pauseMonitoring("已切換來源，等待新成交"); }
       sourceState.selected = nextSource;
       saveDataSource();
       dataState.mode = nextSource;
@@ -16258,6 +16351,7 @@ function refreshWatchWarnings() {
 }
 window.addEventListener("offline", () => {
   networkOffline = true;
+  pauseMonitoring("裝置離線");
   stopBrokerTape("網路離線，已停止串流");
   crossSamples.clear();
   watchRound.clear();
@@ -16266,6 +16360,7 @@ window.addEventListener("offline", () => {
 });
 window.addEventListener("online", () => {
   networkOffline = false;
+  pauseMonitoring("已連網，等待新成交");
   crossSamples.clear();
   awaitingReconnect = true;
   refreshWatchWarnings();

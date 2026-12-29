@@ -255,3 +255,18 @@ test("已被封鎖時不重複要求權限（瀏覽器會直接忽略，重問�
   await app.settle(2);
   assert.equal(app.evalIn("window.__permissionAsks"), 1, "尚未決定時才問");
 });
+
+test("背景成功記錄判定；查詢失敗留下缺口，恢復後保留區間", async () => {
+  armBackgroundAlert(app, { quotes:[quote({ price:1000 })] });
+  await app.evalIn("refreshBackgroundPriceAlerts()");
+  const last = app.evalIn('alertMonitoring.get("a1").last');
+  assert.equal(last.background, true);
+  app.evalIn("backgroundAlertLastRunAt = 0; __quotePayload.ok = false");
+  await app.evalIn("refreshBackgroundPriceAlerts()");
+  assert.equal(app.evalIn('alertMonitoring.get("a1").gap.pending'), true);
+  assert.equal(app.evalIn('alertMonitoring.get("a1").last.at'), last.at);
+  app.evalIn("backgroundAlertLastRunAt = 0; __quotePayload.ok = true");
+  await app.evalIn("refreshBackgroundPriceAlerts()");
+  assert.equal(app.evalIn('alertMonitoring.get("a1").gap.pending'), false);
+  assert.equal(alertState(app).triggeredAt, "");
+});

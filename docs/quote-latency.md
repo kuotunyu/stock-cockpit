@@ -4,6 +4,8 @@
 
 [逐批更新實測](quote-incremental.md)比較首檔顯示、提醒判定與整輪耗時。另見[早期預覽實驗](quote-batch.md)的退價案例。
 
+[提醒監看指南](alert-monitoring.md)說明如何區分最後有效判定、判定當下的成交價齡與可能漏報的區間。
+
 ## 公開行情取樣
 
 2026-12-28 台北時間，從開發機以 Node 直接查詢 TWSE MIS `getStockInfo.jsp`。同一請求帶入 `tse_2330.tw|otc_5347.tw|tse_t00.tw`，設定 `json=1&delay=0`，每次讀完 JSON 等 5 秒再送下一次。耗時包含網路與解析，沒有經過 Stock Cockpit。

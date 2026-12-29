@@ -1,5 +1,5 @@
 // Run from the repository root. All network requests are intercepted, including the simulated broker feed.
-/* global window, document, state, sourceState, quoteMonitor, render, openDetailPanel, technicalState, marketDataController */
+/* global window, document, state, sourceState, quoteMonitor, render, openDetailPanel, technicalState, marketDataController, loadMarketData */
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -143,6 +143,8 @@ async function capture(mobile) {
     await page.click("#watchBrief [data-watch-filter=near]");
     await page.click("#watchBrief [data-setting=alerts]");
     await page.waitForSelector("#moreDetail .center-stock");
+    await page.evaluate(() => loadMarketData());
+    await page.waitForSelector("#alertCenterList .alert-monitor.is-ok");
     await shot("mobile-alerts");
     broker = true;
     await page.goto(base + "?screen=watchlist");
@@ -178,7 +180,10 @@ try {
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
   assert.equal(gallery.size, 14);
-  for (const [name, png] of gallery) await writeFile(join("docs/assets", name + ".png"), png);
+  for (const [name, png] of gallery) {
+    if (process.argv.includes("--alerts-only") && name !== "mobile-alerts") continue;
+    await writeFile(join("docs/assets", name + ".png"), png);
+  }
 } finally {
   mock.restore();
   await browser.close();
