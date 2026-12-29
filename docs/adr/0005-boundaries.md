@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1616-L1623)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1554-L1561)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -107,9 +107,20 @@
 
 [串流入口](../../broker-feed.mjs)沿用每帳號一檔、五秒重連間隔的限制。登出只關閉該工作階段的訂閱。收到訊息與心跳時也要確認工作階段、憑證版本和連線仍有效。[逐筆處理](../../broker-stream.mjs)負責訂閱、過濾與斷線清理。模擬 SDK 可重現上述順序，實際券商授權、盤中延遲和可用性仍待實測。
 
+## 第十二階段實作
+
+假設法人明細依序收到日期 A、B、A 三個請求，且第一筆還沒完成。[排程模組](../../request-scheduler.mjs)讓兩個 A 共用尚未完成的工作，B 可獨立執行。處置看板也沿用這個機制，公開端點仍只接受當日查詢。每種資料各自管理查詢鍵，法人與融資券即使日期相同也不會共用結果。工作結束時只移除自己的紀錄，失敗後可再次查詢。
+
+[市場資料快取](../../market-cache.mjs)負責決定何時可重用已完成的結果。主檔失敗時暫緩重試，基本面遇到空回應時保留上次成功的資料並標記 stale。若沒有舊資料則標記 unavailable。股利公告仍獨立判斷兩個市場的覆蓋狀態，MIS 的 [請求額度與時效](../../mis-feed.mjs)維持原設定。
+
+[上游請求](../../upstream-json.mjs)預設 20 秒逾時。只有選用重試的路徑預設會在 900 毫秒後再試一次。收到標頭後讀取 JSON 仍可能逾時，錯誤會標明來源主機。SDK 操作的等待上限只控制呼叫端等多久，不保證底層工作已取消。
+
+[離線測試](../../tests/backend/market-runtime.test.mjs)同時發出 20 個同來源的基本面查詢，核對載入函式只執行一次。這個數字描述測試情境，實際上游請求量仍取決於各來源的分批、快取與重試。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/market-runtime.test.mjs tests/backend/fetch-timeout.test.mjs tests/backend/mis-budget.test.mjs
 node --test tests/backend/broker-clients.test.mjs tests/backend/broker-stream.test.mjs tests/browser/broker-wire.test.mjs
 node --test tests/backend/auth-engine.test.mjs tests/backend/auth-delayed-body-race.test.mjs tests/backend/api-require-login.test.mjs
 node --test tests/backend/personal-restore-engine.test.mjs tests/backend/personal-data-portability.test.mjs tests/frontend/account-backup.test.mjs

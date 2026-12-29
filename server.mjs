@@ -1,3 +1,6 @@
+import { fetchJson, fetchJsonWithRetry, withPromiseTimeout } from "./upstream-json.mjs";
+import { mapLimit, singleFlight } from "./request-scheduler.mjs";
+import { createFundamentalsCache, loadWithLastGood } from "./market-cache.mjs";
 import {
   createAccountService, SEEDED_ADMIN_PASSWORD, PASSWORD_SOURCE_SEEDED, PASSWORD_SOURCE_USER,
   passwordSourceOf, usesSeededPassword, hashPassword, verifyPassword, sanitizeUser,
@@ -1138,41 +1141,6 @@ async function restoreTpexCorporateActionBaselines(byCode, tpexDate, warnings, {
   return { restored, unresolved, cached, timedOut };
 }
 
-async function fetchJson(url, options = {}) {
-  // 一定要有逾時：上游「連線成功但永不回應」時，若沒有這層，single-flight 快取
-  // 會存住永不 resolve 的 promise，整個面板卡到重開伺服器為止。
-  const { timeoutMs = 20000, ...rest } = options;
-  let response;
-  try {
-    response = await fetch(url, {
-      ...rest,
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: {
-        "accept": "application/json,text/plain,*/*",
-        "user-agent": "Stock1 local dashboard/0.1",
-        ...rest.headers,
-      },
-    });
-  } catch (error) {
-    if (error?.name === "TimeoutError" || error?.cause?.name === "TimeoutError") {
-      throw new Error(`上游回應逾時（超過 ${Math.round(timeoutMs / 1000)} 秒）：${new URL(url).host}`, { cause: error });
-    }
-    throw error;
-  }
-  if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText}`);
-  }
-  return response.json();
-}
-
-function withPromiseTimeout(promise, timeoutMs, label = "操作") {
-  let timer;
-  const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label}逾時（超過 ${Math.round(timeoutMs / 1000)} 秒）`)), timeoutMs);
-  });
-  return Promise.race([Promise.resolve(promise), deadline]).finally(() => clearTimeout(timer));
-}
-
 function normalizeTaiexIndex(row) {
   const price = parseNumber(row.z);
   const previousClose = parseNumber(row.y);
@@ -1502,36 +1470,6 @@ function parseCompanyDirectorySnapshot(marketKey, rows, previous) {
   };
 }
 
-// 官方主檔類載入器共用的「TTL 新鮮 → single-flight → 退避期內回 last-good → 失敗保留舊值」骨架。
-// 原本 reference／公司主檔／商品主檔／交易日曆四支各自抄了一份同樣的 25 行；抄漏一行
-// （例如忘了在 finally 清 inFlight）就會把永不 resolve 的 promise 存進快取，整個面板卡死。
-// state 沿用 { value, expiresAt, retryAt, lastError, inFlight } 形狀；load(previousValue) 回新值或 throw。
-async function loadWithLastGood(state, { ttlMs, retryMs, load }) {
-  const now = Date.now();
-  if (state.value && state.expiresAt > now) return { status: "fresh", value: state.value, error: "" };
-  if (state.inFlight) return state.inFlight;
-  if (state.retryAt > now) {
-    return { status: state.value ? "stale" : "unavailable", value: state.value, error: state.lastError };
-  }
-  state.inFlight = (async () => {
-    try {
-      const value = await load(state.value);
-      state.value = value;
-      state.expiresAt = Date.now() + ttlMs;
-      state.retryAt = 0;
-      state.lastError = "";
-      return { status: "fresh", value, error: "" };
-    } catch (error) {
-      state.lastError = String(error?.message || error || "未知錯誤");
-      state.retryAt = Date.now() + retryMs;
-      return { status: state.value ? "stale" : "unavailable", value: state.value, error: state.lastError };
-    }
-  })().finally(() => {
-    state.inFlight = null;
-  });
-  return state.inFlight;
-}
-
 // ===== 版本與更新檢查 =====
 // 三個人各自 git pull、各自 npm start，出事時第一個要問的是「你那份是哪一版」。
 // package.json 的 version 幾乎不會動，真正能辨識一份 code 的是 commit——所以直接讀 .git。
@@ -1618,7 +1556,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "market-cache.mjs", "request-scheduler.mjs", "upstream-json.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -2293,7 +2231,10 @@ function sidecarReadOnlyWarning(label) {
   console.warn(`[Stock1] ${label} 目前唯讀（讀取失敗保護），本輪沒存。重啟後若檔案已修復會恢復寫入。`);
 }
 
-const fundamentalsSourceCache = new Map(); // sourceKey → { expiresAt, value: Map }
+const {
+  fetchFundamentalsSource, fundamentalsSourceState, resetFundamentalsSourceCacheForTest,
+  peekDividends, storeDividends,
+} = createFundamentalsCache();
 const fundamentalsHistoryPath = join(dataDir, "fundamentals-cache.json");
 let fundamentalsHistory = null;
 let fundamentalsHistoryPromise = null;
@@ -2337,44 +2278,6 @@ function rocYearMonthToIso(value) {
   const m = String(value || "").trim().match(/^(\d{2,3})(\d{2})$/);
   if (!m) return "";
   return `${rocYearToWestern(m[1])}-${m[2]}`;
-}
-
-// 各維度共用的 TTL 快取殼：抓失敗且無快取 → 回空 Map（呼叫端補 warning，不擋整頁）。
-// 每個來源這一輪的狀態：fresh（剛抓到）／stale（這輪失敗、沿用過期快取）／unavailable（失敗且沒有快取）。
-// 以前 catch 全吞、回舊值不帶狀態，呼叫端分不出「來源掛了」和「官方沒這檔」，
-// 畫面把幾小時前的快取當成新鮮資料顯示，沒有任何揭露。
-const fundamentalsSourceStatus = new Map(); // key → { status, at, error }
-
-async function fetchFundamentalsSource(key, ttlMs, fetcher) {
-  const cached = fundamentalsSourceCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
-  const at = new Date().toISOString();
-  try {
-    const value = await fetcher();
-    if (value.size) {
-      fundamentalsSourceCache.set(key, { expiresAt: Date.now() + ttlMs, value });
-      fundamentalsSourceStatus.set(key, { status: "fresh", at, error: "" });
-      return value;
-    }
-    fundamentalsSourceStatus.set(key, { status: cached ? "stale" : "unavailable", at, error: "來源回了空資料" });
-    return cached?.value || value;
-  } catch (error) {
-    fundamentalsSourceStatus.set(key, { status: cached ? "stale" : "unavailable", at, error: String(error?.message || error) });
-    return cached?.value || new Map();
-  }
-}
-
-function fundamentalsSourceState(key) {
-  return fundamentalsSourceStatus.get(key) || { status: "unknown", at: "", error: "" };
-}
-
-function resetFundamentalsSourceCacheForTest({ expireOnly = false } = {}) {
-  if (expireOnly) {
-    for (const entry of fundamentalsSourceCache.values()) entry.expiresAt = 0;
-    return;
-  }
-  fundamentalsSourceCache.clear();
-  fundamentalsSourceStatus.clear();
 }
 
 // 月營收（TWSE t187ap05_L＋TPEx mopsfin_t187ap05_O，兩邊都是中文欄名且同名）。
@@ -2696,7 +2599,7 @@ async function getDividendSchedule() {
     ...(dividendMarketCache.TPEx.shapeWarnings || []),
   ];
   const degraded = twse.status !== "fresh" || tpex.status !== "fresh";
-  fundamentalsSourceCache.set("dividends", {
+  storeDividends({
     expiresAt: Date.now() + (degraded ? DIVIDEND_SCHEDULE_DEGRADED_TTL_MS : DIVIDEND_SCHEDULE_TTL_MS),
     value: combined,
   });
@@ -2817,7 +2720,7 @@ async function appendDividendHistoryNow(map, { successfulSources = [] } = {}) {
 // 冷啟動第一輪拿不到旗標（回 null），6 小時內都是熱的——設計取捨，UI 不承諾「保證顯示」。
 let dividendRefreshInFlight = null;
 function peekDividendSchedule() {
-  const cached = fundamentalsSourceCache.get("dividends");
+  const cached = peekDividends();
   if (cached && cached.expiresAt > Date.now()) return cached.value;
   if (!dividendRefreshInFlight) {
     const task = getDividendSchedule().catch(() => null);
@@ -3036,9 +2939,7 @@ async function loadCorporateActionResultMonth(monthCompact) {
   if (failedAt && failedAt + CORPORATE_ACTION_RESULT_RETRY_MS > Date.now()) {
     return { status: "unavailable", rows: 0, error: "上游近期失敗，暫不重試" };
   }
-  if (corporateActionResultInFlight.has(month)) return corporateActionResultInFlight.get(month);
-
-  const task = (async () => {
+  return singleFlight(corporateActionResultInFlight, month, async () => {
     const start = `${month}01`;
     const end = `${month}31`;
     try {
@@ -3080,9 +2981,7 @@ async function loadCorporateActionResultMonth(monthCompact) {
       corporateActionResultFailures.set(month, Date.now());
       return { status: "unavailable", rows: 0, error: String(error?.message || error || "未知錯誤") };
     }
-  })().finally(() => corporateActionResultInFlight.delete(month));
-  corporateActionResultInFlight.set(month, task);
-  return task;
+  });
 }
 
 // 把 [fromDate, throughDate] 涵蓋的月份補齊。呼叫端必須 await 過這個之後，
@@ -3447,9 +3346,7 @@ async function fetchStockHistoryMonth(code, exchange, monthCompact, name = "", o
     historyCache.set(cacheKey, cached);
     return cached.value;
   }
-  if (historyInFlight.has(cacheKey)) return historyInFlight.get(cacheKey);
-
-  const task = (async () => {
+  return singleFlight(historyInFlight, cacheKey, async () => {
     let rows;
     if (exchange === "TPEx") {
       const url = `https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock?code=${encodeURIComponent(code)}&date=${compactToSlashDate(monthCompact)}&id=&response=json`;
@@ -3480,9 +3377,7 @@ async function fetchStockHistoryMonth(code, exchange, monthCompact, name = "", o
     });
     while (historyCache.size > 4096) historyCache.delete(historyCache.keys().next().value);
     return rows;
-  })().finally(() => historyInFlight.delete(cacheKey));
-  historyInFlight.set(cacheKey, task);
-  return task;
+  });
 }
 
 // Yahoo 自己回報的分割事件。這是「Yahoo 到底對這檔做了什麼調整」的權威來源——
@@ -3621,30 +3516,6 @@ async function getStockHistory(quote, dateCompact, monthsBack = 3, options = {})
     }
   }
   return rows;
-}
-
-async function mapLimit(items, limit, mapper) {
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (nextIndex < items.length) {
-      const current = nextIndex;
-      nextIndex += 1;
-      results[current] = await mapper(items[current], current);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
-
-async function fetchJsonWithRetry(url, options = {}, retries = 1) {
-  try {
-    return await fetchJson(url, options);
-  } catch (error) {
-    if (retries <= 0) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    return fetchJsonWithRetry(url, options, retries - 1);
-  }
 }
 
 // 風險名單的「最後成功快取」：官方公告端點偶爾會 403 限流，
@@ -4003,10 +3874,7 @@ async function loadRiskSets(riskDate) {
 function getRiskSets(dateCompact) {
   const riskDate = toCompactDate(dateCompact) || toTaipeiCompactDate();
   if (riskCache.value && riskCache.key === riskDate && riskCache.expiresAt > Date.now()) return Promise.resolve(riskCache.value);
-  if (riskInFlight.has(riskDate)) return riskInFlight.get(riskDate);
-  const task = loadRiskSets(riskDate).finally(() => riskInFlight.delete(riskDate));
-  riskInFlight.set(riskDate, task);
-  return task;
+  return singleFlight(riskInFlight, riskDate, () => loadRiskSets(riskDate));
 }
 
 // ===== 處置／注意／鉅額交易看板 =====
@@ -4044,7 +3912,7 @@ function parseDispositionInterval(text) {
 }
 
 let surveillanceBoardCache = { key: "", value: null, expiresAt: 0 };
-let surveillanceBoardInFlight = null;
+const surveillanceBoardInFlight = new Map();
 // 各來源「上次成功（同日）」的解析結果：官方公告端點偶爾 403 限流，
 // 同一天抓失敗就沿用稍早成功的資料（跨日才作廢），避免看板某分頁整個空掉。
 const survSourceMemory = new Map();
@@ -4550,12 +4418,7 @@ async function getSurveillanceBoard(dateCompact) {
 
 function getSurveillanceBoardSingleFlight(dateCompact) {
   const key = dateCompact ? toCompactDate(dateCompact) : toTaipeiCompactDate();
-  if (surveillanceBoardInFlight?.key === key) return surveillanceBoardInFlight.promise;
-  const promise = getSurveillanceBoard(key).finally(() => {
-    if (surveillanceBoardInFlight?.promise === promise) surveillanceBoardInFlight = null;
-  });
-  surveillanceBoardInFlight = { key, promise };
-  return promise;
+  return singleFlight(surveillanceBoardInFlight, key, () => getSurveillanceBoard(key));
 }
 
 // 單檔處置/注意狀態（給技術分析頁的小標記用）
@@ -4783,42 +4646,37 @@ async function getInstitutionalData({ codes = defaultCodes, dateCompact = "" } =
     return { ...cached.body, records, recordCount: Object.keys(records).length };
   }
 
-  let task = institutionalInFlight.get(requestedDate);
-  if (!task) {
-    task = (async () => {
-      // 官方明細收盤後才公布；盤中或假日查不到當天時，往前找最近一個有資料的交易日。
-      let usedDate = requestedDate;
-      let rows = [];
-      let warnings = [];
-      for (let offset = 0; offset <= 6; offset += 1) {
-        const tryDate = addDaysCompact(requestedDate, -offset);
-        const result = await fetchInstitutionalForDate(tryDate);
-        if (result.rows.length) {
-          usedDate = tryDate;
-          rows = result.rows;
-          warnings = result.warnings;
-          if (offset > 0) warnings.push(`${compactToSlashDate(requestedDate)} 官方明細尚未公布，已改用 ${compactToSlashDate(tryDate)} 的資料。`);
-          break;
-        }
+  const loaded = await singleFlight(institutionalInFlight, requestedDate, async () => {
+    // 官方明細收盤後才公布；盤中或假日查不到當天時，往前找最近一個有資料的交易日。
+    let usedDate = requestedDate;
+    let rows = [];
+    let warnings = [];
+    for (let offset = 0; offset <= 6; offset += 1) {
+      const tryDate = addDaysCompact(requestedDate, -offset);
+      const result = await fetchInstitutionalForDate(tryDate);
+      if (result.rows.length) {
+        usedDate = tryDate;
+        rows = result.rows;
         warnings = result.warnings;
+        if (offset > 0) warnings.push(`${compactToSlashDate(requestedDate)} 官方明細尚未公布，已改用 ${compactToSlashDate(tryDate)} 的資料。`);
+        break;
       }
-      const allRecords = Object.fromEntries(rows.map((row) => [row.code, row]));
-      const body = {
-        ok: rows.length > 0,
-        generatedAt: new Date().toISOString(),
-        date: compactToIsoDate(usedDate),
-        requestedDate: compactToIsoDate(requestedDate),
-        source: "TWSE T86 + TPEx 三大法人買賣明細",
-        totalCount: rows.length,
-        warnings,
-      };
-      const entry = { expiresAt: Date.now() + 5 * 60 * 1000, records: allRecords, body };
-      setBoundedDateCache(institutionalCache, requestedDate, entry);
-      return entry;
-    })().finally(() => institutionalInFlight.delete(requestedDate));
-    institutionalInFlight.set(requestedDate, task);
-  }
-  const loaded = await task;
+      warnings = result.warnings;
+    }
+    const allRecords = Object.fromEntries(rows.map((row) => [row.code, row]));
+    const body = {
+      ok: rows.length > 0,
+      generatedAt: new Date().toISOString(),
+      date: compactToIsoDate(usedDate),
+      requestedDate: compactToIsoDate(requestedDate),
+      source: "TWSE T86 + TPEx 三大法人買賣明細",
+      totalCount: rows.length,
+      warnings,
+    };
+    const entry = { expiresAt: Date.now() + 5 * 60 * 1000, records: allRecords, body };
+    setBoundedDateCache(institutionalCache, requestedDate, entry);
+    return entry;
+  });
   const records = Object.fromEntries(
     Object.entries(loaded.records).filter(([code]) => !cleanCodes.length || cleanCodes.includes(code))
   );
@@ -4913,42 +4771,37 @@ async function getMarginData({ codes = defaultCodes, dateCompact = "" } = {}) {
     return { ...cached.body, records, recordCount: Object.keys(records).length };
   }
 
-  let task = marginInFlight.get(requestedDate);
-  if (!task) {
-    task = (async () => {
-      // 融資券餘額也是收盤後才公布，查不到當天就往前找最近一個交易日。
-      let usedDate = requestedDate;
-      let rows = [];
-      let warnings = [];
-      for (let offset = 0; offset <= 6; offset += 1) {
-        const tryDate = addDaysCompact(requestedDate, -offset);
-        const result = await fetchMarginForDate(tryDate);
-        if (result.rows.length) {
-          usedDate = tryDate;
-          rows = result.rows;
-          warnings = result.warnings;
-          if (offset > 0) warnings.push(`${compactToSlashDate(requestedDate)} 融資券尚未公布，已改用 ${compactToSlashDate(tryDate)} 的資料。`);
-          break;
-        }
+  const loaded = await singleFlight(marginInFlight, requestedDate, async () => {
+    // 融資券餘額也是收盤後才公布，查不到當天就往前找最近一個交易日。
+    let usedDate = requestedDate;
+    let rows = [];
+    let warnings = [];
+    for (let offset = 0; offset <= 6; offset += 1) {
+      const tryDate = addDaysCompact(requestedDate, -offset);
+      const result = await fetchMarginForDate(tryDate);
+      if (result.rows.length) {
+        usedDate = tryDate;
+        rows = result.rows;
         warnings = result.warnings;
+        if (offset > 0) warnings.push(`${compactToSlashDate(requestedDate)} 融資券尚未公布，已改用 ${compactToSlashDate(tryDate)} 的資料。`);
+        break;
       }
-      const allRecords = Object.fromEntries(rows.map((row) => [row.code, row]));
-      const body = {
-        ok: rows.length > 0,
-        generatedAt: new Date().toISOString(),
-        date: compactToIsoDate(usedDate),
-        requestedDate: compactToIsoDate(requestedDate),
-        source: "TWSE MI_MARGN + TPEx 融資融券餘額",
-        totalCount: rows.length,
-        warnings,
-      };
-      const entry = { expiresAt: Date.now() + 10 * 60 * 1000, records: allRecords, body };
-      setBoundedDateCache(marginCache, requestedDate, entry);
-      return entry;
-    })().finally(() => marginInFlight.delete(requestedDate));
-    marginInFlight.set(requestedDate, task);
-  }
-  const loaded = await task;
+      warnings = result.warnings;
+    }
+    const allRecords = Object.fromEntries(rows.map((row) => [row.code, row]));
+    const body = {
+      ok: rows.length > 0,
+      generatedAt: new Date().toISOString(),
+      date: compactToIsoDate(usedDate),
+      requestedDate: compactToIsoDate(requestedDate),
+      source: "TWSE MI_MARGN + TPEx 融資融券餘額",
+      totalCount: rows.length,
+      warnings,
+    };
+    const entry = { expiresAt: Date.now() + 10 * 60 * 1000, records: allRecords, body };
+    setBoundedDateCache(marginCache, requestedDate, entry);
+    return entry;
+  });
   const records = Object.fromEntries(
     Object.entries(loaded.records).filter(([code]) => !cleanCodes.length || cleanCodes.includes(code))
   );
@@ -5232,26 +5085,21 @@ async function buildOvernightSignals({ dateCompact = "", maxPerGroup = 20, maxCa
   const cacheKey = `${latestDate}:${maxPerGroup}:${maxCandidates}:${shouldPersistSnapshot ? "persist" : "read"}:${verificationModelKey(currentVerificationIdentity("overnight"))}`;
   const cached = getFreshTtlCacheEntry(overnightCache, cacheKey);
   if (cached) { cached.value = await confirmVerificationBody(cached.value); return cached.value; }
-  if (overnightInFlight.has(cacheKey)) return overnightInFlight.get(cacheKey);
-
-  const task = buildOvernightSignalsUncached({
-    dateCompact,
-    maxPerGroup,
-    maxCandidates,
-    persistSnapshot,
-    reference,
-    latestDate,
-  }).then((body) => {
+  return singleFlight(overnightInFlight, cacheKey, async () => {
+    const body = await buildOvernightSignalsUncached({
+      dateCompact,
+      maxPerGroup,
+      maxCandidates,
+      persistSnapshot,
+      reference,
+      latestDate,
+    });
     setBoundedDateCache(overnightCache, cacheKey, {
       expiresAt: Date.now() + (reference.coverageComplete && body.publication?.kind !== "not-persisted" ? 5 * 60 * 1000 : REFERENCE_RETRY_MS),
       value: body,
     }, OVERNIGHT_CACHE_MAX_ENTRIES);
     return body;
-  }).finally(() => {
-    if (overnightInFlight.get(cacheKey) === task) overnightInFlight.delete(cacheKey);
   });
-  overnightInFlight.set(cacheKey, task);
-  return task;
 }
 
 // 公告是模型應收假設，不能作為已支付或可處分新股的證據。
@@ -5291,8 +5139,7 @@ async function getTpexHoldingActionMonth(month) {
   if (!/^\d{6}$/.test(month)) return { status: 'unavailable', events: null, reason: 'invalid-month' };
   const cached = tpexHoldingMonths.get(month);
   if (cached?.expiresAt > Date.now()) return cached.value;
-  if (tpexHoldingFlights.has(month)) return tpexHoldingFlights.get(month);
-  const task = (async () => {
+  return singleFlight(tpexHoldingFlights, month, async () => {
     let value;
     const from = `${month}01`, through = addDaysCompact(addMonthsCompact(from, 1), -1);
     const slash = date => `${date.slice(0,4)}/${date.slice(4,6)}/${date.slice(6,8)}`;
@@ -5306,9 +5153,7 @@ async function getTpexHoldingActionMonth(month) {
     tpexHoldingMonths.set(month, { value, expiresAt: Date.now() + (value.status === 'complete' ? 5 * 60 * 1000 : 60 * 1000) });
     while (tpexHoldingMonths.size > 12) tpexHoldingMonths.delete(tpexHoldingMonths.keys().next().value);
     return value;
-  })().finally(() => tpexHoldingFlights.delete(month));
-  tpexHoldingFlights.set(month, task);
-  return task;
+  });
 }
 
 // 一輪一cohort、四檔、最多三月份。Calendar 3 + action 3 + price 4×3×2(含retry) <= 30來源呼叫。
@@ -6496,19 +6341,14 @@ async function buildBacktest({ days = 30 } = {}) {
   const cacheKey = String(days);
   const cached = getFreshTtlCacheEntry(backtestCache, cacheKey);
   if (cached) return cached.value;
-  if (backtestInFlight.has(cacheKey)) return backtestInFlight.get(cacheKey);
-
-  const task = buildBacktestUncached({ days }).then((body) => {
+  return singleFlight(backtestInFlight, cacheKey, async () => {
+    const body = await buildBacktestUncached({ days });
     setBoundedDateCache(backtestCache, cacheKey, {
       expiresAt: Date.now() + BACKTEST_CACHE_TTL_MS,
       value: body,
     }, BACKTEST_CACHE_MAX_ENTRIES);
     return body;
-  }).finally(() => {
-    if (backtestInFlight.get(cacheKey) === task) backtestInFlight.delete(cacheKey);
   });
-  backtestInFlight.set(cacheKey, task);
-  return task;
 }
 
 const resolveCorporateActionAdjustments = createAdjustmentResolver({
@@ -7552,11 +7392,7 @@ async function scanSwingBoard(reference, latestDate, scenarioKey, maxCandidates)
 
 function scanSwingBoardSingleFlight(reference, latestDate, maxCandidates) {
   const key = `${latestDate}:${maxCandidates}:${SWING_FORMULA_VERSION}`;
-  if (swingScanInFlight.has(key)) return swingScanInFlight.get(key);
-  const task = scanSwingBoard(reference, latestDate, "", maxCandidates)
-    .finally(() => swingScanInFlight.delete(key));
-  swingScanInFlight.set(key, task);
-  return task;
+  return singleFlight(swingScanInFlight, key, () => scanSwingBoard(reference, latestDate, "", maxCandidates));
 }
 
 // 對外入口：同一交易日只算一次，算完存進資料庫快照、整天回同一份（收盤後就不再變動）。

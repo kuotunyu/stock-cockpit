@@ -175,6 +175,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 模擬 20 個並行基本面查詢，核對來源載入次數與過期資料標示
+node --test tests/backend/market-runtime.test.mjs
+
 # 讓舊券商登入最後才完成，確認新連線仍能使用
 node --test tests/backend/broker-clients.test.mjs
 
