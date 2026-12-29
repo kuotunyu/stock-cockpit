@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1550-L1557)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1516-L1523)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -133,9 +133,19 @@
 
 [基本面](../../fundamentals.mjs)沿用過期的記憶體快取時，來源狀態、欄位新鮮度與警告同步標記舊值。[風險名單](../../market-risk.mjs)保留既有的來源期限，[處置看板](../../surveillance-board.mjs)某個來源抓取失敗時只沿用同一天成功的紀錄，並在回應中說明。
 
+## 第十五階段實作
+
+[收盤判定](../../close-policy.mjs)只讀取日期、交易日曆、兩市收盤資料與發布紀錄。若兩市資料對齊到前一個排定交易日，只補缺少的正式快照。[收盤排程](../../close-scheduler.mjs)執行後再查一次正式紀錄，兩種策略都完成才記為已採集。當日失敗次數與退避時間只保存在記憶體，前兩次失敗分別等 10、20 分鐘，第三次失敗後當天停止重試。
+
+若掃描超過 10 分鐘，下次計時器觸發會略過進行中的作業。關機時先停計時器，再由[背景工作管理](../../background-tasks.mjs)等待整輪結束，並檢查等待期間新增的寫入。這樣即使掃描還在等上游回應，寫入佇列暫時為空也不會提早釋放寫入權。
+
+[固定期間補驗](../../verification-jobs.mjs)另有進度紀錄，每輪最多處理四檔。即使當天快照已齊，後續排程仍能推進未完成的批次。[維護摘要](../../operational-summary.mjs)只讀取狀態，查詢不會啟動掃描。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/background-scheduler.test.mjs tests/backend/close-scheduler.test.mjs
+node --test tests/backend/verification-benchmark-cache.test.mjs tests/backend/operational-status.test.mjs
 node --test tests/backend/financial-reports.test.mjs tests/backend/fundamentals-source-status.test.mjs tests/backend/institutional-margin.test.mjs
 node --test tests/backend/market-evidence.test.mjs tests/backend/history-failure-propagation.test.mjs tests/backend/observation-source-provenance.test.mjs
 node --test tests/backend/market-runtime.test.mjs tests/backend/fetch-timeout.test.mjs tests/backend/mis-budget.test.mjs

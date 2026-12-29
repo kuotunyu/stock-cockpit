@@ -1,3 +1,8 @@
+import { hasFormalCapture, closeTasksDue } from "./close-policy.mjs";
+import { createBackgroundTasks } from "./background-tasks.mjs";
+import { createVerificationJobs } from "./verification-jobs.mjs";
+import { createOperationalSummary } from "./operational-summary.mjs";
+import { createCloseScheduler, SCHEDULER_INTERVAL_MS, SCHEDULER_MAX_FAILURES_PER_DAY } from "./close-scheduler.mjs";
 import { createFundamentals, rocYearMonthToIso } from "./fundamentals.mjs";
 import {
   createMarketRisk, twseNoticeRowsOrNull, SURVEILLANCE_RANK, attentionEntry,
@@ -105,8 +110,8 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import './portfolio-risk.js';
 import {
-  prepareCompletedBenchmark, readCaptureCandidates, hasCaptureCandidates, readPublicationSignals,
-  writePublicationSignals, publicationSignalCount, unpackPublicationView,
+  readPublicationSignals,
+  writePublicationSignals, unpackPublicationView,
 } from "./verification-evidence.mjs";
 import {
   rocYearToWestern, westernYearToRoc, formatDate, toTaipeiCompactDate, toCompactDate,
@@ -118,7 +123,7 @@ import { stableJson } from './stable-json.mjs';
 import {
   OVERNIGHT_FORMULA_VERSION, SWING_FORMULA_VERSION, overnightSnapshotFormulaVersion,
   verificationIdentity, verificationModelKey, priceVerificationIdentity, currentVerificationIdentity,
-  isHoldingIdentity, knownPriceCost, canonicalVerificationScope, verificationPublicationKey,
+  isHoldingIdentity, knownPriceCost, canonicalVerificationScope,
   verificationInputContent,
 } from "./verification-policy.mjs";
 const { calculatePortfolioPlanRisk, calculateNewPositionSize } = globalThis.Stock1Risk;
@@ -745,7 +750,10 @@ const {
   resetDailyBackupThrottleForTest, getDbMutationEpochForTest,
 } = persistence;
 
-const backgroundTasks = new Map();
+const { trackBackgroundTask, pendingPersistenceCount, flushPersistence } = createBackgroundTasks({
+  persistence, currentDbLoad: () => dbLoadPromise,
+  dividendWrites: () => dividendWrites(), pendingDividendWrites: () => pendingDividendWrites(),
+});
 
 function mutationErrorResponse(response, error, fallbackStatus = 400) {
   if (error?.code === "PERSISTENCE_FAILED") {
@@ -762,15 +770,6 @@ function mutationErrorResponse(response, error, fallbackStatus = 400) {
     error: error?.message || "資料處理失敗",
   });
 }
-function trackBackgroundTask(promise, label = "background task") {
-  const task = Promise.resolve(promise);
-  backgroundTasks.set(task, label);
-  void task
-    .catch((error) => console.warn(`[Stock1] ${label} 失敗：`, error?.message || error))
-    .finally(() => backgroundTasks.delete(task));
-  return task;
-}
-
 const MACHINE_EXPORT_FORMAT = "stock1-machine-export";
 async function buildMachineExport() {
   const weakSecret = configuredAppSecret.length < 32 || usingDefaultAppSecret;
@@ -804,39 +803,6 @@ async function buildMachineExport() {
     consistency: "live-committed", pendingWrites: pendingPersistenceCount(),
     brokerCredentialsStripped, instanceId, appVersion, files,
   };
-}
-
-function pendingPersistenceCount() {
-  return persistence.pendingCount
-    + backgroundTasks.size
-    + pendingDividendWrites();
-}
-
-async function flushPersistence() {
-  // 等待期間可能有背景工作再排入下一個 atomic write，因此以「快照→等待→重驗」收斂。
-  const failures = [];
-  const observed = new Set();
-  for (let pass = 0; pass < 24; pass += 1) {
-    const pending = [
-      ...(dbLoadPromise ? [dbLoadPromise] : []),
-      ...persistence.pendingWrites(),
-      dividendWrites(),
-      ...backgroundTasks.keys(),
-    ];
-    const results = await Promise.allSettled(pending);
-    results.forEach((result, index) => {
-      if (result.status === "rejected" && !observed.has(pending[index])) {
-        observed.add(pending[index]);
-        failures.push(result.reason);
-      }
-    });
-    await Promise.resolve();
-    if (pendingPersistenceCount() === 0) {
-      if (failures.length) throw new AggregateError(failures, "一或多個持久化工作失敗");
-      return;
-    }
-  }
-  throw new AggregateError(failures, "持久化工作未能在安全關機前排空");
 }
 
 async function loadDbOnce() {
@@ -1552,7 +1518,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "market-cache.mjs", "request-scheduler.mjs", "upstream-json.mjs", "trading-calendar.mjs", "market-history.mjs", "corporate-actions.mjs", "dividend-schedule.mjs", "fundamentals.mjs", "institutional-flows.mjs", "margin-trading.mjs", "chip-signals.mjs", "market-risk.mjs", "surveillance-board.mjs", "daily-report.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "market-cache.mjs", "request-scheduler.mjs", "upstream-json.mjs", "trading-calendar.mjs", "market-history.mjs", "corporate-actions.mjs", "dividend-schedule.mjs", "fundamentals.mjs", "institutional-flows.mjs", "margin-trading.mjs", "chip-signals.mjs", "market-risk.mjs", "surveillance-board.mjs", "background-tasks.mjs", "close-scheduler.mjs", "close-policy.mjs", "verification-jobs.mjs", "operational-summary.mjs", "daily-report.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -2656,115 +2622,14 @@ async function buildOvernightSignals({ dateCompact = "", maxPerGroup = 20, maxCa
   });
 }
 
-// 一輪一cohort、四檔、最多三月份。Calendar 3 + action 3 + price 4×3×2(含retry) <= 30來源呼叫。
-// 沿用已有月cache/single-flight；完成的逐檔證據存DB，不因LRU淘汰或日後來源修訂而重抓。
-let verificationBenchmarkFlight = null;
-const BENCHMARK_RETRY_MS = 10 * 60 * 1000;
-function queueVerificationBenchmark() {
-  if (shutdownRequested) return null;
-  if (verificationBenchmarkFlight) return verificationBenchmarkFlight;
-  const task = Promise.resolve().then(()=>runVerificationBenchmarkBatch());
-  verificationBenchmarkFlight = trackBackgroundTask(task,'固定期間候選池觀察');
-  void task.finally(()=>{if(verificationBenchmarkFlight===task)verificationBenchmarkFlight=null;}).catch(()=>{});
-  return task;
-}
-
-async function runVerificationBenchmarkBatch() {
-  if (shutdownRequested) return {status:'stopped'};
-  const db = await loadDb(), now = Date.now();
-  const store = db.verificationBenchmarks || {memos:{},cursor:''};
-  const work = authoritativeBenchmarkCaptures(db).map(capture=>({capture,key:benchmarkMemoKey(capture)}))
-    .filter(({key})=>store.memos?.[key]?.status !== 'complete' && !(store.memos?.[key]?.retryAt > now));
-  if (!work.length) return {status:'idle'};
-  const after = work.findIndex(item=>item.key === store.cursor);
-  const {capture,key} = work[(after+1) % work.length];
-  const spec = fixedBenchmarkSpec(capture.strategy);
-  const prior = store.memos?.[key];
-  const memo = cloneJson(prior || {captureId:capture.captureId,inputFingerprint:capture.inputFingerprint,
-    modelKey:benchmarkModelKey(capture,spec),benchmarkSpec:spec,capture:cloneJson(capture),observations:[],cursor:0,status:'pending'});
-  // 完成的calendar及capture證據也不會在後續批次被來源修訂替换。
-  const frozen = memo.capture;
-  const from = toCompactDate(frozen.tradeDate || '');
-  const at = new Date(now), taipei = new Date(now+8*60*60*1000);
-  const today = toTaipeiCompactDate(at);
-  const closedThrough = taipei.getUTCHours()*60+taipei.getUTCMinutes() >= 13*60+35 ? today : addDaysCompact(today,-1);
-  let attempted = 0;
-  try {
-    if (!memo.calendar) {
-      const tradingDays=[],coveredMonths=[],monthEvidence={};
-      for(let i=0;i<3;i++) {
-        const month=addMonthsCompact(from,i).slice(0,6);
-        if(month>closedThrough.slice(0,6))break;
-        const evidence=await getSwingHistoricalCalendar(month+'01',month+'01',{includeSourceEvidence:true});
-        coveredMonths.push(month);tradingDays.push(...evidence.tradingDays.filter(day=>day<=closedThrough));
-        Object.assign(monthEvidence,evidence.monthEvidence);
-        const sourceThrough=Object.values(monthEvidence).map(row=>row.coveredThrough).filter(Boolean).sort().at(-1) || '';
-        const calendar={tradingDays:unique(tradingDays).sort(),coveredMonths:[...coveredMonths],monthEvidence:cloneJson(monthEvidence),
-          through:sourceThrough<closedThrough?sourceThrough:closedThrough,source:spec.calendarVersion,computedAt:at.toISOString()};
-        memo.calendarAttempt=calendar;
-        if(benchmarkPeriod(frozen,calendar,spec)){memo.calendar=calendar;break;}
-      }
-      if(!memo.calendar) throw new Error('official-session-horizon-unavailable');
-    }
-    const period=benchmarkPeriod(frozen,memo.calendar,spec);
-    const months=[];
-    for(let month=period.entryDate.slice(0,6);month<=period.exitDate.slice(0,6);month=addMonthsCompact(month+'01',1).slice(0,6))months.push(month);
-    const candidates=readCaptureCandidates(frozen)||[];
-    const jobs=[];
-    for(let walked=0;walked<candidates.length && jobs.length<4;walked++) {
-      const index=(memo.cursor+walked)%candidates.length,candidate=candidates[index];
-      if(!memo.observations.some(row=>row.code===candidate.code && row.exchange===candidate.exchange && row.status==='complete'))jobs.push({candidate,index});
-    }
-    if(jobs.some(({candidate})=>candidate.exchange==='TWSE')) {
-      await loadFundamentalsHistory(); // 本機讀取；不啟動最新基本面或其他全市場來源。
-      for(const month of months)await loadCorporateActionResultMonth(month);
-    }
-    const outputs=await mapLimit(jobs,2,async({candidate,index})=>{
-      attempted++;
-      try {
-        const rows=[];
-        for(const month of months)rows.push(...await fetchStockHistoryMonth(candidate.code,candidate.exchange,month+'01','',{requireSourceSuccess:true}));
-        const actionResults={};
-        if(candidate.exchange==='TWSE')for(const date of memo.calendar.tradingDays.filter(date=>date>period.entryDate && date<=period.exitDate)) {
-          const action=corporateActionResultFor(candidate.code,date);
-          // 舊價格歸檔的sealed不證明原response沒有缺欄/重複；借既有完整章，不增加來源。
-          if(action && twseHoldingDateCovered(date))actionResults[date]={...cloneJson(action),source:'TWSE-TWT49U',
-            observedAt:corporateActionResultMonthState(date.slice(0,6))?.observedAt || null,
-            coverage:cloneJson(corporateActionResultMonthState(date.slice(0,6))?.monetaryCoverage || null)};
-        }
-        return {index,observation:buildFixedHorizonObservation({capture:frozen,candidate,rows,calendar:memo.calendar,benchmarkSpec:spec,actionResults})};
-      } catch {
-        return {index,observation:{captureId:frozen.captureId,inputFingerprint:frozen.inputFingerprint,modelKey:memo.modelKey,
-          code:candidate.code,exchange:candidate.exchange,horizon:spec.horizon,returnBasis:spec.returnBasis,period,
-          status:'unavailable',returnPct:null,missingReasons:['official-price-source-unavailable']}};
-      }
-    });
-    for(const {index,observation} of outputs) {
-      memo.observations=memo.observations.filter(row=>!(row.code===observation.code && row.exchange===observation.exchange));
-      memo.observations.push(observation);memo.cursor=(index+1)%candidates.length;
-    }
-    memo.result=buildMatchedBenchmark({capture:frozen,observations:memo.observations,benchmarkSpec:spec});
-    const completed=memo.observations.filter(row=>row.status==='complete').length;
-    memo.status=completed===candidates.length ? 'complete' : memo.observations.length===candidates.length ? 'unavailable' : 'pending';
-    memo.reason=memo.status==='unavailable'?'pool-evidence-incomplete':null;
-    memo.retryAt=memo.status==='unavailable'?now+BENCHMARK_RETRY_MS:0;
-    if(memo.status==='complete')memo.completedAt=at.toISOString();
-  } catch(error) {
-    memo.status='pending';memo.reason=error.message==='official-session-horizon-unavailable'?error.message:'official-calendar-source-unavailable';
-    memo.retryAt=now+BENCHMARK_RETRY_MS;
-    memo.result=buildMatchedBenchmark({capture:frozen,observations:memo.observations,benchmarkSpec:spec});
-  }
-  memo.updatedAt=at.toISOString();
-  const storedMemo=prepareCompletedBenchmark(memo);
-  const committed = await commitDbMutation(draft=>{
-    const current=authoritativeBenchmarkCaptures(draft).find(c=>benchmarkMemoKey(c)===key);
-    if(!current || stableJson(draft.verificationBenchmarks?.memos?.[key] || null)!==stableJson(prior || null))return skipDbMutation(false);
-    draft.verificationBenchmarks ||= {memos:{},cursor:''};
-    draft.verificationBenchmarks.memos[key]=storedMemo;draft.verificationBenchmarks.cursor=key;
-    return true;
-  });
-  return {status:committed ? memo.status : 'discarded',attempted,cursor:memo.cursor,key};
-}
+const isStopping = () => shutdownRequested;
+const { queueVerificationBenchmark, runVerificationBenchmarkBatch } = createVerificationJobs({
+  isStopping, fetchStockHistoryMonth, corporateActionResultMonthState, twseHoldingDateCovered,
+  loadCorporateActionResultMonth, corporateActionResultFor, fixedBenchmarkSpec,
+  benchmarkModelKey, benchmarkPeriod, buildFixedHorizonObservation, buildMatchedBenchmark,
+  authoritativeBenchmarkCaptures, benchmarkMemoKey, commitDbMutation, skipDbMutation, loadDb,
+  loadFundamentalsHistory, getSwingHistoricalCalendar, trackBackgroundTask
+});
 
 async function withVerificationBenchmarks(body,strategy) {
   const benchmarks=summarizeVerificationBenchmarks(await loadDb(),strategy);
@@ -5010,11 +4875,7 @@ async function apiOperationalStatus({ request, requestUrl, response, auth }) {
       lastFailureAt: persistence.lastFailure?.at || null, lastFailureCode: persistence.lastFailure?.code || null,
     },
     sidecars: cloneJson(sidecarState),
-    scheduler: { enabled: !schedulerDisabled, running: Boolean(closeSchedulerTimer),
-      failures: schedulerFailures, failureDay: schedulerFailureDay || null,
-      retryAt: schedulerRetryAt ? new Date(schedulerRetryAt).toISOString() : null,
-      dailyLimitReached: schedulerFailureDay === today && schedulerFailures >= SCHEDULER_MAX_FAILURES_PER_DAY,
-      lastRunDay: lastScheduledRunDay || null },
+    scheduler: schedulerStatus(today),
     ...summarizeOperationalStatus(dbCache, { today }),
   });
   return;
@@ -6333,239 +6194,20 @@ async function buildMarketBreadth() {
   return marketBreadthCache.inFlight;
 }
 
-// ===== 收盤後排程 =====
-// 以前整支 server 沒有任何 setInterval：隔日沖快照、波段快照、驗證推進全靠有人開 App。
-// 後果有三：成績單的「有紀錄日」與使用者行為相關（大跌日沒人開就不進分母）；朋友第一次 clone
-// 每個畫面都要等 10~60 秒冷計算；README 說的「每日收盤後自動凍結」其實是「有人開頁時」。
-// 這裡每 10 分鐘看一次：交易日、兩市場整批收盤都是今天且對齊、今天還沒落盤 → 跑一次。
-// 全部走既有的 builder（快照落盤邏輯不變），失敗只 warn、下一輪重試；SCHEDULER=off 可關。
-const SCHEDULER_INTERVAL_MS = 10 * 60 * 1000;
-// 失敗退避：10 → 20 → 40 分鐘，一天最多 3 次。以前 throw 就每 10 分鐘無退避重跑整個掃描，
-// 上游正在限流你的時候這正是最不該做的事。
-const SCHEDULER_MAX_FAILURES_PER_DAY = 3;
+const { summarizeOperationalStatus } = createOperationalSummary({ benchmarkMemoKey, compareVerificationAttempts });
+
 const schedulerDisabled = ["off", "0", "false", "no"].includes(String(process.env.SCHEDULER || "").trim().toLowerCase());
-let closeSchedulerTimer = null;
-let closeSchedulerBootstrapTimer = null;
-let lastScheduledRunDay = "";
-let schedulerFailures = 0;
-let schedulerRetryAt = 0;
-let schedulerFailureDay = "";
-
-// 公開維護摘要僅讀小型 metadata，不複製整份 DB、不解析 observations/evidenceBlob。
-// 待補數是已保存紀錄的工作狀態，沒有推定交易日、成熟度或個人資料統計。
-function summarizeOperationalStatus(db, { today = toTaipeiCompactDate() } = {}) {
-  const asOf = compactToIsoDate(today);
-  if (!db) return { asOf, captures: null, input: null, history: null };
-  const manifests = Object.values(db.verificationCaptures || {});
-  const store = db.verificationPublications || {};
-  const timestamp = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
-  const reason = item => item?.reason === 'reference-not-today' ? 'reference-not-today'
-    : item?.status === 'failed' ? 'source-unavailable' : item?.status === 'incomplete' ? 'input-incomplete' : null;
-  const formal = capture => capture?.kind === 'formal' && capture.complete === true;
-  const publication = capture => ({ status: 'published', tradeDate: compactToIsoDate(toCompactDate(capture.tradeDate)),
-    signalCount: publicationSignalCount(capture),
-    availableConfirmedAt: timestamp(capture.availableConfirmedAt) });
-  const captures = Object.fromEntries(['overnight', 'swing'].map(strategy => {
-    const version = currentVerificationIdentity(strategy).selectionVersion;
-    const key = verificationPublicationKey(strategy, today, version);
-    const current = store.captures?.[store.current?.[key]];
-    const latest = Object.values(store.current || {}).map(id => store.captures?.[id]).filter(capture => formal(capture) && capture.strategy === strategy
-        && capture.identity?.selectionVersion === version && toCompactDate(capture.tradeDate) <= today)
-      .sort((a, b) => String(b.tradeDate).localeCompare(String(a.tradeDate)))[0];
-    const attempt = manifests.filter(item => item.strategy === strategy && item.canonical
-      && toCompactDate(item.tradeDate) === today && ['failed', 'incomplete', 'not-captured'].includes(item.status)
-      && (!item.identity?.selectionVersion || item.identity.selectionVersion === version)).sort(compareVerificationAttempts)[0];
-    return [strategy, { today: formal(current) ? publication(current) : { status: attempt?.status || 'unknown',
-      reason: reason(attempt), attemptedAt: timestamp(attempt?.lastAttemptedAt || attempt?.capturedAt) },
-      latest: latest ? publication(latest) : null }];
-  }));
-  const inputAttempt = manifests.filter(item => item.stage === 'reference' && toCompactDate(item.tradeDate) === today)
-    .sort(compareVerificationAttempts)[0];
-  const snapshots = db.signalSnapshots || [];
-  const swing = Object.values(db.swingVerification || {}).flat();
-  const benchmarkCounts = { total: 0, pending: 0, unavailable: 0, complete: 0 };
-  const currentIds = new Set(Object.values(store.current || {}));
-  for (const capture of manifests) {
-    if (!currentIds.has(capture.captureId) || !capture.fullRecord || capture.kind !== 'formal' || !capture.canonical
-      || !hasCaptureCandidates(capture)) continue;
-    const memo = db.verificationBenchmarks?.memos?.[benchmarkMemoKey(capture)];
-    benchmarkCounts.total += 1;
-    const blocked = memo?.status === 'unavailable' || memo?.reason === 'official-calendar-source-unavailable';
-    benchmarkCounts[memo?.status === 'complete' ? 'complete' : blocked ? 'unavailable' : 'pending'] += 1;
-  }
-  return { asOf, captures,
-    input: inputAttempt ? { status: ['failed', 'incomplete'].includes(inputAttempt.status) ? inputAttempt.status : 'unknown',
-      reason: reason(inputAttempt), attemptedAt: timestamp(inputAttempt.lastAttemptedAt || inputAttempt.capturedAt) } : null,
-    history: { scope: 'all-stored-versions',
-      overnight: { total: snapshots.length, withoutFinal: snapshots.filter(snapshot =>
-        ![snapshot.observed, ...(snapshot.observationRevisions || [])].some(item => item?.complete === true && item.status === 'final')).length },
-      swing: { total: swing.length, pending: swing.filter(entry => entry.status === 'pending').length },
-      benchmarks: benchmarkCounts } };
-}
-
-function closeSchedulerStateForTest() {
-  return { lastRunDay: lastScheduledRunDay, failures: schedulerFailures, retryAt: schedulerRetryAt, failureDay: schedulerFailureDay };
-}
-function resetCloseSchedulerStateForTest() {
-  lastScheduledRunDay = "";
-  schedulerFailures = 0;
-  schedulerRetryAt = 0;
-  schedulerFailureDay = "";
-}
-
-// 某策略在某個收盤日是否已有 canonical formal capture（排程「該不該跑」與「跑完有沒有落盤」共用同一個判準）。
-function hasFormalCapture(db, strategy, tradeDate) {
-  const key = verificationPublicationKey(strategy, tradeDate, strategy === 'swing' ? SWING_FORMULA_VERSION : OVERNIGHT_FORMULA_VERSION);
-  const store = db?.verificationPublications;
-  const capture = store?.captures?.[store?.current?.[key]];
-  return capture?.kind === 'formal' && capture.complete === true;
-}
-
-// 純決策：這一輪該不該跑、缺什麼。reference 的 asOf 是 ISO 日期字串。
-// 2026-09-16 起認「兩市場對齊的收盤日」，不再只認「今天」：那天證交所整批收盤檔（STOCK_DAY_ALL）到 20 點多還是前一日、
-// 隔天早上才更新，以前這種日子伺服器明明開著也永遠沒有正式快照（隔天看到「對齊日 ≠ 今天」就跳過）。
-// 對齊日是今天 → 照舊；是今天的前一個排定交易日且還缺正式快照 → 補採（builder 本來就以資料日落盤、不看牆上日期，
-// 發布時刻另有 publicationStartedAt 如實記錄，畫面上有人開 App 本來就會這樣補）；更早的不回補——整批收盤檔只有最新一天，也回不了。
-function closeTasksDue({ today, reference, db, lastRunDay, holidayRows = [] }) {
-  if (!today) return { due: false, reason: "no-date" };
-  if (lastRunDay === today) return { due: false, reason: "already-ran" };
-  const twse = toCompactDate(reference?.markets?.twse?.asOf || "") || "";
-  const tpex = toCompactDate(reference?.markets?.tpex?.asOf || "") || "";
-  if (!reference?.coverageComplete || !twse || twse !== tpex) return { due: false, reason: "reference-not-today" };
-  const backfill = twse !== today;
-  if (backfill && twse !== previousScheduledTradingDate(today, holidayRows)) return { due: false, reason: "reference-not-today" };
-  const needOvernight = !hasFormalCapture(db, 'overnight', twse);
-  const needSwing = !hasFormalCapture(db, 'swing', twse);
-  // 前一日已經落盤、今天的檔還沒到：跟以前一樣當「今天的資料還沒齊」（會記今天的 reference attempt）。
-  if (backfill && !needOvernight && !needSwing) return { due: false, reason: "reference-not-today" };
-  return { due: true, reason: backfill ? "backfill" : "ok", tradeDate: twse, needOvernight, needSwing };
-}
-
-// 編排：deps 可注入（測試用）；正式路徑用模組內的 builder。
-// deps.lastRunDay 沒給才使用／更新模組狀態（已跑日、失敗計數、退避）；給了就是純函式模式。
-async function runScheduledCloseTasks(deps = {}) {
-  // 先排獨立固定期間工作，不能被「今天採集完成」或原價格驗證無pending阻斷。
-  if (deps.queueVerificationBenchmark) deps.queueVerificationBenchmark();
-  else if (!deps.loadDb) queueVerificationBenchmark();
-  const now = deps.now || new Date();
-  const today = toTaipeiCompactDate(now);
-  const useModuleState = deps.lastRunDay === undefined;
-  if (useModuleState) {
-    if (schedulerFailureDay && schedulerFailureDay !== today) {
-      schedulerFailures = 0;
-      schedulerRetryAt = 0;
-      schedulerFailureDay = "";
-    }
-    if (schedulerFailures >= SCHEDULER_MAX_FAILURES_PER_DAY) return { ran: [], skipped: "daily-cap", persisted: false };
-    if (now.getTime() < schedulerRetryAt) return { ran: [], skipped: "backoff", persisted: false };
-  }
-  const lastRunDay = useModuleState ? lastScheduledRunDay : deps.lastRunDay;
-  // 補採前一個排定交易日要靠日曆判斷「前一個」是哪天；日曆沒快取就只用週末規則（連假隔天可能不補，收盤後照常跑今天）。
-  const holidayRows = deps.holidayRows || cachedHolidayRows();
-  // 這一輪實際在採的收盤日：今天，或補採時的前一個排定交易日。reference／DB 階段失敗記在今天。
-  let tradeDate = today;
-  const loadDbFn = deps.loadDb || loadDb;
-  const saveAttempt = deps.recordCaptureAttempt || (deps.loadDb ? async () => {} : async (strategy, day, evidence) =>
-    commitDbMutation(db => recordCaptureAttempt(db, strategy, day, evidence) ? true : skipDbMutation(false)));
-  const captureStatusFor = (db, absent = 'incomplete', day = today) => Object.fromEntries(['overnight','swing'].map(strategy => {
-    const key = verificationPublicationKey(strategy, day, currentVerificationIdentity(strategy).selectionVersion);
-    const id = db.verificationPublications?.current?.[key];
-    if (id) return [strategy, db.verificationCaptures?.[id]?.status || 'legacy-unknown'];
-    const manifest = Object.values(db.verificationCaptures || {}).filter(item => item.strategy === strategy
-      && toCompactDate(item.tradeDate) === day && item.canonical && item.status !== 'not-captured').sort(compareVerificationAttempts)[0];
-    return [strategy, manifest?.status || absent];
-  }));
-  let activePhase = { stage: 'reference', strategy: null };
-  try {
-    const reference = await (deps.getReferenceData || getReferenceData)();
-    activePhase = null;
-    const db = await loadDbFn();
-    const decision = closeTasksDue({ today, reference, db, lastRunDay, holidayRows });
-    if (decision.tradeDate) tradeDate = decision.tradeDate;
-    const ran = [];
-    if (!decision.due) {
-      if (decision.reason === 'reference-not-today') {
-        await saveAttempt(null, today, { stage: 'reference', status: 'incomplete', reason: decision.reason,
-          coverage: { complete: Boolean(reference.coverageComplete), markets: reference.markets || {} }, attemptedAt: now.toISOString() });
-      }
-      if (useModuleState) {
-        schedulerFailures = 0;
-        schedulerRetryAt = 0;
-      }
-      return { ran, skipped: decision.reason, persisted: false,
-        ...(decision.reason === 'reference-not-today' ? { captureStatus: captureStatusFor(db, 'not-captured'),
-          inputStatus: { stage: 'reference', status: 'incomplete', reason: decision.reason } } : {}) };
-    }
-    if (decision.needOvernight) {
-      activePhase = { stage: 'capture', strategy: 'overnight' };
-      await (deps.buildOvernightSignals || buildOvernightSignals)({ persistSnapshot: true });
-      activePhase = null;
-      ran.push("overnight");
-    }
-    if (decision.needSwing) {
-      // buildSwingBoard 內部會先 advanceSwingVerification 再掃描落快照。
-      activePhase = { stage: 'capture', strategy: 'swing' };
-      await (deps.buildSwingBoard || buildSwingBoard)({});
-      activePhase = null;
-      ran.push("swing");
-    } else {
-      // closeTasksDue 已要求兩市場整批收盤對齊在 tradeDate，收盤日就是它（不需要再算眾數）。
-      await (deps.advanceSwingVerification || advanceSwingVerification)(reference, tradeDate);
-      ran.push("advance");
-    }
-    // 跑完再看一次 DB：builder 在歷史覆蓋不足時只回 provisional、絕不落盤，這種日子不可標記「已跑」，
-    // 否則 README 說的「每日收盤後自動凍結」會靜默失敗、當天不再重試。
-    const afterDb = await loadDbFn();
-    const persisted = ['overnight', 'swing'].every(strategy => hasFormalCapture(afterDb, strategy, tradeDate));
-    if (useModuleState) {
-      // 補採記的是被補的那個收盤日（09/17 早上補 09/16 → 09/16），今天收盤後照常再跑今天。
-      if (persisted) lastScheduledRunDay = tradeDate;
-      schedulerFailures = 0;
-      schedulerRetryAt = 0;
-    }
-    return { ran, skipped: "", persisted, tradeDate, captureStatus: captureStatusFor(afterDb, 'incomplete', tradeDate) };
-  } catch (error) {
-    // 只記真正失敗的階段；未開始／已完成的策略、DB讀取及獨立驗證推進都不是採集失敗。
-    if (activePhase) await saveAttempt(activePhase.strategy, tradeDate,
-      { stage: activePhase.stage, status: 'failed', reason: error?.code || 'capture-source-unavailable', attemptedAt: now.toISOString() }).catch(() => {});
-    if (useModuleState) {
-      schedulerFailures += 1;
-      schedulerFailureDay = today;
-      schedulerRetryAt = now.getTime() + SCHEDULER_INTERVAL_MS * 2 ** (schedulerFailures - 1);
-    }
-    throw error;
-  }
-}
-
-function startCloseScheduler() {
-  // 測試行程（import 模式、node --test 的子行程、spawn 真入口的整合測試）一律不啟動：
-  // 排程會真的打官方 API，測試必須離線。NODE_TEST_CONTEXT 由 node --test 設定並被 spawn 繼承。
-  if (schedulerDisabled || process.env.STOCK1_SKIP_LISTEN || process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT || closeSchedulerTimer) return null;
-  const tick = () => {
-    // 關機中或尚未 ready 不跑：lease 釋放後再寫 DB 正是 writer lease 要擋的雙 writer。
-    if (shutdownRequested || lifecycleStatus !== "ready") return;
-    runScheduledCloseTasks().then((result) => {
-      if (!result?.ran?.length) return;
-      const label = { overnight: "隔日沖", swing: "波段", advance: "推進波段驗證" };
-      console.log(`[Stock1] 收盤排程 ${compactToSlashDate(result.tradeDate)}${result.tradeDate !== toTaipeiCompactDate() ? "（補採前一交易日）" : ""}：${result.ran.map(item => label[item] || item).join("、")}${result.persisted ? "，正式快照已落盤" : "，尚未落盤（下一輪再試）"}`);
-    }).catch((error) => {
-      console.warn(`[Stock1] 收盤排程這一輪失敗（第 ${schedulerFailures} 次，${schedulerFailures >= SCHEDULER_MAX_FAILURES_PER_DAY ? "今天不再重試" : `${Math.round((schedulerRetryAt - Date.now()) / 60000)} 分鐘後重試`}）：`, error?.message || error);
-    });
-  };
-  closeSchedulerTimer = setInterval(tick, SCHEDULER_INTERVAL_MS);
-  closeSchedulerTimer.unref();
-  // 啟動後 5 秒先跑一次：收盤後才開機的日子不用等 10 分鐘。handle 要留著，關機時一起清。
-  closeSchedulerBootstrapTimer = setTimeout(tick, 5000);
-  closeSchedulerBootstrapTimer.unref();
-  return closeSchedulerTimer;
-}
-
-function stopCloseScheduler() {
-  if (closeSchedulerTimer) clearInterval(closeSchedulerTimer);
-  if (closeSchedulerBootstrapTimer) clearTimeout(closeSchedulerBootstrapTimer);
-  closeSchedulerTimer = null;
-  closeSchedulerBootstrapTimer = null;
-}
+const suppressTimers = Boolean(process.env.STOCK1_SKIP_LISTEN || process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT);
+const canRun = () => !shutdownRequested && lifecycleStatus === "ready";
+const {
+  closeSchedulerStateForTest, resetCloseSchedulerStateForTest, runScheduledCloseTasks,
+  startCloseScheduler, stopCloseScheduler, schedulerStatus
+} = createCloseScheduler({
+  cachedHolidayRows, compareVerificationAttempts, recordCaptureAttempt, commitDbMutation,
+  skipDbMutation, loadDb, getReferenceData, buildOvernightSignals, advanceSwingVerification,
+  buildSwingBoard, queueVerificationBenchmark, trackBackgroundTask, canRun, schedulerDisabled,
+  suppressTimers
+});
 
 function shutdownServer(_options = {}) {
   if (writerLease.backupActive) return Promise.reject(Object.assign(new Error("備份租約須由備份流程釋放"), { code: "BACKUP_LEASE_CONTEXT" }));

@@ -175,6 +175,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 模擬收盤掃描跨過下一輪排程，確認只跑一次，關機時等到後續寫入完成
+node --test tests/backend/background-scheduler.test.mjs tests/backend/close-scheduler.test.mjs
+
 # 模擬上市與上櫃報表日期不一致、基本面快取過期及處置看板跨日
 node --test tests/backend/financial-reports.test.mjs tests/backend/fundamentals-source-status.test.mjs
 
