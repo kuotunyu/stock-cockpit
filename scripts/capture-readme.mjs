@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importServer } from "../tests/helpers/test-server.mjs";
 import { apiResponse } from "../tests/helpers/market-fixtures.mjs";
+import { portfolioSample } from "../tests/helpers/portfolio-sample.mjs";
 import { chart, quote, symbols } from "../replay/model.mjs";
 import { buildPages } from "./build-pages.mjs";
 
@@ -55,6 +56,11 @@ async function verifyScreen(page, name) {
     assert.equal(await page.locator("#pulseVolume").innerText(), "83.1%");
     assert.equal(await page.locator("#detailGap").innerText(), "距高 5");
   }
+  if (name.endsWith("-portfolio") || name.endsWith("-ledger")) {
+    assert.doesNotMatch(text,/browser fixture|計畫未載入/);
+    assert.equal(await page.locator(".mix-key:visible > span").count(),5);
+    assert.equal(await page.locator(".book-expenses b").last().innerText(),"383");
+  }
   if (name === "mobile-stream") {
     assert.match(await page.locator("#detailPanel").innerText(), /09:59:55/);
     assert.equal(await page.locator("#detailPrice").innerText(), "1210");
@@ -65,10 +71,14 @@ async function verifyScreen(page, name) {
 const { mod, mock } = await importServer({ dataDir: directory });
 
 function response(url, method, broker) {
+  if (url.pathname === "/api/trade-plans") return { json: { ok:true, rev:1, schemaVersion:1, plans:[
+    { planId:"sample-plan", code:"2330", exchange:"TWSE", strategy:"swing", status:"active", quantity:100, stopPrice:1100, entryPrice:1150, expiresOn:"2026-12-31", reason:"合成示範", initial:null, revisions:[] }
+  ] } };
   const { body, status } = apiResponse(url, method, "populated");
   const route = url.pathname.slice(5);
   if (route === "sources") body.sources.broker = { configured: true, available: true, ready: true, message: "合成行情" };
   if (route === "markets") body.markets.tx = { ...body.markets.futures, key: "tx" };
+  if (route === "trades") Object.assign(body,portfolioSample());
   if (route === "auth/me") body.user.displayName = "看盤示範";
   if (route === "watchlists") body.lists[1] = symbols.slice(0, 8).map(s => s.code);
   if (route === "alerts") body.alerts = [
@@ -222,6 +232,14 @@ async function capture(mobile) {
     await page.locator("#streamPrice").filter({ hasText: /^1215$/ }).waitFor();
     await shot("mobile-stream");
   }
+  broker = false;
+  await page.goto(base + "?screen=watchlist");
+  await page.waitForFunction(() => quoteMonitor.received && !marketDataController);
+  await page.click("[data-watch-list=hold]");
+  await page.waitForSelector(".portfolio-mix");
+  await shot(mobile ? "mobile-portfolio" : "screen-portfolio");
+  await page.click('[data-book-jump="ledger"]');
+  await shot(mobile ? "mobile-ledger" : "screen-ledger");
   await page.setViewportSize(mobile ? viewport : { width: 1160, height: 704 });
   await page.goto(base + "lab.html");
   await page.waitForSelector('#results[data-source="report"]');
@@ -233,7 +251,7 @@ try {
   await capture(false);
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
-  assert.equal(gallery.size, 19);
+  assert.equal(gallery.size, 23);
   for (const [name, png] of gallery) {
     if (process.argv.includes("--alerts-only") && name !== "mobile-alerts") continue;
     await writeFile(join("docs/assets", name + ".png"), png);

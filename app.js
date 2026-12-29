@@ -4332,6 +4332,7 @@ function renderPortfolioPlanRisk(risk) {
   const money = value => value == null ? '--' : formatMoney(value);
   return `<section class="hold-plan-risk" aria-label="持股計畫風險">
     <div class="hold-plan-risk-heading"><strong>持股計畫風險</strong><button type="button" class="watch-secondary-action" data-holding-plans>管理計畫</button></div>
+    ${Number.isFinite(c.marketValuePct) && tradePlansState.loaded ? `<progress class="plan-coverage" aria-label="有計畫可估算的持股市值占比" max="100" value="${c.marketValuePct}"></progress>` : ""}
     <div class="hold-plan-risk-metrics"><span>已知減值 <strong>${money(risk.knownRiskCash)}</strong></span><span>占風險計算本金 <strong>${risk.riskPct == null ? '--' : `${formatNumber(risk.riskPct)}%`}</strong></span><span>計畫股數情境 ${formatNumber(c.coveredShares, 0)} / ${formatNumber(c.shares, 0)} 股</span><span>未能估算 ${formatNumber(c.unknownShares, 0)} 股</span><span>市值覆蓋 ${c.marketValuePct == null ? '未知' : `${formatNumber(c.marketValuePct)}%`}</span></div>
     <p>估值檢查：${escapeHtml(formatPortfolioRiskTime(risk.asOf))}。現價回落至有效停損的情境減值；未知與已跌破部位另列。</p>
     <details class="hold-risk-method"><summary>估算方式與限制</summary><p>毛減值未含退出費稅、跳空與流動性影響。計畫股數情境尚未驗證實際成交分配；各檔行情日期見明細。盤中僅使用兩分鐘內、同日且有原始時間的行情；這是顯示新鮮度條件，不保證成交。</p></details>
@@ -4423,11 +4424,117 @@ function renderHoldingsStrip({ quoteBasis, totalUnrealized, totalValue, unpriced
   return `
     <div class="hold-strip" aria-label="持股與帳本摘要">
       <div><span>持股估值變動</span><strong class="${tone(quoteBasis.value)}">${formatMoney(quoteBasis.value, { signed: true })}</strong><small>${escapeHtml(quoteBasis.dateLabel)} · ${quoteBasis.validCount < quoteBasis.totalCount ? '部分估算' : '已知'} ${quoteBasis.validCount}/${quoteBasis.totalCount} 檔</small></div>
-      <div><span>未實現</span><strong class="${tone(totalUnrealized)}">${formatMoney(totalUnrealized, { signed: true })}</strong></div>
+      <div><span>未實現</span><strong class="${tone(totalUnrealized)}">${formatMoney(totalUnrealized, { signed: true })}</strong>${unpriced ? "<small>僅已報價部位</small>" : ""}</div>
       <div><span>市值</span><strong>${unpriced ? "--" : formatMoney(totalValue)}</strong></div>
       <div><span>本月已實現</span><strong class="${monthRealized === null ? "" : tone(monthRealized)}">${monthRealized === null ? "--" : formatMoney(monthRealized, { signed: true })}</strong></div>
     </div><details class="hold-quote-help" data-holding-quote-help><summary>計算說明</summary><p>目前持股 × 最近報價相對昨收的價差；不含當日已賣部位、費稅及股利，非帳戶當日總損益。${quoteBasis.missingPrice ? `缺 ${quoteBasis.missingPrice} 檔現價。` : ''}${quoteBasis.missingPreviousClose ? `缺 ${quoteBasis.missingPreviousClose} 檔昨收。` : ''}</p></details>`;
 }
+
+// 配置沿用庫存列的估值，不重新查價，也不把缺價持股歸為零。
+function portfolioSlices(rows, basis) {
+  const ranked = rows.map(row => ({ ...row, amount: basis === "cost" ? row.holding.cost : row.value }))
+    .filter(row => Number.isFinite(row.amount) && row.amount >= 0)
+    .sort((a,b) => b.amount - a.amount || a.holding.code.localeCompare(b.holding.code));
+  const total = ranked.reduce((sum,row) => sum + row.amount,0);
+  const top = ranked.slice(0,5);
+  if (ranked.length > top.length) {
+    const tail = ranked.slice(top.length);
+    top.push({ amount: tail.reduce((sum,row) => sum + row.amount,0), others: tail.length });
+  }
+  return { total, count: ranked.length, slices: top.map(row => ({
+    ...row, weight: total > 0 ? row.amount * 100 / total : null
+  })) };
+}
+
+function renderPortfolioMix(rows, byCode, basis) {
+  const { total, count, slices } = portfolioSlices(rows,basis);
+  const missing = rows.length - count;
+  const label = basis === "cost" ? "持股成本" : "持股市值";
+  const basisText = missing ? `僅計 ${count}/${rows.length} 檔 · ${missing} 檔${basis === "cost" ? "缺成本" : "缺價"}` : `全部 ${count} 檔`;
+  return `<div data-mix-panel="${basis}" ${basis === "cost" ? "hidden" : ""}>
+    <p>${label} · ${basisText} · ${count ? formatMoney(total) + " 元" : "無法估值"}</p>
+    ${total > 0 ? `<div class="mix-track" aria-hidden="true">${slices.map(s => `<i style="flex:${s.weight}"></i>`).join("")}</div>` : ""}
+    <div class="mix-key">${slices.map(s => {
+      const code = s.holding?.code;
+      const name = code ? code + " " + (byCode.get(code)?.name || "") : "其他 " + s.others + " 檔";
+      return `<span><i></i><span>${escapeHtml(name)}</span><b>${s.weight === null ? "—" : s.weight.toFixed(1) + "%"}</b></span>`;
+    }).join("")}</div>
+  </div>`;
+}
+
+function renderPortfolioNav(rows, byCode) {
+  if (!rows.length) return "";
+  return `<section class="portfolio-mix" aria-label="持股配置">
+    <header><strong>持股配置</strong><div role="group" aria-label="配置依據">
+      <button type="button" data-mix="value" aria-pressed="true">市值</button>
+      <button type="button" data-mix="cost" aria-pressed="false">成本</button>
+    </div></header>
+    ${renderPortfolioMix(rows,byCode,"value")}${renderPortfolioMix(rows,byCode,"cost")}
+    <nav aria-label="庫存快速導覽">
+      <button type="button" data-book-jump="risk">計畫風險</button>
+      <button type="button" data-book-jump="list">看持股</button>
+      <button type="button" data-book-jump="form">記交易</button>
+      <button type="button" data-book-jump="ledger">交易紀錄</button>
+    </nav>
+  </section>`;
+}
+
+function setMixBasis(panel, basis) {
+  panel.querySelectorAll("[data-mix]").forEach(n => n.setAttribute("aria-pressed", String(n.dataset.mix === basis)));
+  panel.querySelectorAll("[data-mix-panel]").forEach(n => { n.hidden = n.dataset.mixPanel !== basis; });
+}
+
+function ledgerExpenses(records) {
+  const result = { buys:0, sells:0, fees:0, taxes:0, missingFee:0, missingTax:0, estimated:0, legacy:0 };
+  for (const t of records) {
+    if (t.side !== "buy" && t.side !== "sell") continue;
+    const sell = t.side === "sell";
+    if (sell) result.sells++;
+    else result.buys++;
+    const fee = tradeFeeAmountOf(t);
+    if (fee === null) result.missingFee++;
+    else result.fees += fee;
+    if (sell) {
+      const tax = tradeTaxAmountOf(t);
+      if (tax === null) result.missingTax++;
+      else result.taxes += tax;
+    }
+    const sources = sell ? [t.feeSource,t.taxSource] : [t.feeSource];
+    if (sources.includes("estimated")) result.estimated++;
+    if (sources.some(source => tradeCostSourceLabel(source) === "舊")) result.legacy++;
+  }
+  return result;
+}
+
+function renderLedgerExpenses(records) {
+  const e = ledgerExpenses(records);
+  const count = e.buys + e.sells;
+  if (!count) return "";
+  const amount = (sum,missing) => missing ? "—" : formatMoney(sum);
+  return `<section class="book-expenses" aria-label="帳本買賣費稅">
+    <header><strong>買賣費稅</strong><span>全帳本 · 買 ${e.buys} 筆 / 賣 ${e.sells} 筆</span></header>
+    <div><span>手續費<b>${amount(e.fees,e.missingFee)}</b></span>
+      <span>賣出證交稅<b>${amount(e.taxes,e.missingTax)}</b></span>
+      <span>合計（元）<b>${amount(e.fees+e.taxes,e.missingFee+e.missingTax)}</b></span></div>
+    <p>含估算 ${e.estimated} 筆 · 舊資料來源 ${e.legacy} 筆。費稅已反映於成本或損益，不重複扣除。${e.missingFee || e.missingTax ? `手續費缺 ${e.missingFee} 筆、稅額缺 ${e.missingTax} 筆，缺漏項目不加總。` : ""}</p>
+  </section>`;
+}
+
+el.holdingsPanel.addEventListener("click", event => {
+  const mix = event.target.closest("[data-mix]");
+  if (mix) {
+    setMixBasis(el.holdingsPanel,mix.dataset.mix);
+    return;
+  }
+  const jump = event.target.closest("[data-book-jump]");
+  if (!jump) return;
+  const selector = { risk:".hold-plan-risk", list:".hold-list", form:"[data-trade-form] input[name=code]", ledger:".trade-list" }[jump.dataset.bookJump];
+  const target = el.holdingsPanel.querySelector(selector);
+  if (!target) return;
+  if (!target.matches("input")) target.tabIndex = -1;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"start"});
+});
 
 function renderHoldingsPanel() {
   const panel = el.holdingsPanel;
@@ -4437,7 +4544,8 @@ function renderHoldingsPanel() {
   if (screenEl) screenEl.classList.toggle("is-holdings", active);
   panel.hidden = !active;
   if (!active) return;
-  if (panel.contains(document.activeElement)) return; // 表單輸入中不重繪
+  const mixFocus = panel.querySelector("[data-mix]:focus")?.dataset.mix;
+  if (panel.contains(document.activeElement) && !mixFocus) return; // 表單輸入中不重繪
   if (!authState.user) {
     panel.innerHTML = `<div class="hold-empty"><strong>庫存損益需要登入</strong><small>每個帳號的交易紀錄各自獨立，只有自己看得到；登入後直接在這裡記第一筆。</small><button class="more-primary" data-login-holdings type="button">登入以使用交易帳本</button></div>`;
     return;
@@ -4531,7 +4639,8 @@ function renderHoldingsPanel() {
     .join("");
 
   const totalCost = pf?.totals?.cost || 0;
-  const upTone = totalUnrealized >= 0 ? "is-up" : "is-down";
+  const visibleUnrealized = unpriced && unpriced === holdings.length ? null : totalUnrealized;
+  const upTone = visibleUnrealized === null ? "" : visibleUnrealized >= 0 ? "is-up" : "is-down";
   const realizedPnl = pf?.totals?.realizedPnl || 0;
   const dividendRecognizedGross = Number(pf?.totals?.dividendRecognizedGross ?? pf?.totals?.dividendIncome) || 0;
   const dividendReceivableGross = Number(pf?.totals?.dividendReceivableGross) || 0;
@@ -4657,17 +4766,19 @@ function renderHoldingsPanel() {
     : "";
   // 零持股時風險區收成一句＋原生 details 放在表單之後（2026-09-09 CUA-07）：以前空庫存也先渲染整個風險區
   // （自身表單、兩個 details）才到「記第一筆」。展開狀態跨行情重繪保留，做法同 verificationFoldAttributes。
+  const mixBasis = panel.querySelector('[data-mix][aria-pressed=true]')?.dataset.mix;
   const previousRiskFoldOpen = Boolean(panel.querySelector("[data-holdings-risk-fold]")?.open);
   const previousScorecardOpen = Boolean(panel.querySelector("[data-holdings-scorecard-fold]")?.open);
   panel.innerHTML = `
-    ${renderHoldingsStrip({ quoteBasis, totalUnrealized, totalValue, unpriced })}
+    ${renderHoldingsStrip({ quoteBasis, totalUnrealized:visibleUnrealized, totalValue, unpriced })}
     <div class="hold-summary">
       <div data-hold-kpi="value"><span>總市值</span><strong>${unpriced ? '--' : formatMoney(totalValue)}</strong>${unpriced ? `<small>已報價市值 ${formatMoney(totalValue)}</small>` : ''}</div>
       ${top3Share != null ? `<div title="前三大持股市值 ÷ 已報價總市值；僅顯示觀察占比，不代表分散安全"><span>前三大占比${unpriced ? '（總市值未知）' : ''}</span><strong>${unpriced ? '--' : `${top3Share}%`}</strong></div>` : ""}
       <div><span>總成本</span><strong>${formatMoney(totalCost)}</strong></div>
-      <div data-hold-kpi="unrealized"><span>未實現損益</span><strong class="${upTone}">${formatMoney(totalUnrealized, { signed: true })}${totalPct != null ? `（${totalPct >= 0 ? "+" : ""}${totalPct.toFixed(1)}%）` : ""}</strong></div>
+      <div data-hold-kpi="unrealized"><span>${unpriced ? "已報價部位" : ""}未實現損益</span><strong class="${upTone}">${formatMoney(visibleUnrealized, { signed: true })}${totalPct != null ? `（${totalPct >= 0 ? "+" : ""}${totalPct.toFixed(1)}%）` : ""}</strong></div>
       <div><span>已實現累計</span><strong class="${realizedPnl >= 0 ? "is-up" : "is-down"}">${formatMoney(realizedPnl, { signed: true })}</strong></div>
     </div>
+    ${renderPortfolioNav(valuedHoldings,byCode)}
     ${(hasDividendRecords || dividendRecognizedGross || dividendReceivableGross || dividendReceivedNet) ? `
       <div class="hold-dividend-summary" aria-label="股利入帳摘要">
         <div data-dividend-summary="recognized"><span>已認列毛額</span><strong>${formatMoney(dividendRecognizedGross)}</strong></div>
@@ -4745,10 +4856,13 @@ function renderHoldingsPanel() {
     <details class="hold-plan-risk-fold" data-holdings-risk-fold${previousRiskFoldOpen ? " open" : ""}><summary>持股計畫風險設定（警示值、管理計畫）</summary>${renderPortfolioPlanRisk(buildHoldingsPlanRisk())}</details>`}
     <p class="hold-hint">費稅留白時，依成交日、商品與目前的預設券商方案估算：0.1425% × <label class="hold-discount">折數 <input data-trade-discount type="number" step="0.05" min="0.1" max="1" value="${settings.feeDiscount}" aria-label="預設手續費折數" ${tradesState.mutating ? "disabled" : ""} /></label>、每筆最低 ${settings.minFee} 元。這只是估算方案，不是所有券商的法定費率；填入對帳單金額後以實際值為準。成本採加權平均法，未實現損益尚未預扣未來賣出成本。</p>
     <div class="trade-list">
+      ${renderLedgerExpenses(tradesState.records)}
       <div class="trade-list-head"><strong>交易紀錄</strong><small>${tradesState.records.length} 筆${tradesState.records.length > tradesHistoryLimit ? `（目前顯示最近 ${tradesHistoryLimit} 筆）` : ""}・賣出列的損益為該筆已實現</small><span class="trade-list-export"><button type="button" class="watch-secondary-action" data-action="export-trades-csv" data-csv="ledger" title="全部交易紀錄，UTF-8 含 BOM，Excel 可直接開">匯出帳本 CSV</button><button type="button" class="watch-secondary-action" data-action="export-trades-csv" data-csv="realized" title="每筆賣出的已實現損益（含費稅與成本），報稅或對帳用">匯出已實現 CSV</button></span>${tradesState.records.length > tradesHistoryLimit ? `<button type="button" data-trade-load-more>再顯示 ${Math.min(40, tradesState.records.length - tradesHistoryLimit)} 筆</button>` : ""}</div>
       ${recordRows || `<p class="hold-hint">還沒有任何紀錄。</p>`}
     </div>
   `;
+  if (mixBasis === "cost") setMixBasis(panel,mixBasis);
+  if (mixFocus) panel.querySelector('[data-mix="' + mixFocus + '"]')?.focus({preventScroll:true});
   syncTradeFormControls(panel.querySelector("[data-trade-form]"));
   restoreTradeFormDraft(panel.querySelector('[data-trade-form]'));
   const quoteHelp = panel.querySelector('[data-holding-quote-help]');

@@ -73,6 +73,20 @@
 
 切回原版會隱藏比較列與新增的進度條。兩種外觀共用選股、行情和驗證資料。
 
+## 持股配置與交易帳本
+
+從「自選股 → 庫存損益」進入。有庫存時，石墨版提供配置圖和四個快捷鍵，可跳往計畫風險、持股、交易表單與交易紀錄。切換原版仍使用相同帳本。沒有持股時直接顯示記帳入口。
+
+| 欄位 | 如何閱讀 |
+| --- | --- |
+| 市值配置 | 每檔市值除以已報價市值。缺價時標示納入檔數，完整總市值和前三大占比維持未知。 |
+| 成本配置 | 依庫存剩餘成本計算，缺現價仍可列入。兩種配置各自排序，顏色對應當下排名，前五檔以外合併成「其他」。 |
+| 未實現損益 | 僅含已報價部位，全部缺價時顯示 --。不預扣未來賣出成本。 |
+| 計畫風險 | 覆蓋條以有有效停損、可估算的持股市值為分子。市值覆蓋未知時不畫條，未估算部位仍須另外檢查。 |
+| 買賣費稅 | 全帳本的買賣手續費和賣出證交稅，包含已清倉的交易。股利與公司行動不列入。任一必要金額缺漏，該項和合計顯示破折號。含估算和舊來源的筆數可能重疊。 |
+
+[桌面帳本](assets/screen-ledger.png)與[手機配置](assets/mobile-portfolio.png)使用五檔合成持股。重播只支援模擬買賣，重新整理會重設，未連接個人帳戶。
+
 ## 維護方式
 
 - [styles.css](../styles.css) 提供原版樣式與共用排版。[appearance.css](../appearance.css) 先定義兩版共用的切換控制，再用 `:root[data-theme="graphite"]` 限定新版色票及元件。新增樣式時分清文字色、圖形色和漲跌停底色。
@@ -82,6 +96,8 @@
 - [Market Replay 建置](../scripts/build-pages.mjs) 在外觀腳本加上 `data-preview`。展示重新整理後回到石墨，不存取站台外觀偏好。正式站的 [離線外殼](../sw.js) 同時快取外觀腳本與樣式。
 
 ## 驗證
+
+`node --test tests/frontend/portfolio-workspace.test.mjs tests/frontend/holdings-render.test.mjs tests/browser/portfolio-workspace.test.mjs` 核對缺價、費稅、配置與表單互動。
 
 `node --test tests/frontend/signal-workspace.test.mjs tests/browser/signal-workspace.test.mjs` 驗證隱藏設定、缺值、淨盈虧比排序、鍵盤焦點與兩種外觀。
 

@@ -1495,3 +1495,65 @@
     & .strategy-statbar { justify-content: flex-start; }
   }
 }
+
+/* UI-07 持股與交易帳本 */
+.portfolio-mix, .book-expenses { display: none; }
+:root[data-theme="graphite"] #holdingsPanel {
+  & .portfolio-mix, & .book-expenses {
+    display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; gap: 8px;
+    padding: 0 12px 8px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; color: var(--text); overflow-wrap: anywhere;
+  }
+  & :is(.portfolio-mix,.book-expenses) header {
+    display: flex; align-items: center; justify-content: space-between; gap: 5px; flex-wrap: wrap;
+    min-height: 44px; border-bottom: 1px solid var(--line);
+  }
+  & :is(.portfolio-mix,.book-expenses) p, & .book-expenses header span {
+    margin: 0; font-size: var(--fs-note); line-height: 1.5; color: var(--muted-2);
+  }
+  & .portfolio-mix button {
+    min-height: 44px; padding: 4px 10px; font: 600 var(--fs-note)/1.35 var(--sans);
+    background: transparent; border: none; cursor: pointer; color: var(--muted-2);
+  }
+  & .portfolio-mix button:is([aria-pressed="true"],:hover) { color: var(--orange); box-shadow: inset 0 -2px currentColor; }
+  & .portfolio-mix nav { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-top: 1px solid var(--line); }
+  & .portfolio-mix nav button { padding-inline: 1px; }
+  & .mix-track { display: flex; height: 12px; margin: 9px 0; border-radius: 3px; overflow: hidden; }
+  & .mix-track i, & .mix-key i { background: var(--mix, #8594a7); }
+  & :is(.mix-track,.mix-key) > :nth-child(1) { --mix: #82bafa; }
+  & :is(.mix-track,.mix-key) > :nth-child(2) { --mix: #b29bf2; }
+  & :is(.mix-track,.mix-key) > :nth-child(3) { --mix: #efbf69; }
+  & :is(.mix-track,.mix-key) > :nth-child(4) { --mix: #63d4d7; }
+  & :is(.mix-track,.mix-key) > :nth-child(5) { --mix: #dd99bd; }
+  & .mix-key { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,248px),1fr)); gap: 0 20px; }
+  & .mix-key > span { display: grid; grid-template-columns: 9px minmax(0,1fr) auto; align-items: center; gap: 9px; padding-block: 5px; font-size: var(--fs-note); }
+  & .mix-key i { height: 9px; border-radius: 2px; }
+  & .mix-key b, & .book-expenses b, & .hold-summary strong { font-family: var(--mono); }
+  & .hold-summary { gap: 6px; grid-template-columns: repeat(auto-fit,minmax(min(100%,132px),1fr)); }
+  & .hold-summary > div, & .hold-strip > div, & .hold-row, & .trade-row, & .hold-plan-risk { background: var(--panel); border-color: var(--line); overflow-wrap: anywhere; min-width: 0; }
+  & .hold-summary strong { font-size: clamp(16px,1.3vw,20px); }
+  & .hold-list, & .trade-list, & .trade-form, & .hold-plan-risk, & [data-trade-form] input { scroll-margin-top: 112px; }
+  & .book-expenses > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+  & .book-expenses > div span { font-size: var(--fs-note); color: var(--muted-2); }
+  & .book-expenses b { display: block; font-size: var(--fs-body); color: var(--text); }
+  & .trade-list-head { flex-wrap: wrap; padding-block: 6px; }
+  & .trade-row, & .hold-row { padding: 10px; gap: 8px; }
+  & .trade-row button, & .trade-list-head button { min-height: 44px; }
+  @media (max-width: 760px) {
+    & .hold-strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1px; background: var(--line); margin: 0; }
+    & .hold-strip > div { border: 0; padding: 6px 8px; }
+    & .hold-strip strong { font-size: 17px; }
+    & .hold-summary { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    & .hold-summary > div { padding: 6px; }
+    & .portfolio-mix, & .book-expenses { padding-inline: 8px; }
+    & .trade-list-export { display: flex; }
+    & .trade-list-export button { flex: 1; }
+  }
+}
+
+.plan-coverage { display: none; }
+:root[data-theme="graphite"] .hold-plan-risk .plan-coverage {
+  display: block; width: 100%; height: 8px; accent-color: #82bafa;
+}
+.plan-coverage::-webkit-progress-bar { background: var(--line); }
+.plan-coverage::-webkit-progress-value { background: #82bafa; }
