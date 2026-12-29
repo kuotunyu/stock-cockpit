@@ -200,8 +200,12 @@ test("均線分頁的紅綠表示「價在均上還是均下」，不是第幾�
 test("量比與週轉沒有既定門檻，不上色；缺值走灰", () => {
   const withValues = renderTab("均線", { avgVol: 2, turnover: 1.5 });
   assert.doesNotMatch(cellFor(withValues, "量比").cls, /\bis-up\b|\bis-down\b/);
-  const without = renderTab("均線", { avgVol: 0, turnover: 0 });
+  const without = renderTab("均線", { avgVol: null, turnover: null });
   assert.match(cellFor(without, "量比").cls, /\bis-na\b/, "缺值要看得出是缺值，不是 0");
+  assert.match(cellFor(without, "週轉").cls, /\bis-na\b/);
+  const zero = renderTab("均線", { avgVol: 0, turnover: 0 });
+  assert.match(cellFor(zero, "量比").cls, /\bis-neutral\b/);
+  assert.match(cellFor(zero, "週轉").cls, /\bis-neutral\b/);
 });
 
 // ---- 基本面：直接驗函式，避免依賴 fetch ----

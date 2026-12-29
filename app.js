@@ -676,51 +676,82 @@ function escapeHtml(value) {
 }
 
 function formatIndicatorPercent(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "N/A";
+  const number = finiteNumberOrNull(value);
+  if (number === null) return "--";
   return `${number.toFixed(1).replace(/\.0$/, "")}%`;
 }
 
-function getDailyClosesForStock(stock) {
+function detailAverageTrade(stock, now = marketNow()) {
+  if (!["mis-z", "broker-last"].includes(stock.priceOrigin) || stock.priceStale || nonTradePrice(stock)
+      || detailFeedInterrupted() || !isTaiwanMarketSession(new Date(now))) return null;
+  const stamp = Stock1Risk.quoteStamp(stock.asOf);
+  if (!stamp?.timed || stamp.day !== getTaiwanIsoDate(new Date(now)) || quoteTimeWarning(stamp, now)) return null;
+  const history = detailHistoryCache.get(stock.code);
+  if (stock.corporateActionBaseline || history?.actionAlert) return null;
+  const last = history?.candles?.at(-1);
+  const previous = last && Stock1Risk.quoteStamp(last.date)?.day === stamp.day ? history.candles.at(-2) : last;
+  const baseline = positivePriceOrNull(stock.previousClose);
+  if (previous && baseline !== null && positivePriceOrNull(previous.close) !== baseline) return null;
+  const price = positivePriceOrNull(stock.price);
+  return price === null ? null : { price, day: stamp.day };
+}
+
+function getDailyClosesForStock(stock, trade = detailAverageTrade(stock)) {
   const candles = detailHistoryCache.get(stock.code)?.candles;
   if (!candles?.length) return null;
-  const closes = candles.map((row) => Number(row.close)).filter(Number.isFinite);
-  if (!closes.length) return null;
-  const price = Number(stock.price);
-  // 盤中時最後一根官方日K還是昨天：把最新價接上去，均線才是「盤中即時均線」口徑。
-  if (Number.isFinite(price) && Math.abs(price - closes.at(-1)) > 0.0001) {
-    closes.push(price);
+  const closes = candles.map(row => positivePriceOrNull(row.close));
+  if (closes.includes(null)) return null;
+  // 同日更新末根，跨交易日平價仍算新的一天。永遠不改寫快取的日 K。
+  const day = Stock1Risk.quoteStamp(candles.at(-1).date)?.day;
+  if (trade && day) {
+    if (trade.day === day) closes[closes.length - 1] = trade.price;
+    if (trade.day > day) closes.push(trade.price);
   }
   return closes;
 }
 
-function buildIndicatorDetail(stock) {
-  const spark = stock.spark.length ? stock.spark : [stock.price];
+function detailMovingAverages(stock) {
+  const trade = detailAverageTrade(stock);
+  const daily = getDailyClosesForStock(stock, trade);
+  const day = Stock1Risk.quoteStamp(detailHistoryCache.get(stock.code)?.candles?.at(-1)?.date)?.day;
+  const usingDaily = daily?.length >= 5;
+  const provisional = usingDaily && trade && day && trade.day >= day;
+  // 舊資料無價格來源欄位，仍可顯示樣本均值，不可併入官方日 K。
+  const samplePrice = !stock.priceOrigin && !stock.priceStale && !nonTradePrice(stock)
+    ? positivePriceOrNull(stock.price) : trade?.price;
+  const series = usingDaily ? daily : samplePrice ? (stock.spark || []).filter(v => Number.isFinite(v) && v > 0) : [];
+  const price = usingDaily ? (provisional ? trade.price : null) : samplePrice ?? null;
+  const length = Math.min(20, series.length);
+  const note = usingDaily
+    ? (provisional ? "含今日盤中成交暫估" : day ? "日 K 截至 " + compactDateLabel(day) : "歷史日 K")
+    : length ? "日 K 不足 5 根，暫用觀測樣本估算。" : "可用價格不足，暫無均線。";
+  return { series, usingDaily, price, length, note,
+    ma5: length ? average(series.slice(-5)) : null,
+    maLong: length ? average(series.slice(-20)) : null };
+}
+
+function buildIndicatorDetail(stock, averages = detailMovingAverages(stock)) {
   // 原值與門檻用值分開：原值 null 代表「尚未取得」，顯示用 --；門檻／量能狀態沿用舊的 0 語意，
   // 所以評分與分類結果不變，只有量價摘要不再把缺值畫成「均量比 0・量能一般」。
   const avgVolValue = finiteNumberOrNull(stock.avgVol);
   const unitValue = finiteNumberOrNull(stock.unit);
   const totalValue = finiteNumberOrNull(stock.total);
   const avgVol = avgVolValue ?? 0;
-  const turnover = Number(stock.turnover) || 0;
+  const turnover = finiteNumberOrNull(stock.turnover);
   const unitShare = totalValue !== null && totalValue > 0 && unitValue !== null ? (unitValue / totalValue) * 100 : null;
   const volumePartial = avgVolValue === null || unitValue === null || totalValue === null;
-  const dailyCloses = getDailyClosesForStock(stock);
-  const usingDaily = Boolean(dailyCloses && dailyCloses.length >= 20);
-  const maSeries = usingDaily ? dailyCloses : spark;
-  const ma5 = average(maSeries.slice(-5));
-  const ma20 = average(maSeries.slice(-20));
-  const ma5Label = usingDaily ? "MA5（5日）" : `${Math.min(5, maSeries.length)}筆盤中均`;
-  const ma20Label = usingDaily ? "MA20（20日）" : `${Math.min(20, maSeries.length)}筆盤中均`;
-  const lookback = maSeries.slice(-Math.min(20, maSeries.length));
-  const basis = lookback.reduce((sum, value) => sum + value, 0) / lookback.length;
-  const variance = lookback.reduce((sum, value) => sum + (value - basis) ** 2, 0) / lookback.length;
-  const deviation = Math.sqrt(variance);
-  const upperBand = basis + deviation * 2;
-  const lowerBand = basis - deviation * 2;
-  const bandPosition = upperBand === lowerBand ? 50 : ((stock.price - lowerBand) / (upperBand - lowerBand)) * 100;
+  const { series, usingDaily, price, length, note, ma5, maLong } = averages;
+  const ma5Label = usingDaily ? "MA5（5日）" : length ? `${Math.min(5, length)}筆均` : "MA5";
+  const ma20Label = usingDaily && length === 20 ? "MA20（20日）" : length ? `${length}筆均` : "MA20";
+  const maTone = ma => price === null || ma === null ? "muted" : toneFromNet(price - ma);
+  const lookback = series.slice(-20);
+  const deviation = length >= 2 ? Math.sqrt(average(lookback.map(value => (value - maLong) ** 2))) : null;
+  const upperBand = deviation === null ? null : maLong + deviation * 2;
+  const bandPosition = price !== null && deviation > 0 ? 50 + (price - maLong) / (4 * deviation) * 100 : null;
   const volumeState = avgVol >= 3 ? "爆量" : avgVol >= 1.5 ? "放量" : "一般";
-  const leverageRisk = turnover >= 15 || avgVol >= 3 ? "偏高" : turnover >= 5 ? "中等" : "低";
+  const leverageRisk = turnover >= 15 || avgVol >= 3 ? "偏高"
+    : turnover === null || avgVolValue === null ? "資料不足" : turnover >= 5 ? "中等" : "低";
+  const lots = value => finiteNumberOrNull(value) === null ? "--" : `${formatNumber(value)} 張`;
   const institutional = stock.institutional;
   const institutionalUnavailableStatus = institutionalState.loading
     ? "載入中"
@@ -793,17 +824,17 @@ function buildIndicatorDetail(stock) {
           metrics: [
             {
               label: "融資餘額",
-              value: `${formatNumber(stock.margin.marginBalance)} 張`,
+              value: lots(stock.margin.marginBalance),
               tone: Number(stock.margin.marginChange) > 0 ? "warning" : "neutral",
             },
             {
               label: "融資增減",
-              value: Number.isFinite(Number(stock.margin.marginChange)) ? `${stock.margin.marginChange > 0 ? "+" : ""}${formatNumber(stock.margin.marginChange)} 張` : "--",
+              value: (stock.margin.marginChange > 0 ? "+" : "") + lots(stock.margin.marginChange),
               tone: toneFromNet(stock.margin.marginChange),
             },
             {
               label: "融券餘額",
-              value: `${formatNumber(stock.margin.shortBalance)} 張`,
+              value: lots(stock.margin.shortBalance),
               tone: "neutral",
             },
             {
@@ -829,20 +860,17 @@ function buildIndicatorDetail(stock) {
         },
     技術均線: {
       title: usingDaily ? "技術均線（官方日K）" : "技術均線估算",
-      status: usingDaily ? "官方日K" : "盤中樣本",
-      statusTone: usingDaily ? "local" : "estimate",
-      summary: usingDaily
-        ? "用官方日K收盤價（含最新成交價）計算均線與布林通道，與一般看盤軟體口徑相同。"
-        : "官方日K還沒載入，先用盤中觀察到的幾筆價格粗估，這不是日均線，僅供短線參考。",
+      status: usingDaily ? (price === null ? "歷史日K" : "盤中暫估") : length ? "觀測樣本" : "資料不足",
+      statusTone: !length ? "pending" : usingDaily && price === null ? "local" : "estimate",
+      summary: note,
       metrics: [
-        { label: ma5Label, value: formatNumber(ma5), tone: stock.price >= ma5 ? "positive" : "negative" },
-        { label: ma20Label, value: formatNumber(ma20), tone: stock.price >= ma20 ? "positive" : "negative" },
-        { label: usingDaily ? "布林上軌" : "上軌粗估", value: formatNumber(upperBand), tone: "neutral" },
-        { label: "通道位置", value: formatIndicatorPercent(Math.max(0, Math.min(100, bandPosition))), tone: bandPosition >= 90 ? "warning" : bandPosition >= 50 ? "positive" : "muted" },
+        { label: ma5Label, value: formatOptionalNumber(ma5), tone: maTone(ma5) },
+        { label: ma20Label, value: formatOptionalNumber(maLong), tone: maTone(maLong) },
+        { label: usingDaily && length === 20 ? "布林上軌" : "上軌粗估", value: formatOptionalNumber(upperBand), tone: "neutral" },
+        { label: "通道位置", value: formatIndicatorPercent(bandPosition === null ? null : Math.max(0, Math.min(100, bandPosition))), tone: bandPosition >= 90 ? "warning" : bandPosition >= 50 ? "positive" : "muted" },
       ],
-      note: usingDaily
-        ? `以官方日K ${dailyCloses.length} 根收盤價計算（20日、2 倍標準差布林）。`
-        : `目前只有 ${lookback.length} 筆盤中價格可用；完整均線與布林需要官方日K。`,
+      note: length === 20 ? "通道採最近 20 根日 K 均價加減 2 倍標準差。"
+        : `目前有 ${length} 筆可用樣本，完整 MA20 與布林通道需要 20 根日 K。`,
     },
   };
 }
@@ -5333,6 +5361,7 @@ function mergeOfficialQuote(stock, quote) {
   stock.official = true;
   stock.source = quote.source;
   stock.sourceKind = quote.sourceKind;
+  stock.technicalPeriod = quote.sourceKind === "technical-history" ? quote.technicalPeriod : null;
   stock.priceOrigin = quote.priceOrigin || null;
   stock.exchange = quote.exchange;
   stock.asOf = price !== null ? quote.asOf : "";
@@ -9708,18 +9737,23 @@ function ensureDetailHistory(code) {
   detailHistoryCache.set(clean, { loading: true, candles: null });
   fetchApi(`/api/technical-analysis?code=${encodeURIComponent(clean)}&period=day`)
     .then((payload) => {
-      const candles = Array.isArray(payload.candles)
-        ? payload.candles.filter((row) => [row.open, row.high, row.low, row.close].every(Number.isFinite)).slice(-60)
-        : [];
-      detailHistoryCache.set(clean, { loading: false, candles: candles.length >= 5 ? candles : null, failed: candles.length < 5 });
+      if ((payload.code && String(payload.code) !== clean) || (payload.period && payload.period !== "day")) {
+        throw new Error("個股日 K 回應標的或週期不符");
+      }
+      const rows = Array.isArray(payload.candles) ? payload.candles.slice(-60) : [];
+      // 遇到不完整的日 K，只用缺口之後的連續資料，避免取更早的日期湊足五根。
+      const gap = rows.findLastIndex(row => !row || ![row.open, row.high, row.low, row.close].every(Number.isFinite));
+      const candles = rows.slice(gap + 1);
+      detailHistoryCache.set(clean, { loading: false, candles: candles.length >= 5 ? candles : null,
+        failed: candles.length < 5, actionAlert: Boolean(payload.corporateActions?.alert) });
     })
     .catch(() => {
       detailHistoryCache.set(clean, { loading: false, candles: null, failed: true });
     })
     .finally(() => {
       if (state.selectedCode === clean) {
-        // 重畫整個詳情面板：K線圖換成真實日K，技術均線指標也會切換成官方日K口徑。
-        renderDetail();
+        // 遲到的日 K 只補齊同檔圖表與摘要，不能清掉正在輸入的提醒或筆記。
+        renderDetail({ preserveDrafts: true });
       }
     });
 }
@@ -10018,23 +10052,20 @@ function hydrateStockFromTechnical(payload) {
   const last = candles.at(-1);
   const previous = candles.at(-2);
   if (!last) return;
-  const previousClose = previous?.close ?? last.open;
-  const change = Number.isFinite(previousClose) ? last.close - previousClose : 0;
-  const changePct = Number.isFinite(previousClose) && previousClose !== 0 ? (change / previousClose) * 100 : 0;
-  upsertStockFromQuote({
+  // 行情查詢失敗才退回圖表。只剩一根時沒有前期收盤，不能拿開盤價補。
+  return upsertStockFromQuote({
     code: payload.code,
     name: payload.name,
     exchange: payload.exchange,
     source: payload.source,
     sourceKind: "technical-history",
+    technicalPeriod: payload.period,
     asOf: last.date,
     price: last.close,
-    previousClose,
+    previousClose: previous?.close,
     open: last.open,
     high: last.high,
     low: last.low,
-    change,
-    changePct,
     unitLots: null,
     volumeLots: last.volumeLots,
     transactions: null,
@@ -12585,10 +12616,10 @@ function getQuoteDisplayContext(stock, now = new Date(marketNow())) {
     label = `最後成交 ${compactDateLabel(quoteDate)}`;
   } else if (warning) {
     label = warning === "舊報價" ? `${Math.floor((now.getTime() - stamp.ms) / 60000)} 分鐘前報價` : warning;
-  } else if (/^Yahoo/.test(stock?.source)) {
+  } else if (stock?.priceOrigin === "yahoo" || /^Yahoo/.test(stock?.source)) {
     label = "Yahoo 備援";
   } else if (realtimeSource && quoteDate === today && !isTaiwanRegularSession(now)) {
-    label = "今日收盤";
+    label = "最後成交";
   } else if (sourceKind === "daily-close" && quoteDate && quoteDate !== today) {
     label = `${compactDateLabel(quoteDate)} 收盤`;
   } else {
@@ -12597,7 +12628,7 @@ function getQuoteDisplayContext(stock, now = new Date(marketNow())) {
       "daily-close": "今日收盤",
       "broker-realtime": "券商即時",
       "overnight-signal": "訊號日收盤",
-      "technical-history": "歷史日K",
+      "technical-history": stock?.technicalPeriod === "week" ? "歷史週K" : stock?.technicalPeriod === "month" ? "歷史月K" : "歷史日K",
     }[sourceKind] || "官方資料";
   }
   return { label, noLive, staleByDate, stale: Boolean(nonTradePrice(stock) || noLive || staleByDate || warning || sourceKind === "daily-close") };
@@ -12983,6 +13014,75 @@ function refreshDetailAge(stock = getSelectedStock()) {
   node.hidden = !label;
 }
 
+// 明細只讀當下快照和已載入的日 K。昨日以前的收盤基準和含盤中價的 MA5 分開計算。
+function detailPulseMetrics(stock, history, day) {
+  const price = positivePriceOrNull(stock.price);
+  const open = positivePriceOrNull(stock.open);
+  const high = positivePriceOrNull(stock.high);
+  const low = positivePriceOrNull(stock.low);
+  const validOpen = open !== null && (!high || open <= high) && (!low || open >= low);
+  const result = {
+    openChange: validOpen && price !== null ? (price / open - 1) * 100 : null,
+    averageChange: null, volumePercent: null, mean: null, meanVolume: null,
+    basis: history?.loading ? "日 K 載入中" : "缺少五筆可核對的先前日 K"
+  };
+  if (!history?.candles || !day) return result;
+  // 日 K 可能已含當日資料，不能把還在累計的量列入分母。
+  const days = history.candles.slice(-6).map(bar => ({
+    day: Stock1Risk.quoteStamp(bar.date)?.day,
+    close: positivePriceOrNull(bar.close),
+    volume: finiteNumberOrNull(bar.volumeLots)
+  }));
+  if (days.at(-1)?.day === day) days.pop();
+  const prior = days.slice(-5);
+  if (prior.length < 5 || prior.some((bar, i) => !bar.day || bar.day >= day ||
+    (i > 0 && bar.day <= prior[i - 1].day))) return result;
+  const last = prior.at(-1);
+  if (stock.corporateActionBaseline || history.actionAlert) {
+    result.basis = "涉及公司行動，暫停跨日比較";
+    return result;
+  }
+  if (last.close === null || last.close !== positivePriceOrNull(stock.previousClose)) {
+    result.basis = "最近日 K 收盤與昨收無法核對";
+    return result;
+  }
+  if (price !== null && prior.every(bar => bar.close !== null)) {
+    result.mean = average(prior.map(bar => bar.close));
+    result.averageChange = (price / result.mean - 1) * 100;
+  }
+  const total = finiteNumberOrNull(stock.total);
+  if (prior.every(bar => bar.volume !== null && bar.volume >= 0)) {
+    result.meanVolume = average(prior.map(bar => bar.volume));
+    if (result.meanVolume > 0 && total !== null && total >= 0) result.volumePercent = total / result.meanVolume * 100;
+  }
+  result.basis = `日 K 截至 ${last.day}，五日收盤均價 ${formatQuotePrice(result.mean)}，日均量 ${formatOptionalNumber(result.meanVolume, 1)} 張`;
+  return result;
+}
+
+function renderDetailPulse(stock, live) {
+  const pulse = document.getElementById("detailPulse");
+  pulse.hidden = !live;
+  if (!live || pulse.dataset.code !== stock?.code) pulse.open = false;
+  pulse.dataset.code = stock?.code || "";
+  if (!live) return;
+  const data = detailPulseMetrics(stock, detailHistoryCache.get(stock.code), Stock1Risk.quoteStamp(stock.asOf)?.day);
+  for (const [id, value] of [["pulseOpen", data.openChange], ["pulseAverage", data.averageChange]]) {
+    const node = document.getElementById(id);
+    node.textContent = formatSignedPercent(value);
+    node.className = toneFromNet(value);
+  }
+  const ratio = data.volumePercent;
+  document.getElementById("pulseVolume").textContent = ratio === null ? "--" : formatNumber(ratio, 1) + "%";
+  const gauge = document.getElementById("pulseGauge");
+  gauge.hidden = ratio === null;
+  gauge.style.setProperty("--volume", Math.min(100, ratio / 2) + "%");
+  document.getElementById("pulseBasis").textContent = data.basis + "。";
+}
+
+function detailFeedInterrupted() {
+  return networkOffline || awaitingReconnect || quoteMonitor.failures > 0;
+}
+
 function renderDetail({ preserveDrafts = false } = {}) {
   const stock = getSelectedStock();
   syncBrokerTape(stock);
@@ -13000,6 +13100,8 @@ function renderDetail({ preserveDrafts = false } = {}) {
   if (alertButton.textContent !== alertLabel) alertButton.textContent = alertLabel;
   if (!stock) {
     // 無股票時依實際請求狀態顯示；失敗或終止的空資料不可持續宣稱載入中。
+    renderDetailPulse(null, false);
+    document.getElementById("watchToggle").disabled = true;
     const loading = !dataState.loadedOnce && !dataState.error;
     const placeholders = {
       detailName: dataState.error ? "行情載入失敗" : loading ? "資料載入中" : "尚無行情資料",
@@ -13028,7 +13130,9 @@ function renderDetail({ preserveDrafts = false } = {}) {
   if (state.detailTab === "K線") state.detailTab = "均線";
   const validDetailTabs = ["即時", "均線", "法人", "基本面"];
   if (!validDetailTabs.includes(state.detailTab)) state.detailTab = "即時";
-  const quoteContext = getQuoteDisplayContext(stock);
+  const now = new Date(marketNow());
+  const quoteContext = getQuoteDisplayContext(stock, now);
+  const interrupted = isTaiwanRegularSession(now) && detailFeedInterrupted() && hasWatchTrade(stock);
   const noLive = quoteContext.noLive; // 即時無成交價，顯示的 price 是退回的官方收盤價（不是真現價）
   const changeNum = Number(stock.change) || 0;
   const hasChange = finiteNumberOrNull(stock.change) !== null && positivePriceOrNull(stock.price) !== null;
@@ -13042,7 +13146,8 @@ function renderDetail({ preserveDrafts = false } = {}) {
   // 而且就算補上規則也是拿「股價方向」去染總量／週轉／法人合計／殖利率四個不同的東西。
   document.getElementById("detailName").textContent = `${stock.code} ${stock.name}`;
   const exchangeLabel = formatExchangeLabel(stock.exchange);
-  const sourceKindLabel = stock.priceOrigin === "mis-z" && !stock.quoteMissing && quoteContext.label === "盤中即時"
+  const sourceKindLabel = interrupted ? "待更新・前次報價"
+    : stock.priceOrigin === "mis-z" && !stock.quoteMissing && quoteContext.label === "盤中即時"
     ? "MIS 成交" : quoteContext.label;
   const tagsEl = document.getElementById("detailTags");
   // 「最後成交 07/24」已經是判讀過的結論，後面再接一次完整時戳「2026/07/24 13:30:00」
@@ -13051,7 +13156,10 @@ function renderDetail({ preserveDrafts = false } = {}) {
   // 官方報價的 asOf 是「2026/07/24 13:30:00」；fixture／其他來源可能給 ISO，先轉成本地「MM/DD HH:mm:ss」，
   // 不把「2026-09-07T02:00:00.000Z」這種 UTC 字串印給使用者（手機標題列還會因此折成兩行）。
   const asOfRaw = String(stock.asOf || "");
-  const asOfText = /^\d{4}-\d{2}-\d{2}T/.test(asOfRaw) ? formatLocalTime(asOfRaw) : asOfRaw;
+  const timestamp = Stock1Risk.quoteStamp(asOfRaw);
+  const asOfText = timestamp?.timed && /(?:Z|[+-]\d{2}:\d{2})$/.test(asOfRaw)
+    ? compactDateLabel(timestamp.day) + " " + new Date(timestamp.ms).toLocaleTimeString("zh-TW", { hourCycle: "h23", timeZone: "Asia/Taipei" })
+    : asOfRaw;
   const asOfDateMatch = asOfText.match(/(\d{4})\/(\d{2})\/(\d{2})/);
   const asOfMonthDay = asOfDateMatch ? `${asOfDateMatch[2]}/${asOfDateMatch[3]}` : "";
   const asOfTime = (asOfText.match(/\d{2}:\d{2}/) || [""])[0];
@@ -13079,7 +13187,7 @@ function renderDetail({ preserveDrafts = false } = {}) {
   heroEl.classList.toggle("is-flat", neutral);
   // 新鮮度第一次有視覺編碼：底色仍守台股紅漲綠跌（方向不可被新鮮度蓋掉），
   // 「這不是即時成交」只用琥珀邊框揭露，配色沿用 .market-pill.is-stale。
-  heroEl.classList.toggle("is-stale", quoteContext.stale);
+  heroEl.classList.toggle("is-stale", quoteContext.stale || interrupted);
   // 策略基準收盤：若這檔同時在策略雷達榜單上（多半是從卡片點進來的），把卡片用的「官方收盤（當日凍結）」
   // 並排顯示在即時報價下方，讓使用者一眼看懂上方即時 vs 榜單基準的關係，不必回去卡片對照。
   const basisEl = document.getElementById("detailStrategyBasis");
@@ -13098,13 +13206,11 @@ function renderDetail({ preserveDrafts = false } = {}) {
       basisEl.innerHTML = "";
     }
   }
-  const spark = stock.spark.length ? stock.spark : [stock.price];
-  const dailyClosesForTabs = getDailyClosesForStock(stock);
-  const maTabSeries = dailyClosesForTabs && dailyClosesForTabs.length >= 5 ? dailyClosesForTabs : spark;
-  const maTabIsDaily = maTabSeries === dailyClosesForTabs;
-  const ma5 = average(maTabSeries.slice(-5));
-  const maLongLength = Math.min(20, maTabSeries.length);
-  const maLong = average(maTabSeries.slice(-maLongLength));
+  const maTab = detailMovingAverages(stock);
+  const maMetric = (label, value) => {
+    const tone = maTab.price === null ? "na" : maDiffTone(value);
+    return { label, value: formatOptionalNumber(value), tone, flag: maFlag(tone) };
+  };
   const institutional = stock.institutional;
   const institutionalStatus = institutionalState.loading
     ? "法人載入中"
@@ -13131,10 +13237,16 @@ function renderDetail({ preserveDrafts = false } = {}) {
     && dayHighNum > dayLowNum && priceNum !== null && !noLive
     && priceNum >= dayLowNum && priceNum <= dayHighNum;
   const intraday = ["realtime", "broker-realtime"].includes(stock.sourceKind);
-  const liveRange = intraday && !quoteContext.stale && isTaiwanRegularSession(new Date());
+  const liveRange = hasWatchTrade(stock) && !interrupted && !quoteContext.stale && isTaiwanRegularSession(now);
+  renderDetailPulse(stock, liveRange);
   if (canFlagPosition && !stock.quoteMissing && (liveRange || stock.sourceKind === "daily-close")) {
     const position = (priceNum - dayLowNum) / (dayHighNum - dayLowNum) * 100;
     range.style.setProperty("--position", position + "%");
+    const opening = positivePriceOrNull(stock.open);
+    const inRange = opening !== null && opening >= dayLowNum && opening <= dayHighNum;
+    range.classList.toggle("has-opening", inRange);
+    if (inRange) range.style.setProperty("--opening", ((opening - dayLowNum) / (dayHighNum - dayLowNum)) * 100 + "%");
+    document.getElementById("detailGap").textContent = "距高 " + formatNumber(dayHighNum - priceNum);
     document.getElementById("rangePrevious").textContent = (stock.corporateActionBaseline ? "除權息基準 " : "昨收 ") + formatQuotePrice(stock.previousClose);
     document.getElementById("rangePosition").textContent = (liveRange ? "區間位置 " : "收盤位置 ") + formatNumber(position, 1) + "%";
     range.title = "最低價為 0%，最高價為 100%";
@@ -13145,6 +13257,8 @@ function renderDetail({ preserveDrafts = false } = {}) {
   // 「張」在五個格子裡各印一次，還把最長的字串塞進最窄的格子（實測 +1,200 張 溢出 3px）。
   // 單位改由註腳講一次。formatShareLots 本身不動——formatters.test.mjs 直接驗它。
   const netLots = (value) => String(formatShareLots(value)).replace(/\s*張$/, "");
+  const baselineLabel = stock.corporateActionBaseline ? "除權息基準"
+    : stock.technicalPeriod === "week" ? "前週收" : stock.technicalPeriod === "month" ? "前月收" : "昨收";
   const detailMetrics = {
     即時: [
       // 開高低都是「水準值」，沒有正負可言 → 不上色，語意由 label 承擔。
@@ -13155,15 +13269,15 @@ function renderDetail({ preserveDrafts = false } = {}) {
       // 成交量是水準值；而且 --yellow 是注意股專用色、--violet 是處置股專用色，
       // 明細面板不該佔用風險標示的色彩語彙。
       { label: "單量", value: formatOptionalNumber(stock.unit), tone: "neutral" },
-      { label: "總量", value: formatOptionalNumber(stock.total), tone: "neutral" },
+      { label: "總量", value: formatOptionalNumber(stock.total), tone: finiteNumberOrNull(stock.total) === null ? "na" : "neutral" },
     ],
     均線: [
-      { label: stock.corporateActionBaseline ? "除權息基準" : "昨收", value: formatQuotePrice(stock.previousClose), tone: "neutral" },
-      { label: maTabIsDaily ? "MA5" : "盤中均", value: formatNumber(ma5), tone: maDiffTone(ma5), flag: maFlag(maDiffTone(ma5)) },
-      { label: maTabIsDaily && maLongLength >= 20 ? "MA20" : `${maLongLength}筆均`, value: formatNumber(maLong), tone: maDiffTone(maLong), flag: maFlag(maDiffTone(maLong)) },
+      { label: baselineLabel, value: formatQuotePrice(stock.previousClose), tone: "neutral" },
+      maMetric(maTab.usingDaily || !maTab.length ? "MA5" : "樣本均", maTab.ma5),
+      maMetric(maTab.length && maTab.length < 20 ? `${maTab.length}筆均` : "MA20", maTab.maLong),
       // 量比與週轉率的「高低算好算壞」沒有既定門檻，強度判斷留在下方「量價摘要」（那裡已有門檻與說明）。
-      { label: "量比5", value: stock.avgVol ? formatNumber(stock.avgVol) : "--", tone: stock.avgVol ? "neutral" : "na" },
-      { label: "週轉", value: stock.turnover ? `${formatNumber(stock.turnover)}%` : "--", tone: stock.turnover ? "neutral" : "na" },
+      { label: "量比5", value: formatOptionalNumber(stock.avgVol), tone: finiteNumberOrNull(stock.avgVol) === null ? "na" : "neutral" },
+      { label: "週轉", value: finiteNumberOrNull(stock.turnover) === null ? "--" : `${formatNumber(stock.turnover)}%`, tone: finiteNumberOrNull(stock.turnover) === null ? "na" : "neutral" },
     ],
     法人: institutional
       ? [
@@ -13197,6 +13311,7 @@ function renderDetail({ preserveDrafts = false } = {}) {
         : fundamentalsState.byCode.get(String(stock.code || "").trim()) || null
     ),
   };
+  document.getElementById("chartMetrics").classList.toggle("is-snapshot", state.detailTab === "即時");
   document.getElementById("chartMetrics").innerHTML = (detailMetrics[state.detailTab] || detailMetrics["即時"])
     .map((metric) => `
       <span class="chart-metric is-${metric.tone || "neutral"}">
@@ -13210,7 +13325,7 @@ function renderDetail({ preserveDrafts = false } = {}) {
   const fundamentalsEntry = fundamentalsState.byCode.get(String(stock.code || "").trim()) || null;
   const detailNotes = {
     即時: "",
-    均線: maTabIsDaily ? "" : "資料不足 5 個交易日，暫以盤中樣本計算均價。",
+    均線: maTab.note,
     法人: institutional
       ? `${institutionalStatus}・買賣超單位：張`
       : `${institutionalStatus}・來源 ${institutionalState.source || "TWSE/TPEx"}`,
@@ -13240,7 +13355,7 @@ function renderDetail({ preserveDrafts = false } = {}) {
       `;
     })
     .join("");
-  const indicatorDetails = buildIndicatorDetail(stock);
+  const indicatorDetails = buildIndicatorDetail(stock, maTab);
   const indicatorDetail = indicatorDetails[state.indicator] || indicatorDetails[indicatorLabels[0]];
   document.getElementById("indicatorDetail").innerHTML = `
     <header class="is-${escapeHtml(indicatorDetail.statusTone || "neutral")}">
@@ -13260,7 +13375,12 @@ function renderDetail({ preserveDrafts = false } = {}) {
     </div>
     <p>${escapeHtml(indicatorDetail.note)}</p>
   `;
-  document.getElementById("watchToggle").innerHTML = (watchLists[state.watchList] || watchLists[1]).has(stock.code) ? '<i data-lucide="bell-check"></i>' : '<i data-lucide="bell-plus"></i>';
+  const watch = document.getElementById("watchToggle");
+  const selected = (watchLists[state.watchList] || watchLists[1]).has(stock.code);
+  watch.disabled = false;
+  watch.setAttribute("aria-pressed", String(selected));
+  watch.setAttribute("aria-label", "自選股");
+  watch.title = selected ? "移出自選股" : "加入自選股";
   if (!keepForms) renderStockNotes(stock);
   ensureDetailHistory(stock.code);
   refreshLucideIcons();
@@ -15464,7 +15584,20 @@ function resolveDetailSheetGesture({ dy, moved, full }) {
 function setDetailSheetFull(full) {
   detailSheetState.full = Boolean(full);
   el.detailPanel.classList.toggle("is-full", detailSheetState.full);
+  const expand = document.getElementById("detailExpand");
+  expand.setAttribute("aria-expanded", String(detailSheetState.full));
+  expand.title = detailSheetState.full ? "縮回半屏" : "展開個股明細";
+  expand.setAttribute("aria-label", expand.title);
 }
+
+document.getElementById("detailPulse").addEventListener("toggle", event => {
+  if (event.target.open && !isDesktopDetailLayout() && detailIsDialogLayer()) setDetailSheetFull(true);
+});
+
+document.getElementById("detailExpand").addEventListener("click", () => {
+  setDetailSheetFull(!detailSheetState.full);
+  if (!detailSheetState.full) el.detailPanel.scrollTop = 0;
+});
 
 (() => {
   const header = el.detailPanel.querySelector(".detail-top");
@@ -15668,6 +15801,13 @@ window.setInterval(() => {
   if (document.hidden) return;
   const age = document.getElementById("detailAge");
   if (!age.hidden && age.getClientRects().length) refreshDetailAge();
+  // 沒有新快照時，跨過價齡門檻也要撤下比較值；只在失效的那一輪重畫。
+  if (!document.getElementById("detailPulse").hidden) {
+    const now = new Date(marketNow());
+    if (detailFeedInterrupted() || !isTaiwanRegularSession(now) || getQuoteDisplayContext(getSelectedStock(), now).stale) {
+      renderDetail({ preserveDrafts: true });
+    }
+  }
 }, 1000);
 
 document.addEventListener("visibilitychange", () => {

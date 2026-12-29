@@ -25,6 +25,17 @@
 
 使用 390 × 844 的模擬視窗、五個底部頁籤及八檔四字合成股名，Chromium 和 WebKit 首屏均可完整看到 7 檔一般報價，完整列表與原版均為 3 檔。加上接近提醒、舊報價與本輪變價三種提示後為 6 檔。測試以列的上下緣都能點到為準。長名稱、處置註記、字級和裝置字型會改變結果。
 
+## 個股明細
+
+點股票後，桌面右側會顯示明細，手機從下方展開。石墨版可點雙箭頭或拖曳標題列調整高度。星號用來切換自選狀態。價量下方可以直接看 K 線、設提醒或建立交易計畫。切回原版會恢復原來的版面和圖示。
+
+- **日內區間**　由左至右是當日低點到高點，圓點標出快照價，短線標出開盤價。「距高」是高點減去快照價。逐筆成交另列，避免把不同時點的成交和高低點混用。
+- **價格比較**　「較開盤」與「較前五日均價」分別對照當日開盤價與前五根已完成日 K 的收盤均價。後者排除當日 K 棒。均線頁的 MA5 則可納入當日有效成交，兩者可能不同。
+- **成交量比較**　「量／五日均量」用當日累計張數除以前五根日 K 的全天平均張數。中線代表 100%，滿格代表 200% 以上，數字仍顯示實際比率。這項比較沒有按盤中經過時間推估全日成交量。
+- **資料限制**　展開比較列可查日 K 截止日期、均價與均量，或查看無法比較的原因。昨收核對失敗、日 K 筆數不足或有公司行動提示時暫停跨日比較。缺欄顯示 `--`，有效的零成交量仍可顯示 0%。斷線、舊報價、參考價與備援報價會收起盤中比較列。
+
+[手機預覽](assets/mobile-detail.png) · [桌面預覽](assets/screen-watchlist.png) · [明細操作測試](../tests/browser/detail-workspace.test.mjs)
+
 ## 維護方式
 
 - [styles.css](../styles.css) 提供原版樣式與共用排版。[appearance.css](../appearance.css) 先定義兩版共用的切換控制，再用 `:root[data-theme="graphite"]` 限定新版色票及元件。新增樣式時分清文字色、圖形色和漲跌停底色。
@@ -36,6 +47,8 @@
 ## 驗證
 
 ```sh
+node --test tests/frontend/detail-indicators.test.mjs tests/frontend/detail-pulse.test.mjs
+node --test tests/browser/detail-workspace.test.mjs
 node --test tests/frontend/watch-trend.test.mjs
 node --test --test-concurrency=1 tests/browser/watch-scan.test.mjs tests/browser/watch-workspace.test.mjs
 node --test tests/frontend/color-tokens.test.mjs tests/frontend/chart-theme.test.mjs

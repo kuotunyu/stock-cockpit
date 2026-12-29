@@ -458,8 +458,13 @@
             <h2 id="detailName">資料載入中</h2>
             <p id="detailTags">正在抓官方報價</p>
           </div>
+          <button type="button" id="detailExpand" aria-expanded="false" aria-label="展開個股明細" title="展開個股明細">
+            <svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 17 6-6 6 6M6 11l6-6 6 6"/></svg>
+          </button>
           <button class="icon-button" id="watchToggle" type="button" aria-label="加入自選">
-            <i data-lucide="bell-plus"></i>
+            <i data-lucide="bell-plus" class="watch-add"></i>
+            <i data-lucide="bell-check" class="watch-saved"></i>
+            <i data-lucide="star" class="watch-star"></i>
           </button>
         </header>
         <!-- 主價格塊只放「現價＋漲跌」。單量／總量在下方「即時」分頁與「量價摘要」指標各印一次，
@@ -481,6 +486,7 @@
         <p id="detailAge" hidden title="時間差也可能來自沒有新成交或時鐘偏差"></p>
         <div id="detailRange" hidden>
           <span id="rangePrevious"></span>
+          <span id="detailGap"></span>
           <span class="range-track" aria-hidden="true"><i></i></span>
           <span id="rangePosition"></span>
         </div>
@@ -503,6 +509,17 @@
             <button type="button" id="detailAlert" aria-controls="priceAlertBox">到價提醒</button>
             <button type="button" data-trade-plan-open="create" aria-haspopup="dialog">建立計畫</button>
           </div>
+          <details id="detailPulse" hidden>
+            <summary>
+              <span>較開盤<b id="pulseOpen"></b></span>
+              <span>較前五日均價<b id="pulseAverage"></b></span>
+              <span>量／五日均量<b id="pulseVolume"></b><i id="pulseGauge" aria-hidden="true" hidden></i></span>
+            </summary>
+            <div class="pulse-explanation">
+              <p id="pulseBasis"></p>
+              <p>區間由低到高，圓點是快照價，短線是開盤價。量能以累計張數對照前五日的全天均量，刻度線代表 100%，滿格代表 200% 以上。</p>
+            </div>
+          </details>
           <section class="price-alert-box" id="priceAlertBox" hidden></section>
           <div class="detail-chart-wrap">
             <canvas id="priceChart" width="680" height="480" role="button" tabindex="0" aria-label="放大個股 K 線圖" title="點一下放大，可拖曳查看每根 K 棒"></canvas>

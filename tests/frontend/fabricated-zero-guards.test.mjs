@@ -228,7 +228,7 @@ test("量價摘要：單量／總量缺值顯示 --，狀態降為部分資料�
   assert.deepEqual(rows[2], { over: { unit: 0, total: 100 }, unit: "0", total: "100", share: "0%", status: "估算可用" });
 });
 
-test("評分與分類：avgVol 未知與 0 的結果必須相同（不改選股門檻）", () => {
+test("avgVol 未知與 0 不改選股評分與分類，但資料不足不可顯示低槓桿風險", () => {
   const probes = json(`(() => {
     const base = { ...${JSON.stringify(STOCK_BASE)}, code: "1106", name: "合成", price: 100, spark: [98, 99, 100], change: 2.4,
       unit: 30, total: 3000, flow: 1500, turnover: 4, stage: 1, slope: 3, streak: 5, signal: "up",
@@ -248,7 +248,12 @@ test("評分與分類：avgVol 未知與 0 的結果必須相同（不改選股�
     };
     return { unknown: probe(null), zero: probe(0) };
   })()`);
-  assert.deepEqual(probes.unknown, probes.zero);
+  const { risk: unknown, ...unknownScreen } = probes.unknown;
+  const { risk: zero, ...zeroScreen } = probes.zero;
+  assert.deepEqual(unknownScreen, zeroScreen);
+  assert.deepEqual(unknown.slice(0, 3), zero.slice(0, 3));
+  assert.equal(unknown[3].value, "資料不足");
+  assert.equal(zero[3].value, "低");
 });
 
 // ---- 第五批 ②：隔日沖訊號建立的股票沒有「單量」，入口不得硬寫 0 ----

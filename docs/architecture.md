@@ -224,9 +224,7 @@ sequenceDiagram
 
 ## 介面圖集
 
-2026 年 12 月 28 日以 Chromium 擷取。圖中行情、帳號與券商串流均為模擬資料。安裝專案測試相依套件及 Playwright Chromium 後，在專案根目錄執行 `node scripts/capture-readme.mjs` 可重新擷取桌面與手機畫面。
-
-以下畫面以 `e0ad59e` 的程式在 Chromium 擷取，使用合成資料。點圖可看原尺寸。逐筆成交畫面使用模擬券商，未連接個人帳號。
+以下畫面於 2026 年 12 月 29 日以 Chromium 擷取，使用 12 月 28 日的合成行情。帳號和券商逐筆成交均為模擬資料。點圖可看原尺寸。安裝專案測試相依套件及 Playwright Chromium 後，在專案根目錄執行 `node scripts/capture-readme.mjs` 可重新擷取桌面與手機畫面。
 
 | 盤中選股 | 自選股工作區 |
 | --- | --- |
@@ -238,4 +236,4 @@ sequenceDiagram
 
 ### 手機版
 
-[隔日沖總覽](assets/mobile-overview.png) · [自選股](assets/screen-mobile.png) · [技術分析](assets/mobile-chart.png) · [富邦逐筆](assets/mobile-stream.png) · [提醒中心](assets/mobile-alerts.png)
+[隔日沖總覽](assets/mobile-overview.png) · [自選股](assets/screen-mobile.png) · [個股明細](assets/mobile-detail.png) · [技術分析](assets/mobile-chart.png) · [富邦逐筆](assets/mobile-stream.png) · [提醒中心](assets/mobile-alerts.png)

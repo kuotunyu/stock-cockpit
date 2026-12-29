@@ -63,6 +63,8 @@ for (const engine of engines) for (const width of [390,1440]) {
     const first = frame.locator('#watchRows .stock-row[data-code="2330"]');
     await first.waitFor();
     assert.match(await frame.locator("body").innerText(),/09:59:40/);
+    // 瀏覽器時區設在紐約。明細的快照時間仍應和台北的重播時鐘一致。
+    assert.match(await frame.locator("#detailTags").textContent(),/09:59:40/);
     assert.equal(await frame.locator("#watchRows .stock-row").count(),8);
     assert.match(await first.innerText(),/1210/);
     for (const context of [page,frame]) assert.equal(await context.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

@@ -40,6 +40,11 @@ async function verifyScreen(page, name) {
     assert.ok(await page.locator("#watchRows .watch-trace").first().isVisible());
     assert.match(await page.locator("#watchScope").innerText(), /8\/8/);
   }
+  if (name === "mobile-detail" || name === "screen-watchlist") {
+    assert.ok(await page.locator("#detailPulse").isVisible());
+    assert.equal(await page.locator("#pulseVolume").innerText(), "83.1%");
+    assert.equal(await page.locator("#detailGap").innerText(), "距高 5");
+  }
   if (name === "mobile-stream") {
     assert.match(await page.locator("#detailPanel").innerText(), /09:59:55/);
     assert.equal(await page.locator("#detailPrice").innerText(), "1210");
@@ -145,6 +150,11 @@ async function capture(mobile) {
   await page.waitForSelector("#watchRows .stock-row");
   await shot(mobile ? "screen-mobile" : "screen-watchlist");
   if (mobile) {
+    await page.tap('#watchRows [data-code="2330"] .quote-stock-open');
+    await page.locator("#pulseGauge").waitFor();
+    await shot("mobile-detail");
+    await page.tap("#detailClose");
+    await page.waitForSelector("#detailPanel.is-open", { state: "detached" });
     await page.click("#watchBrief [data-watch-filter=near]");
     await page.click("#watchBrief [data-setting=alerts]");
     await page.waitForSelector("#moreDetail .center-stock");
@@ -184,7 +194,7 @@ try {
   await capture(false);
   await capture(true);
   if (errors.length) throw new Error(errors.join("\n"));
-  assert.equal(gallery.size, 14);
+  assert.equal(gallery.size, 15);
   for (const [name, png] of gallery) {
     if (process.argv.includes("--alerts-only") && name !== "mobile-alerts") continue;
     await writeFile(join("docs/assets", name + ".png"), png);
