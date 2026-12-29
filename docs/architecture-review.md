@@ -36,7 +36,7 @@ sequenceDiagram
 
 [重現程式](../scripts/quote-batch-probe.mjs) 在 jsdom 執行原版 `loadMarketData`，以合成回應取代網路，以計數器取代合併和提醒函式。表中量到的是呼叫順序，無法據此推算實際漏報率或延遲毫秒數。百檔內沒有這個跨請求案例，仍可能等同批的備援查詢。
 
-[前端](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/app.js#L6628-L6746) 先排序、每百檔切批，再用 `Promise.all` 等整輪。失敗與成功都回傳 `true`，讓[輪詢端](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/app.js#L15147-L15174) 的 `quoteApplied` 無法區分兩種結果，失敗時仍可能啟動有節流的法人與融資券刷新。錯誤本身有顯示。後端還有 [MIS 共用佇列](../mis-feed.mjs#L181) 和[備援查詢](../quote-providers.mjs#L84-L154)，提高輪詢頻率無法消除這些等待。
+[前端](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/app.js#L6628-L6746) 先排序、每百檔切批，再用 `Promise.all` 等整輪。失敗與成功都回傳 `true`，讓[輪詢端](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/app.js#L15147-L15174) 的 `quoteApplied` 無法區分兩種結果，失敗時仍可能啟動有節流的法人與融資券刷新。錯誤本身有顯示。後端還有 [MIS 共用佇列](../mis-feed.mjs#L193) 和[備援查詢](../quote-providers.mjs#L86-L178)，提高輪詢頻率無法消除這些等待。第二十一階段新增[前景備援的等待上限與公開來源實測](quote-latency.md#公開行情取樣)。
 
 **建議先量再改。** 第一個變更只加本機量測，記錄送出、收到各批、驗證並套用、提醒判定與下一次繪製的時間。請求耗時用同一台裝置的單調時鐘。交易所時間與校正後的報價年齡另列，缺價與備援分開統計。保留原始樣本順序、成功筆數與失敗分母，不記帳號、憑證或個人清單。
 

@@ -5515,6 +5515,14 @@ body.is-locked .app-shell {
 
 #priceChart { cursor: zoom-in; }
 .detail-panel.is-empty > :is(.chart-box,.detail-tabs,.indicator-blocks,.indicator-detail,.stock-notes,.detail-strategy-basis) { display: none; }
+#detailAge:not([hidden]) {
+  margin: 0 10px 6px;
+  text-align: center;
+  font-size: 14px;
+  color: #c1d2db;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 #detailRange:not([hidden]) {
   display: grid;
   grid-template-columns: auto minmax(28px, 1fr) auto;

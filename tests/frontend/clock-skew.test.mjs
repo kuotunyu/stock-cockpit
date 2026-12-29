@@ -203,3 +203,17 @@ test("自選量測只保留最近 500 筆有效成交，保留負偏差，關閉
   assert.equal(text("watchStreamStats"),"");
   assert.equal(text("watchStreamRows"),"");
 });
+
+test("個股價齡採校正後時間，分開成交、備援與參考價，缺價或收盤不推算", async () => {
+  skew = 60000;
+  await answerFromServer();
+  const label = patch => app.evalIn(`publicQuoteAge({...stocks[0],official:true,asOf:"2026/09/07 09:58:58",...${JSON.stringify(patch)}},marketNow())`);
+  assert.match(label({}), /MIS 成交.*1 分/);
+  assert.match(label({priceOrigin:"yahoo"}), /Yahoo 備援/);
+  assert.match(label({priceOrigin:"mis-pz"}), /MIS 參考/);
+  assert.match(label({asOf:"2026/09/07 10:10:00"}), /超前/);
+  assert.match(label({asOf:"2026/09/06 13:30:00"}), /非今日/);
+  assert.match(label({asOf:"2026/09/07"}), /不明/);
+  assert.equal(label({quoteMissing:true}),"");
+  assert.equal(label({priceOrigin:"daily-close"}),"");
+});

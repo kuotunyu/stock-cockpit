@@ -468,6 +468,7 @@
             <span id="detailChange"></span>
           </div>
         </section>
+        <p id="detailAge" hidden title="時間差也可能來自沒有新成交或時鐘偏差"></p>
         <div id="detailRange" hidden>
           <span id="rangePrevious"></span>
           <span class="range-track" aria-hidden="true"><i></i></span>
@@ -548,10 +549,11 @@
         <p>從送出到收齊全部批次，含伺服器處理時間。僅統計本頁最近 20 次成功查詢。</p>
         <h3>上次回應的個股報價</h3>
         <strong id="qhAge"></strong>
+        <p id="qhFallback" hidden></p>
         <div id="qhCounts">
           <span>兩分鐘內<b></b></span><span>舊報價<b></b></span><span>時間異常或不明<b></b></span><span>備援或參考價<b></b></span><span>缺價<b></b></span>
         </div>
-        <p>用裝置時間減去個股報價時間。超過兩分鐘列為舊報價，也可能只是沒有新成交。備援、參考價、缺價與無效時間不列入計算。</p>
+        <p>用校正後的裝置時間減去個股報價時間。超過兩分鐘列為舊報價，也可能只是沒有新成交。備援、參考價、缺價與無效時間不列入計算。</p>
         <button id="qhRetry" type="button" class="watch-secondary-action">重新查詢行情</button>
       </section>
     </div>

@@ -102,7 +102,7 @@ export function createMisFeed({ fetchJson, clock = () => Date.now(), misTestDefa
   }
 
   // 前景約每 10 秒一輪。優先檔從送出時計算，留 500ms 給計時器與網路抖動。
-  // 備援期限仍從收到資料起算，所有批次仍共用排隊、額度與最舊優先規則。
+  // 備援期限仍從收到資料起算，所有批次仍共用排隊與額度。
   const MIS_POLL_JITTER_MS = 500;
   async function fetchMisQuotesNow(codes, reference, priorityCount) {
     const requested = [...new Set(codes)];
@@ -114,8 +114,20 @@ export function createMisFeed({ fetchJson, clock = () => Date.now(), misTestDefa
         ? startedAt - hit.requestedAt >= misRowPolicy.ttlMs - MIS_POLL_JITTER_MS
         : startedAt - hit.fetchedAt >= misRowPolicy.ttlMs;
     });
-    // 沒抓過的排最前面，其餘越舊越先：預算不夠時，先讓完全沒有即時價的股票拿到資料。
-    wanted.sort((a, b) => (misRowCache.get(a)?.fetchedAt ?? -1) - (misRowCache.get(b)?.fetchedAt ?? -1));
+    // 首批最多保留一半通道給目前查看、提醒與自選。其餘名額先補缺列和最舊資料。
+    const preferred = new Set(requested.slice(0, priorityCount));
+    const reserved = new Set();
+    let remaining = MIS_BATCH_CHANNELS / 2;
+    for (const code of wanted) {
+      if (!preferred.has(code)) break;
+      remaining -= misChannelsFor(code, reference).length;
+      if (remaining < 0) break;
+      reserved.add(code);
+    }
+    wanted.sort((a, b) => {
+      if (reserved.has(a) || reserved.has(b)) return Number(reserved.has(b)) - Number(reserved.has(a));
+      return (misRowCache.get(a)?.fetchedAt ?? -1) - (misRowCache.get(b)?.fetchedAt ?? -1);
+    });
     const batches = [];
     let current = { codes: [], channels: [] };
     for (const code of wanted) {

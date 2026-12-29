@@ -6836,7 +6836,8 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
   try {
     // 後端每次最多接受 100 檔，避免單一公開請求被放大成數百個上游連線；
     // 三份自選股各可 100 檔，因此前端要分批並保留完整追蹤集合，不能靜默截掉第 101 檔以後。
-    const { codes, priority } = live && source === "official"
+    const liveOfficial = source === "official" && (live || (!document.hidden && isTaiwanMarketSession(new Date(marketNow()))));
+    const { codes, priority } = liveOfficial
       ? planLiveQuotes(trackedCodes) : { codes: trackedCodes, priority: 0 };
     const batches = [];
     for (let index = 0; index < codes.length; index += 100) batches.push(codes.slice(index, index + 100));
@@ -6844,7 +6845,7 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
     let failedCount = 0;
     let finished = 0;
     const results = await Promise.all(batches.map(async (batch, index) => {
-      const query = getSourceQuery() + (index === 0 && priority ? "&priority=" + priority : "");
+      const query = getSourceQuery() + (liveOfficial ? "&live=1" : "") + (index === 0 && priority ? "&priority=" + priority : "");
       let payload;
       try {
         payload = await fetchApi(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}&${query}`, { signal: controller.signal });
@@ -6885,6 +6886,7 @@ async function loadMarketData({ notify = false, renderNow = true, live = false }
     }
     monitor.progress = null;
     monitor.failedCount = failedCount;
+    monitor.deferredFallbacks = payloads.reduce((sum, p) => sum + (p.dataQuality?.deferredFallbacks || 0), 0);
     recordQuoteRound(monitor, quotes, trackedCodes, elapsed);
     dataState.mode = payloads[0]?.sourceKey || source;
     dataState.loadedOnce = true;
@@ -12882,9 +12884,33 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopBrokerTape("切至背景已停止，回到前景可重新開啟");
 });
 
+function publicQuoteAge(stock, now) {
+  if (!stock?.official || stock.priceStale || stock.quoteMissing || !positivePriceOrNull(stock.price)) return "";
+  const label = { "mis-z":"MIS 成交", yahoo:"Yahoo 備援", "mis-pz":"MIS 參考", "mis-oz":"MIS 參考" }[stock.priceOrigin];
+  if (!label || stock.sourceKind !== "realtime") return "";
+  const stamp = Stock1Risk.quoteStamp(stock.asOf);
+  if (!stamp?.timed) return label + "時間不明";
+  const diff = now - stamp.ms;
+  if (diff < -2000) return label + "時間超前，請確認時鐘";
+  if (stamp.day !== getTaiwanClockParts(new Date(now)).isoDate) return label + " · 非今日報價";
+  const seconds = Math.max(0, Math.floor(diff / 1000));
+  const age = seconds < 60 ? seconds + " 秒" : Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒";
+  return `${label} · 距今 ${age}`;
+}
+
+function refreshDetailAge(stock = getSelectedStock()) {
+  const node = document.getElementById("detailAge");
+  const now = marketNow();
+  const label = getSelectedSource() === "official" && isTaiwanMarketSession(new Date(now))
+    ? publicQuoteAge(stock, now) : "";
+  if (node.textContent !== label) node.textContent = label;
+  node.hidden = !label;
+}
+
 function renderDetail({ preserveDrafts = false } = {}) {
   const stock = getSelectedStock();
   syncBrokerTape(stock);
+  refreshDetailAge(stock);
   const keepForms = preserveDrafts && stock && el.detailPanel.dataset.stockCode === stock.code;
   el.detailPanel.dataset.stockCode = stock?.code || "";
   if (!keepForms) renderPriceAlertBox(stock);
@@ -15521,6 +15547,13 @@ window.setInterval(() => {
   }
 }, 10 * 1000);
 
+// 價齡只讀本地時鐘，不發請求或重跑提醒。收合的手機明細不需要每秒更新。
+window.setInterval(() => {
+  if (document.hidden) return;
+  const age = document.getElementById("detailAge");
+  if (!age.hidden && age.getClientRects().length) refreshDetailAge();
+}, 1000);
+
 document.addEventListener("visibilitychange", () => {
   // 瀏覽器回到前景時立即補一次；in-flight guard 會合併和 10 秒 timer 撞在一起的情況。
   if (!document.hidden) {
@@ -16472,6 +16505,9 @@ function renderQuoteHealth() {
   put("qhTypical", view.typical);
   put("qhSamples", "最近 " + monitor.samples.length + " 輪中位數");
   put("qhAge", view.age);
+  const deferred = monitor.deferredFallbacks || 0;
+  document.getElementById("qhFallback").hidden = !deferred || Boolean(monitor.failures);
+  put("qhFallback", `上輪有 ${deferred} 檔備援等待達 1.5 秒，已先顯示可用行情。Yahoo 備援不觸發提醒。`);
   const counts = document.getElementById("qhCounts");
   counts.hidden = !view.coverage;
   if (view.coverage) view.coverage.forEach((n, i) => { counts.children[i].querySelector("b").textContent = n; });

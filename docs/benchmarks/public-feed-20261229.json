@@ -1,0 +1,303 @@
+{
+  "startedAt": "2026-12-29T06:18:57.300Z",
+  "requestedRounds": 6,
+  "intervalAfterResponseMs": 30000,
+  "summary": [
+    {
+      "source": "mis",
+      "code": "2330",
+      "attempts": 6,
+      "observed": 6,
+      "distinctTimes": 1,
+      "medianResponseMs": 399,
+      "medianAgeMs": 3014406.5
+    },
+    {
+      "source": "mis",
+      "code": "5347",
+      "attempts": 6,
+      "observed": 6,
+      "distinctTimes": 1,
+      "medianResponseMs": 399,
+      "medianAgeMs": 3014406.5
+    },
+    {
+      "source": "yahoo",
+      "code": "2330",
+      "attempts": 6,
+      "observed": 6,
+      "distinctTimes": 1,
+      "medianResponseMs": 695.5,
+      "medianAgeMs": 3009788
+    },
+    {
+      "source": "yahoo",
+      "code": "5347",
+      "attempts": 6,
+      "observed": 6,
+      "distinctTimes": 1,
+      "medianResponseMs": 692.5,
+      "medianAgeMs": 3002783.5
+    }
+  ],
+  "rounds": [
+    [
+      {
+        "source": "mis",
+        "receivedAt": "2026-12-29T06:18:57.730Z",
+        "durationMs": 429,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 2937730
+          },
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 2937730
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:18:58.031Z",
+        "durationMs": 699,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:05.000Z",
+            "ageMs": 2933031
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:18:58.027Z",
+        "durationMs": 693,
+        "values": {
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:12.000Z",
+            "ageMs": 2926027
+          }
+        }
+      }
+    ],
+    [
+      {
+        "source": "mis",
+        "receivedAt": "2026-12-29T06:19:28.482Z",
+        "durationMs": 440,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 2968482
+          },
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 2968482
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:19:28.738Z",
+        "durationMs": 696,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:05.000Z",
+            "ageMs": 2963738
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:19:28.734Z",
+        "durationMs": 690,
+        "values": {
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:12.000Z",
+            "ageMs": 2956734
+          }
+        }
+      }
+    ],
+    [
+      {
+        "source": "mis",
+        "receivedAt": "2026-12-29T06:19:59.181Z",
+        "durationMs": 437,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 2999181
+          },
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 2999181
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:19:59.438Z",
+        "durationMs": 693,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:05.000Z",
+            "ageMs": 2994438
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:19:59.431Z",
+        "durationMs": 686,
+        "values": {
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:12.000Z",
+            "ageMs": 2987431
+          }
+        }
+      }
+    ],
+    [
+      {
+        "source": "mis",
+        "receivedAt": "2026-12-29T06:20:29.632Z",
+        "durationMs": 190,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 3029632
+          },
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 3029632
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:20:30.138Z",
+        "durationMs": 695,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:05.000Z",
+            "ageMs": 3025138
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:20:30.136Z",
+        "durationMs": 692,
+        "values": {
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:12.000Z",
+            "ageMs": 3018136
+          }
+        }
+      }
+    ],
+    [
+      {
+        "source": "mis",
+        "receivedAt": "2026-12-29T06:21:00.513Z",
+        "durationMs": 369,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 3060513
+          },
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 3060513
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:21:00.844Z",
+        "durationMs": 699,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:05.000Z",
+            "ageMs": 3055844
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:21:00.840Z",
+        "durationMs": 693,
+        "values": {
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:12.000Z",
+            "ageMs": 3048840
+          }
+        }
+      }
+    ],
+    [
+      {
+        "source": "mis",
+        "receivedAt": "2026-12-29T06:21:30.885Z",
+        "durationMs": 40,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 3090885
+          },
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:00.000Z",
+            "ageMs": 3090885
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:21:31.464Z",
+        "durationMs": 618,
+        "values": {
+          "2330": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:05.000Z",
+            "ageMs": 3086464
+          }
+        }
+      },
+      {
+        "source": "yahoo",
+        "receivedAt": "2026-12-29T06:21:31.539Z",
+        "durationMs": 693,
+        "values": {
+          "5347": {
+            "status": "observed",
+            "quoteAt": "2026-12-29T05:30:12.000Z",
+            "ageMs": 3079539
+          }
+        }
+      }
+    ]
+  ]
+}

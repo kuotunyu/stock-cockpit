@@ -19,6 +19,7 @@ export function createQuoteProviders({
   const yahooQuoteCache = new Map();
   const yahooQuoteInFlight = new Map();
   const YAHOO_QUOTE_CACHE_MAX = 256;
+  const LIVE_FALLBACK_WAIT_MS = 1500;
   function pruneYahooQuoteCache(now = Date.now()) {
     for (const [key, entry] of yahooQuoteCache) {
       if (!entry || entry.expiresAt <= now) yahooQuoteCache.delete(key);
@@ -39,7 +40,7 @@ export function createQuoteProviders({
         const payload = await fetchJson(url, { headers: { "user-agent": "Mozilla/5.0" } });
         const meta = payload?.chart?.result?.[0]?.meta;
         const price = parsePositivePrice(meta?.regularMarketPrice);
-        if (meta && price !== null) {
+        if (meta && (!meta.symbol || meta.symbol === code + "." + suffix) && !payload.chart.error && price !== null) {
           const marketTime = Number(meta.regularMarketTime);
           const marketDate = Number.isFinite(marketTime) && marketTime > 0
             ? toTaipeiCompactDate(new Date(marketTime * 1000))
@@ -72,19 +73,21 @@ export function createQuoteProviders({
     return task;
   }
 
-  async function fetchYahooQuote(code, exchange) {
+  async function fetchYahooQuote(code, exchange, expired) {
     const suffixes = exchange === "TPEx" ? ["TWO"] : exchange === "TWSE" ? ["TW"] : ["TW", "TWO"];
     for (const suffix of suffixes) {
+      if (expired()) return null;
       const value = await fetchYahooQuoteForSuffix(code, suffix);
       if (value) return value;
     }
     return null;
   }
 
-  async function getQuotes(codes, priority = 0) {
+  async function getQuotes(codes, priority = 0, live = false) {
     const normalizedCodes = [...new Set(codes.map(cleanCode).filter(Boolean))];
     const priorityCount = Number.isInteger(priority) && priority > 0 ? Math.min(priority, 25, normalizedCodes.length) : 0;
-    const cacheKey = priorityCount + ":" + normalizedCodes.join(",");
+    const bounded = live || priorityCount > 0;
+    const cacheKey = Number(bounded) + ":" + priorityCount + ":" + normalizedCodes.join(",");
     const now = Date.now();
     if (quoteCache.value && quoteCache.key === cacheKey && quoteCache.expiresAt > now) {
       return quoteCache.value;
@@ -132,17 +135,38 @@ export function createQuoteProviders({
       // 沿用保留成交時仍查備援：MIS 長時間缺價，Yahoo 可能已有較新的成交。
       return !q || q.priceStale || q.price === null || heldRows.has(code);
     });
+    let deferredFallbacks = 0;
     if (staleCodes.length) {
-      await mapLimit(staleCodes, 4, async (code) => {
+      // 只限制前景輪詢各批的等待。已發出的查詢仍由共用快取接手，不能更改已提交的回應。
+      let expired = false;
+      let completed = 0;
+      const work = mapLimit(staleCodes, 4, async (code) => {
+        if (expired) return;
         const ref = fallbackQuotes.get(code);
-        const y = await fetchYahooQuote(code, ref?.exchange);
+        const y = await fetchYahooQuote(code, ref?.exchange, () => expired);
+        if (expired) return;
+        completed++;
         if (!y || !Number.isFinite(y.price) || y.rawDate !== toTaipeiCompactDate()) return;
         const held = heldRows.has(code);
         if (held && y.at <= misRowTime(misRowsByCode.get(code))) return;
         // 回到本輪原始 MIS 列，避免把顯示用的舊收盤或保留的成交混入 Yahoo 的當日報價。
         const row = held ? heldRows.get(code) : misRowsByCode.get(code);
-        realtimeQuotes.set(code, normalizeYahooQuote(y, row, ref));
+        realtimeQuotes.set(code, { ...normalizeYahooQuote(y, row, ref), code });
       });
+      if (bounded) {
+        let timer;
+        const deadline = new Promise(resolve => {
+          timer = setTimeout(() => {
+            expired = true;
+            deferredFallbacks = staleCodes.length - completed;
+            resolve();
+          }, LIVE_FALLBACK_WAIT_MS);
+        });
+        try { await Promise.race([work, deadline]); }
+        finally { clearTimeout(timer); }
+      } else {
+        await work;
+      }
     }
 
     const quotes = normalizedCodes
@@ -189,6 +213,7 @@ export function createQuoteProviders({
       referenceCounts: reference.counts,
       missingCodes: normalizedCodes.filter((code) => !quotes.some((quote) => quote.code === code)),
       warnings: unique([...(reference.warnings || []), ...(companyDirectory.warnings || []),
+        ...(deferredFallbacks ? [`Yahoo 備援等待達 1.5 秒，${deferredFallbacks} 檔尚未完成，先顯示已取得的行情。`] : []),
         ...(misThrottledCodes.size ? [`即時來源限速保護中：這一輪有 ${misThrottledCodes.size} 檔沒有向證交所重新查詢（${misStaleServed} 檔沿用稍早的即時價，其餘暫顯示收盤價），下一輪補上。這是為了不被證交所限流。`] : [])]),
       dataQuality: {
         degraded: Boolean(reference.degraded || companyDirectory.degraded),
@@ -196,6 +221,7 @@ export function createQuoteProviders({
         markets: reference.markets,
         // MIS 請求預算用完：不是來源壞掉，所以不算 degraded，另外標示。
         throttled: misThrottledCodes.size > 0,
+        deferredFallbacks,
       },
       notes: [
         "price, open, high, low, previousClose, volumeLots are sourced from official endpoints when available.",
@@ -385,7 +411,7 @@ export function createQuoteProviders({
       configured: true,
       available: true,
       status: "ready",
-      getQuotes: (codes, _auth, priority) => getQuotes(codes, priority),
+      getQuotes: (codes, _auth, priority, live) => getQuotes(codes, priority, live),
       getMarkets: getMarketSummary,
     },
     broker: {

@@ -26,15 +26,18 @@ test("第 101 檔尚未回應時首檔已觸發，末批 503 不退價、不重�
       notifyPriceAlert = () => window.notifications++;
     });
     let gate;
+    const queries = [];
     await page.route("**/api/quotes?*", async route => {
-      const codes = new URL(route.request().url()).searchParams.get("codes").split(",");
+      const params = new URL(route.request().url()).searchParams;
+      queries.push(params);
+      const codes = params.get("codes").split(",");
       if (codes.length === 1) {
         await gate.promise;
         return route.fulfill({status:503, json:{ok:false, error:"fixture"}});
       }
       const quotes = codes.map(code => ({ code, name:code, price:1230, previousClose:1190,
         source:"TWSE MIS", sourceKind:"realtime", priceOrigin:"mis-z", asOf:"2026/09/07 10:00:00" }));
-      await route.fulfill({json:{ok:true, sourceKey:"official", generatedAt:FIXED_NOW, quotes}});
+      await route.fulfill({json:{ok:true, sourceKey:"official", generatedAt:FIXED_NOW, dataQuality:{deferredFallbacks:2}, quotes}});
     });
     for (const width of [1440, 390]) {
       gate = Promise.withResolvers();
@@ -55,6 +58,9 @@ test("第 101 檔尚未回應時首檔已觸發，末批 503 不退價、不重�
       await page.waitForFunction(() => document.querySelector("#detailPrice").textContent === "1230");
       assert.equal(await page.evaluate(() => window.notifications), 1);
       assert.equal(await page.evaluate(() => quoteMonitor.progress.finished), 1);
+      assert.match(await page.innerText("#detailAge"), /MIS 成交.*距今 0 秒/);
+      assert.ok(queries.every(q=>q.get("live")==="1"));
+      assert.ok(queries.some(q=>q.get("codes").startsWith("2330,") && Number(q.get("priority"))>0));
       assert.equal(await draft.inputValue(), "1300");
       gate.resolve();
       await page.evaluate(() => window.round);
@@ -63,6 +69,7 @@ test("第 101 檔尚未回應時首檔已觸發，末批 503 不退價、不重�
       assert.equal(await page.evaluate(() => window.notifications), 1);
       assert.equal(await page.evaluate(() => priceAlertsState.alerts[0].history.length), 1);
       assert.match(await page.textContent("#sourceMeta"), /查詢失敗 1 檔/);
+      assert.equal(await page.evaluate(() => quoteMonitor.deferredFallbacks),2);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     }
   } finally {

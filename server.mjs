@@ -5510,7 +5510,7 @@ async function apiQuotes({ request, requestUrl, response, auth }) {
   try {
     const codes = parseRequestedCodes(requestUrl.searchParams.get("codes"));
     const provider = getDataProvider(requestUrl.searchParams.get("source"));
-    const body = await provider.getQuotes(codes, auth, Number(requestUrl.searchParams.get("priority")));
+    const body = await provider.getQuotes(codes, auth, Number(requestUrl.searchParams.get("priority")), requestUrl.searchParams.get("live") === "1");
     jsonResponse(response, body.ok ? 200 : 503, body);
   } catch (error) {
     const validationError = /股票代號|至少需要/.test(error.message || "");
