@@ -63,7 +63,9 @@ import {
   modelHoldingOutcome, REGIME_NEAR_MA60_BAND, regimeBucket, regimeStamp, roundTo, stockLimitDownPrice,
   isLimitDownLockedBar, stockTickSize, roundToStockTick, median,
 } from "./verification-metrics.mjs";
-import { streamTrades } from "./broker-stream.mjs";
+import { createBrokerCredentials } from "./broker-credentials.mjs";
+import { createBrokerClients } from "./broker-clients.mjs";
+import { createBrokerFeed } from "./broker-feed.mjs";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import './portfolio-risk.js';
@@ -86,20 +88,17 @@ import {
 const { calculatePortfolioPlanRisk, calculateNewPositionSize } = globalThis.Stock1Risk;
 import { createWriterLease } from "./writer-lease.mjs";
 import { createPersistence } from "./persistence.mjs";
-import { lstat, mkdir, readFile, copyFile, realpath } from "node:fs/promises";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { lstat, mkdir, readFile, copyFile } from "node:fs/promises";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { format as formatLogArgs } from "node:util";
 import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
-  createCipheriv,
-  createDecipheriv,
   createHash,
   randomBytes,
-  scryptSync,
 } from "node:crypto";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -123,7 +122,6 @@ const configuredAppSecret = String(process.env.APP_SECRET || process.env.ENCRYPT
 const usingDefaultAdminPassword = !configuredAdminPassword || unsafeExampleSecrets.has(configuredAdminPassword);
 const usingDefaultAppSecret = !configuredAppSecret || unsafeExampleSecrets.has(configuredAppSecret);
 const appSecret = usingDefaultAppSecret ? "stock1-local-development-secret" : configuredAppSecret;
-const encryptionKey = scryptSync(appSecret, "stock1-broker-credentials-v1", 32);
 let lifecycleStatus = "idle";
 let serverStartedAt = "";
 let startPromise = null;
@@ -442,36 +440,6 @@ function jsonResponse(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-function maskSecret(value) {
-  const text = String(value || "");
-  if (!text) return "";
-  if (text.length <= 4) return "*".repeat(text.length);
-  return `${text.slice(0, 2)}***${text.slice(-2)}`;
-}
-
-function encryptJson(value) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
-  return {
-    version: "aes-256-gcm-v1",
-    iv: iv.toString("base64"),
-    tag: cipher.getAuthTag().toString("base64"),
-    data: encrypted.toString("base64"),
-  };
-}
-
-function decryptJson(payload) {
-  if (!payload?.iv || !payload?.tag || !payload?.data) return null;
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, Buffer.from(payload.iv, "base64"));
-  decipher.setAuthTag(Buffer.from(payload.tag, "base64"));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(payload.data, "base64")),
-    decipher.final(),
-  ]);
-  return JSON.parse(decrypted.toString("utf8"));
-}
-
 function isSecureRequest(request) {
   const forwardedProto = trustProxy ? forwardedListValue(request.headers["x-forwarded-proto"]) : "";
   return forwardedProto === "https" || process.env.COOKIE_SECURE === "true";
@@ -688,69 +656,6 @@ function publicNotes(notes, auth) {
     mine: Boolean(viewer) && userId === viewer.id,
     canManage: canManageNote(viewer, userId),
   }));
-}
-
-// 憑證檔一律放在 DATA_DIR/certs/ 底下，DB 只存檔名。
-// 任意路徑會變成「本機檔案存在 oracle」（existsSync 對任何路徑回答有沒有），
-// Windows 上指到 \\攻擊者\share 還會讓伺服器主動對外發 SMB／NTLM 連線。
-const brokerCertDir = join(dataDir, "certs");
-const LEGACY_CERT_PATH_HINT = "這筆設定用的是舊版的完整路徑；請把憑證檔放到 .data/certs/ 並重新儲存（填檔名即可）。";
-
-function brokerCertFilePath(credentials) {
-  const name = String(credentials?.certPath || "");
-  // 舊格式存的是絕對路徑：不再跟著去讀（那正是 oracle），要求使用者重存。
-  // 判斷要平台無關：Linux 的 path.basename 不把反斜線當分隔符，"C:\\fubon\\old.pfx" 會整串當檔名
-  //（CI 在 Linux 跑，本機是 Windows——2026-09-05 CI 實際紅過一次）。
-  if (!name || /[\\/]/.test(name) || /^[A-Za-z]:/.test(name) || name === "." || name === "..") return null;
-  return join(brokerCertDir, name);
-}
-
-async function resolveBrokerCertPath(input) {
-  const raw = String(input || "").trim();
-  if (!raw) return { error: "需要憑證檔名（檔案放在 .data/certs/ 裡）。" };
-  if (/^(\\\\|\/\/)/.test(raw) || /^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
-    return { error: "憑證檔不可是網路路徑或網址，請把 .pfx 放到 .data/certs/ 並填檔名。" };
-  }
-  const candidate = isAbsolute(raw) ? raw : join(brokerCertDir, raw);
-  let certDirReal;
-  try {
-    certDirReal = await realpath(brokerCertDir);
-  } catch {
-    return { error: "找不到憑證資料夾 .data/certs/：請在伺服器資料目錄建立 certs，把 .pfx 放進去，再填檔名。" };
-  }
-  let fileReal;
-  try {
-    fileReal = await realpath(candidate);
-  } catch {
-    return { error: "在 .data/certs/ 裡找不到憑證檔。請確認檔案已放到伺服器資料目錄的 certs 資料夾，欄位填檔名即可。" };
-  }
-  const rel = relative(certDirReal, fileReal);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel) || rel.includes(sep) || rel.includes("/")) {
-    return { error: "憑證檔必須直接放在 .data/certs/ 裡（不可在子資料夾或其他位置）。" };
-  }
-  return { fileName: basename(fileReal) };
-}
-
-function safeBrokerCredentialStatus(credentials, savedPayload) {
-  const certFile = brokerCertFilePath(credentials);
-  let certPathExists;
-  try {
-    certPathExists = Boolean(certFile) && existsSync(certFile);
-  } catch {
-    certPathExists = false;
-  }
-  return {
-    configured: Boolean(credentials),
-    provider: credentials?.provider || "fubon",
-    providerLabel: "富邦新一代 API",
-    username: credentials?.personalId ? maskSecret(credentials.personalId) : "",
-    certPathSet: Boolean(credentials?.certPath),
-    certPathExists,
-    certPathHint: credentials?.certPath && !certFile ? LEGACY_CERT_PATH_HINT : "",
-    // 沒設 APP_SECRET 時派生金鑰是公開 repo 裡寫死的，UI 要能說「這等同明文」。
-    weakEncryption: usingDefaultAppSecret,
-    updatedAt: savedPayload?.updatedAt || "",
-  };
 }
 
 let dbCache = null;
@@ -1078,17 +983,6 @@ function apiFailure(response, status, error) {
     generatedAt: new Date().toISOString(),
     error: typeof error === "string" ? error : error.message,
   });
-}
-
-async function getUserBrokerCredentials(userId) {
-  const db = await loadDb();
-  const saved = db.brokerCredentials?.[userId];
-  if (!saved?.encrypted) return { credentials: null, saved: null };
-  try {
-    return { credentials: decryptJson(saved.encrypted), saved };
-  } catch (error) {
-    return { credentials: null, saved: { ...saved, decryptError: error.message } };
-  }
 }
 
 const MAX_REQUESTED_CODES = 100;
@@ -1724,7 +1618,7 @@ function readAppBuildInfo(buildRoot = root) {
   // 固定的後端來源／相依宣告範圍；不含文件、前端、環境設定或 node_modules 的實際 bytes。
   const sourceFiles = [
     "server.mjs", "portfolio-risk.js", "verification-evidence.mjs", "verification-policy.mjs",
-    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "package.json", "package-lock.json",
+    "stable-json.mjs", "date-utils.mjs", "cache-utils.mjs", "broker-stream.mjs", "persistence.mjs", "writer-lease.mjs", "verification-calendar.mjs", "verification-metrics.mjs", "forward-verification.mjs", "quote-quality.mjs", "mis-feed.mjs", "quote-providers.mjs", "technical-analysis.mjs", "price-adjustments.mjs", "overnight-strategy.mjs", "swing-strategy.mjs", "trade-costs.mjs", "trade-ledger.mjs", "portfolio-accounting.mjs", "trade-plan-policy.mjs", "trade-review.mjs", "trade-plans.mjs", "data-revisions.mjs", "personal-backup.mjs", "restore-preview.mjs", "personal-restore.mjs", "account-auth.mjs", "auth-sessions.mjs", "access-policy.mjs", "login-limits.mjs", "broker-credentials.mjs", "broker-clients.mjs", "broker-feed.mjs", "package.json", "package-lock.json",
   ];
   let fingerprint = "";
   try {
@@ -4694,6 +4588,23 @@ function lookupStockSurveillance(code, board) {
 const { takeMisToken, configureMisBudgetForTest, fetchMisQuotesBudgeted, fetchMisQuotes, quoteExpiry } = createMisFeed({
   fetchJson, misTestDefaults: process.env.NODE_ENV === "test",
 });
+const {
+  getFubonStockClient, closeFubonClient, closeAllFubonClients, readyClient, stopSessionStream, stopAllStreams,
+} = createBrokerClients({
+  brokerCertFilePath: credentials => brokerCertFilePath(credentials),
+  withPromiseTimeout,
+  isCurrent: (id, version) => lifecycleStatus === "ready" && dbCache?.brokerCredentials?.[id]?.updatedAt === version,
+});
+const {
+  encryptJson, decryptJson, brokerCertFilePath, resolveBrokerCertPath, safeBrokerCredentialStatus,
+  getUserBrokerCredentials, getBrokerSettingsStatus, saveBrokerSettings, deleteBrokerSettings,
+} = createBrokerCredentials({ dataDir, appSecret, usingDefaultAppSecret, loadDb, commitDbMutation, closeFubonClient });
+const apiBrokerStream = createBrokerFeed({
+  readyClient, requestPublicOrigin, jsonResponse,
+  sessionActive: (id, sessionId, now) => dbCache.sessions.some(s =>
+    s.id === sessionId && s.userId === id && Date.parse(s.expiresAt) > now),
+});
+
 const { getQuotes, getConfiguredBrokerQuotes, getDataProvider } = createQuoteProviders({
   dataSourceLabels, normalizeDataSource, safeBrokerCredentialStatus, getUserBrokerCredentials,
   fetchJson, withPromiseTimeout, getMarketSummary, getCompanyDirectory,
@@ -4701,143 +4612,8 @@ const { getQuotes, getConfiguredBrokerQuotes, getDataProvider } = createQuotePro
   closeFubonClient, getFubonStockClient, fetchMisQuotesBudgeted, quoteExpiry,
 });
 
-const fubonClientCache = new Map(); // userId → { updatedAt, sdk, stockClient }
-const fubonClientInFlight = new Map(); // userId → { updatedAt, promise }
-
-async function closeFubonClient(userId) {
-  const pending = fubonClientInFlight.get(userId);
-  if (pending) {
-    fubonClientInFlight.delete(userId);
-    await pending.promise.catch(() => {});
-  }
-  const cached = fubonClientCache.get(userId);
-  if (!cached) return;
-  cached.stopStream?.();
-  fubonClientCache.delete(userId);
-  if (typeof cached.sdk?.logout !== "function") return;
-  try {
-    await withPromiseTimeout(Promise.resolve(cached.sdk.logout()), 3000, "富邦登出");
-  } catch (error) {
-    console.warn(`[Stock1] 富邦 session 清理失敗（${userId}）：${error.message}`);
-  }
-}
-
-async function closeAllFubonClients() {
-  const userIds = new Set([...fubonClientCache.keys(), ...fubonClientInFlight.keys()]);
-  await Promise.allSettled([...userIds].map(closeFubonClient));
-}
-
-async function getFubonStockClient(credentials, userId, updatedAt = "") {
-  const cached = fubonClientCache.get(userId);
-  if (cached?.updatedAt === updatedAt) return cached.stockClient;
-  const pending = fubonClientInFlight.get(userId);
-  if (pending?.updatedAt === updatedAt) return pending.promise;
-  if (pending) await closeFubonClient(userId);
-  if (cached) await closeFubonClient(userId);
-  const promise = (async () => {
-    const certFile = brokerCertFilePath(credentials);
-    if (!certFile) {
-      throw new Error("憑證檔設定是舊格式（完整路徑）。請到「更多 → 富邦 API」把憑證放進 .data/certs/ 後重新儲存（填檔名即可）。");
-    }
-    const { FubonSDK } = await import("fubon-neo");
-    const sdk = new FubonSDK();
-    try {
-      await withPromiseTimeout(
-        Promise.resolve(sdk.login(credentials.personalId, credentials.password, certFile, credentials.certPassword)),
-        8000,
-        "富邦登入",
-      );
-      await withPromiseTimeout(Promise.resolve(sdk.initRealtime()), 8000, "富邦即時行情初始化");
-      const stockClient = sdk.marketdata.restClient.stock;
-      fubonClientCache.set(userId, { updatedAt, sdk, stockClient });
-      return stockClient;
-    } catch (error) {
-      if (typeof sdk.logout === "function") await Promise.resolve(sdk.logout()).catch(() => {});
-      throw error;
-    }
-  })().finally(() => {
-    const active = fubonClientInFlight.get(userId);
-    if (active?.promise === promise) fubonClientInFlight.delete(userId);
-  });
-  fubonClientInFlight.set(userId, { updatedAt, promise });
-  return promise;
-}
-
 async function getBrokerTestQuote(auth, code = "2330") {
   return getConfiguredBrokerQuotes([code], auth);
-}
-
-async function getBrokerSettingsStatus(userId) {
-  const { credentials, saved } = await getUserBrokerCredentials(userId);
-  if (!credentials) {
-    return {
-      ok: true,
-      configured: false,
-      provider: "fubon",
-      providerLabel: "富邦新一代 API",
-      status: saved?.decryptError ? "credential_error" : "not_configured",
-      error: saved?.decryptError || "",
-      certPathHint: "",
-      weakEncryption: usingDefaultAppSecret,
-      updatedAt: saved?.updatedAt || "",
-    };
-  }
-  return {
-    ok: true,
-    status: "configured",
-    ...safeBrokerCredentialStatus(credentials, saved),
-  };
-}
-
-async function saveBrokerSettings(auth, input) {
-  if (usingDefaultAppSecret) {
-    throw Object.assign(
-      new Error("尚未設定 APP_SECRET，券商憑證會以公開的預設金鑰加密（等同明文）。請先執行 npm run secret，把結果寫進 .env 的 APP_SECRET 後重啟伺服器，再儲存。"),
-      { status: 400, code: "BROKER_SECRET_REQUIRED" },
-    );
-  }
-  const provider = input.provider === "fubon" ? "fubon" : "fubon";
-  const certResolved = await resolveBrokerCertPath(input.certPath);
-  if (certResolved.error) {
-    throw Object.assign(new Error(certResolved.error), { status: 400, code: "BROKER_CERT_PATH_INVALID" });
-  }
-  const credentials = {
-    provider,
-    personalId: String(input.personalId || "").trim(),
-    password: String(input.password || ""),
-    certPath: certResolved.fileName,
-    certPassword: String(input.certPassword || ""),
-    apiKey: String(input.apiKey || "").trim(),
-    apiSecret: String(input.apiSecret || ""),
-  };
-  if (!credentials.personalId || !credentials.password || !credentials.certPassword) {
-    throw new Error("富邦 API 設定不完整：需要身分證字號、登入密碼、憑證檔名與憑證密碼。");
-  }
-
-  const now = new Date().toISOString();
-  const userId = await commitDbMutation((db) => {
-    const { user: currentUser } = requireCurrentMutationAuth(db, auth);
-    db.brokerCredentials ||= {};
-    db.brokerCredentials[currentUser.id] = {
-      provider,
-      encrypted: encryptJson(credentials),
-      updatedAt: now,
-    };
-    return currentUser.id;
-  });
-  await closeFubonClient(userId);
-  return getBrokerSettingsStatus(userId);
-}
-
-async function deleteBrokerSettings(auth) {
-  const userId = await commitDbMutation((db) => {
-    const { user: currentUser } = requireCurrentMutationAuth(db, auth);
-    db.brokerCredentials ||= {};
-    delete db.brokerCredentials[currentUser.id];
-    return currentUser.id;
-  });
-  await closeFubonClient(userId);
-  return getBrokerSettingsStatus(userId);
 }
 
 async function buildSourceStatus(auth) {
@@ -8198,8 +7974,7 @@ async function apiAuthLogout({ request, requestUrl, response }) {
   const auth = await getAuthContext(request);
   if (auth.session) {
     await revokeSession(auth);
-    const cached = fubonClientCache.get(auth.session.userId);
-    if (cached?.streamSession === auth.session.id) cached.stopStream?.();
+    stopSessionStream(auth.session);
   }
   clearSessionCookie(response, request);
   jsonResponse(response, 200, { ok: true });
@@ -8642,45 +8417,6 @@ async function apiBrokerSettings({ request, requestUrl, response, auth }) {
     }
     return;
   }
-}
-
-// 僅接受本站 EventSource，且必須先用本人帳號成功取得券商快照。
-function apiBrokerStream({ request, requestUrl, response, auth }) {
-  const origin = request.headers.origin;
-  const site = request.headers["sec-fetch-site"];
-  const code = requestUrl.searchParams.get("code") || "";
-  const reject = (status, error) => jsonResponse(response, status, { ok: false, error });
-  if (request.headers.accept !== "text/event-stream" || (site && site !== "same-origin")
-      || (origin && origin !== requestPublicOrigin(request))) return reject(403, "僅限本站行情串流");
-  if (!SECURITY_CODE_PATTERN.test(code)) return reject(400, "股票代號格式錯誤");
-  const id = auth.user.id;
-  const cached = fubonClientCache.get(id);
-  const valid = () => lifecycleStatus === "ready" && cached && cached === fubonClientCache.get(id)
-    && dbCache?.brokerCredentials?.[id]?.updatedAt === cached.updatedAt
-    && dbCache.sessions.some(s => s.id === auth.session.id && s.userId === id && Date.parse(s.expiresAt) > Date.now());
-  if (!valid()) return reject(409, "請先重新整理券商行情");
-  if (cached.stopStream || Date.now() < cached.nextStreamAt) return reject(429, "已有串流或連線過於頻繁");
-  cached.nextStreamAt = Date.now() + 5000;
-  let socket;
-  try {
-    // SDK 會保留舊 socket 的事件與驗證狀態，重訂時取得獨立 client。
-    if (cached.streamUsed) {
-      cached.sdk.initRealtime();
-      cached.stockClient = cached.sdk.marketdata.restClient.stock;
-    }
-    socket = cached.sdk.marketdata.webSocketClient.stock;
-    cached.streamUsed = true;
-  } catch { return reject(503, "券商暫時無法連線"); }
-  response.writeHead(200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "private, no-store, no-transform",
-    "X-Accel-Buffering": "no",
-  });
-  response.flushHeaders();
-  cached.streamSession = auth.session.id;
-  cached.stopStream = streamTrades({ socket, code, response, valid,
-    release: () => { cached.stopStream = null; cached.streamSession = null; },
-  });
 }
 
 async function apiBrokerTest({ request, requestUrl, response, auth }) {
@@ -9319,7 +9055,7 @@ function closeHttpServer() {
 
 async function performShutdown() {
   lifecycleStatus = "stopping";
-  for (const cached of fubonClientCache.values()) cached.stopStream?.();
+  stopAllStreams();
   const failures = [];
   const starting = startPromise;
   if (starting) {

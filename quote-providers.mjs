@@ -294,7 +294,7 @@ export function createQuoteProviders({
         }
       }
       if (!quotes.length) {
-        await closeFubonClient(auth.user.id);
+        await closeFubonClient(auth.user.id, stockClient);
         return brokerUnavailable({
           status: "broker_error",
           configured: true,

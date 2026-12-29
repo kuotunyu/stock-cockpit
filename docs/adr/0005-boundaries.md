@@ -27,7 +27,7 @@
 
 原先的 [alertObservation](https://github.com/kuotunyu/stock-cockpit/blob/67b47ea62b26fba325c8ff1c590949c08d1cc504/app.js#L2828) 直接讀寫分頁的取樣表。[evaluateAlert](../../quote-alert-core.js#L71) 改由呼叫端傳入提醒條件、上一筆樣本、本筆成交、來源與校正後時間，回傳下一筆樣本與觸發紀錄。[checkPriceAlerts](../../app.js#L2838) 負責更新取樣表、寫入歷史及通知。前景、背景和重播沿用同一條判定路徑。
 
-合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1722-L1729)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
+合併前，讓新舊邏輯跑過相同的事件序列，逐步比對取樣基準、觸發時間與次數。若有差異，保留舊路徑並縮小改動。新增後端檔案要檢查[版本指紋清單](../../server.mjs#L1616-L1623)，新增瀏覽器資產要檢查[外殼與展示交付](0001-frontend.md)。
 
 [日期工具拆分](https://github.com/kuotunyu/stock-cockpit/commit/38148d3791507b3db1d126535cd48d8b8a05279c) · [發布規則拆分](https://github.com/kuotunyu/stock-cockpit/commit/78c7f8cdb3596bf7d623ab3d8635e8191d920502)
 
@@ -99,9 +99,18 @@
 
 [瀏覽器測試](../../tests/browser/auth-session.test.mjs)在隔離的伺服器開啟全站登入，從登入表單進站，重新整理後從帳號管理登出。每個尺寸都核對自選股 API 的狀態碼依序為 401、200、401。
 
+## 第十一階段實作
+
+假設 A 正在登入，使用者更新了憑證，B 隨即登入成功。若 A 的回應最後才抵達，單靠帳號識別就可能讓 A 覆蓋 B。另一個風險是 A 的快照查詢失敗，清理動作跟著關掉 B。
+
+[連線管理](../../broker-clients.mjs)在等待 SDK 前先登記本次連線，同帳號、同版憑證的請求共用登入結果。每次非同步初始化回來都要確認這筆連線仍是目前那筆，且[憑證](../../broker-credentials.mjs)版本仍有效。快照失敗時只清理原先使用的 REST client。測試控制登入完成順序，不依賴網路快慢。
+
+[串流入口](../../broker-feed.mjs)沿用每帳號一檔、五秒重連間隔的限制。登出只關閉該工作階段的訂閱。收到訊息與心跳時也要確認工作階段、憑證版本和連線仍有效。[逐筆處理](../../broker-stream.mjs)負責訂閱、過濾與斷線清理。模擬 SDK 可重現上述順序，實際券商授權、盤中延遲和可用性仍待實測。
+
 ## 驗證
 
 ```sh
+node --test tests/backend/broker-clients.test.mjs tests/backend/broker-stream.test.mjs tests/browser/broker-wire.test.mjs
 node --test tests/backend/auth-engine.test.mjs tests/backend/auth-delayed-body-race.test.mjs tests/backend/api-require-login.test.mjs
 node --test tests/backend/personal-restore-engine.test.mjs tests/backend/personal-data-portability.test.mjs tests/frontend/account-backup.test.mjs
 node --test tests/backend/trade-plan-engine.test.mjs tests/backend/trade-plan-links.test.mjs tests/backend/trade-plans-portability.test.mjs tests/frontend/discipline-tax.test.mjs

@@ -175,6 +175,9 @@
 # 交換發布順序，逐步比對展示與後端的處理結果
 node --test tests/backend/demo-replay.test.mjs
 
+# 讓舊券商登入最後才完成，確認新連線仍能使用
+node --test tests/backend/broker-clients.test.mjs
+
 # 模擬排隊期間登出、管理員降權與密碼重設
 node --test tests/backend/auth-engine.test.mjs tests/backend/auth-delayed-body-race.test.mjs
 
