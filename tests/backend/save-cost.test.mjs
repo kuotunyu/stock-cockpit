@@ -12,7 +12,7 @@ test('兩組共用相同計時點，只有輸出縮排不同，原始碼變動�
   assert.ok(pretty.includes('JSON.stringify(db, null, 2)'));
   assert.equal(compact, pretty.replace('JSON.stringify(db, null, 2)', 'JSON.stringify(db)'));
   assert.equal(instrumentServer(source.replaceAll(/\r?\n/g, '\r\n'), 'pretty'), pretty);
-  const key = 'await saveDb(draft);';
+  const key = 'await enqueueSave(draft, true);';
   assert.throws(() => instrumentServer(source.replace(key, ''), 'pretty'), /唯一量測位置/);
   assert.throws(() => instrumentServer(source + key, 'pretty'), /唯一量測位置/);
   assert.throws(() => instrumentServer(source, 'other'));

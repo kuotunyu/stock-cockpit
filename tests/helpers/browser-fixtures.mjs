@@ -262,7 +262,8 @@ export async function createBrowserFixture({ scenario, setupFailure, browserType
             zoom.running = (async () => {
               while (zoom.pending) {
                 zoom.pending = false;
-                sheet.ownerNode.media = "not all";
+                // WebKit replaces the stylesheet when the link media changes.
+                sheet.disabled = true;
                 // Chromium can retain the previous computed size through the first
                 // frame after a mobile reflow. Read the unscaled cascade after paint.
                 await zoom.frames();
@@ -277,7 +278,7 @@ export async function createBrowserFixture({ scenario, setupFailure, browserType
                   node.setAttribute("browser-text-zoom", String(index));
                   sheet.insertRule(`[browser-text-zoom="${index}"]{font-size:${size * zoom.factor}px !important}`, sheet.cssRules.length);
                 });
-                sheet.ownerNode.media = "all";
+                sheet.disabled = false;
                 await zoom.frames();
               }
             })().finally(() => { zoom.running = null; });

@@ -2123,6 +2123,16 @@ function personalBackupDownloadName() {
 
 // 管理者整機匯出：GET /api/admin/machine-export → 存成 stock1-machine-export-<時間>.json。
 // 沿用個人備份的下載方式（Blob + <a download>）；非 admin 伺服器會回 403，這裡只把訊息 toast 出來。
+function machineExportNotice(bundle) {
+  if (typeof bundle.mainWriteOverlap !== "boolean") {
+    return bundle.pendingWrites > 0 ? "；舊版匯出時尚有工作，無法區分查詢與保存" : "";
+  }
+  if (bundle.writable === false) return "；主檔曾保存失敗，請核對內容並檢查磁碟";
+  if (bundle.mainWriteOverlap || bundle.pendingWrites > 0) return "；匯出期間有主檔變更作業，如需最新資料，請在作業完成後重新下載";
+  if (bundle.auxiliaryFiles || bundle.dividendTasks) return "；附屬資料更新中，請核對備份內容";
+  return "";
+}
+
 async function downloadMachineExport(button = null) {
   if (authState.user?.role !== "admin") {
     showToast("整機匯出只有管理者能下載");
@@ -2148,7 +2158,7 @@ async function downloadMachineExport(button = null) {
     anchor.hidden = true;
     document.body.appendChild(anchor);
     anchor.click();
-    const pending = Number(bundle.pendingWrites) > 0 ? `；有 ${bundle.pendingWrites} 筆寫入還沒落盤，幾秒後再下載一次會更完整` : "";
+    const pending = machineExportNotice(bundle);
     showToast(`整機匯出已下載（${bundle.files.length} 個檔${bundle.brokerCredentialsStripped ? "，券商憑證已剝除" : ""}）；這是全站資料，請放在只有自己能存取的位置${pending}`, 8000);
   } catch (error) {
     if (!isCurrentAuthScope(scope)) return;
@@ -6210,9 +6220,20 @@ function renderOperationalStatus() {
   const saveBlocked = persistence?.writable === false;
   const saveLabel = saveBlocked ? '保存受阻' : readOnly.length ? '部分資料唯讀'
     : persistence?.writable === true ? '尚無已知保存失敗' : '狀態未知';
+  const detailed = Number.isInteger(persistence?.queuedWrites);
+  const activity = detailed ? [
+    persistence.saving && '正在保存主檔',
+    persistence.preparing && '正在處理變更',
+    persistence.queuedWrites > 0 && `${persistence.queuedWrites} 筆排隊中`,
+  ].filter(Boolean).join('・') || '主檔目前無待處理變更' : '等待保存筆數未知';
+  const lastSaved = persistence?.lastSuccessAt
+    ? `最近成功保存主檔 ${formatTradePlanTime(persistence.lastSuccessAt)}`
+    : persistence?.lastSuccessAt === null ? '本次啟動後尚無主檔保存紀錄' : '最近保存時間未知';
+  const jobs = Number.isInteger(persistence?.backgroundTasks)
+    ? `${persistence.backgroundTasks} 項執行中` : '工作數量未知';
   const saveNext = saveBlocked ? '請檢查磁碟空間與寫入權限；查詢只讀本程序已知狀態，修復後須有後續實際成功保存才會清除故障。'
     : readOnly.length ? '請管理者檢查唯讀資料檔的讀取問題，保留原檔再處理。'
-      : persistence ? `${Number.isInteger(persistence.pendingWrites) ? `${persistence.pendingWrites} 筆等待保存` : '等待保存筆數未知'}；等待中的工作不代表失敗。` : '請重新查詢；查不到不代表保存失敗。';
+      : persistence ? escapeHtml(lastSaved) : '請重新查詢；查不到不代表保存失敗。';
   const quote = dataState.failedSince ? '行情更新失敗' : dataState.error ? '部分行情來源受阻'
     : dataState.lastUpdated ? '最近一次讀取成功' : '行情狀態未知';
   const quoteNext = dataState.failedSince ? '請確認網路與伺服器連線，再重新抓目前來源。'
@@ -6244,7 +6265,9 @@ function renderOperationalStatus() {
     <p>${loading ? '查詢中；等待結束後可再試。' : error ? '本次查詢失敗，狀態未知。' : '保存與採集分開核對；可在此重新查詢。'}${previous ? ` ${error || loading ? '上次成功查詢' : '查詢時間'}：${escapeHtml(stamp)}` : ''}</p>
     <dl class="operational-rows">
       <div><dt>行情讀取</dt><dd><strong>${quote}</strong><p>${quoteNext}</p></dd></div>
-      <div><dt>資料保存</dt><dd class="${saveBlocked || readOnly.length ? 'is-warn' : ''}"><strong>${saveLabel}</strong><p>${saveNext}</p></dd></div>
+      <div><dt>資料保存</dt><dd class="${saveBlocked || readOnly.length ? 'is-warn' : ''}"><strong>${saveLabel}</strong><p>${saveNext}</p>${saveBlocked || readOnly.length ? `<p>${escapeHtml(lastSaved)}</p>` : ''}</dd></div>
+      <div><dt>主檔進度</dt><dd>${activity}<p>變更通過檢查後才會寫入主檔。</p></dd></div>
+      <div><dt>背景工作</dt><dd>${jobs}<p>查詢也算背景工作。另列股利作業 ${escapeHtml(String(persistence?.dividendTasks ?? '未知'))} 項、寫入中的附屬檔案 ${escapeHtml(String(persistence?.auxiliaryFiles ?? '未知'))} 個，各項可能重疊。</p></dd></div>
       <div><dt>兩策略正式採集</dt><dd>隔日沖：${escapeHtml(captureLabel(data?.captures?.overnight?.today))}<br>波段：${escapeHtml(captureLabel(data?.captures?.swing?.today))}<p>${scheduleNext}${lastRunLabel}</p></dd></div>
       <div><dt>歷史驗證待補</dt><dd>${escapeHtml(historyLabel)}${benchmarkLabel ? `<br>${escapeHtml(benchmarkLabel)}` : ''}<p>待觀察可能尚未到期；來源受阻可待來源恢復後續補，不會撤銷正式發布。</p></dd></div>
     </dl>

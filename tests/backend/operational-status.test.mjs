@@ -83,6 +83,7 @@ test('已發布後補驗失敗只反映排程受阻；保存失敗與 health rea
   let body = await (await srv.raw('/api/operational-status')).json();
   assert.equal(body.captures.swing.today.status, 'published');
   assert.equal(body.scheduler.failures, 1);
+  const previousSuccess = body.persistence.lastSuccessAt;
   const blocker = join(srv.dataDir, 'stock1-db.json.tmp'); await mkdir(blocker);
   try {
     await assert.rejects(srv.mod.commitDbMutation(draft => { draft.sharedRevs.operationalTest = 1; }));
@@ -93,12 +94,17 @@ test('已發布後補驗失敗只反映排程受阻；保存失敗與 health rea
   const repairedBytes = await readFile(join(srv.dataDir, 'stock1-db.json'), 'utf8');
   for (let i = 0; i < 2; i++) {
     const known = (await (await srv.raw('/api/operational-status')).json()).persistence;
+    assert.equal(known.lastSuccessAt, previousSuccess);
+    assert.equal(known.pendingWrites, 0);
     assert.equal(known.writable, false, '解除磁碟故障後，唯讀 GET 不試寫或清除已知失敗');
     assert.equal(known.lastFailureAt, body.persistence.lastFailureAt);
   }
   assert.equal(await readFile(join(srv.dataDir, 'stock1-db.json'), 'utf8'), repairedBytes);
   await srv.mod.commitDbMutation(draft => { draft.sharedRevs.operationalTest = 2; });
-  assert.equal((await (await srv.raw('/api/operational-status')).json()).persistence.writable, true);
+  const repaired = (await (await srv.raw('/api/operational-status')).json()).persistence;
+  assert.equal(repaired.writable, true);
+  assert.ok(Date.parse(repaired.lastSuccessAt) >= Date.parse(body.persistence.lastFailureAt));
+  assert.equal((await (await srv.raw('/api/health')).json()).persistence.lastSuccessAt, repaired.lastSuccessAt);
 });
 
 test('台北午夜前今日達上限，午夜後只保留前日紀錄，GET 不重設排程或寫入', async t => {

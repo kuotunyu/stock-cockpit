@@ -1,16 +1,17 @@
 // 更多頁診斷在四尺寸與真正 200% 文字可讀，原生收合／查詢焦點保持且不觸發選股。
 import test from 'node:test';
+import { chromium, webkit } from 'playwright';
 import assert from 'node:assert/strict';
 import { createBrowserFixture, visibleNav } from '../helpers/browser-fixtures.mjs';
 
 test('保存、正式零訊號與補驗受阻保持分列，查詢與鍵盤收合可恢復', { timeout: 90000 }, async () => {
-  const fixture = await createBrowserFixture({ scenario: 'populated' });
+  const fixture = await createBrowserFixture({ scenario: 'populated', browserType: process.env.STOCK1_QUOTE_WEBKIT === '1' ? webkit : chromium });
   try {
     const { page } = fixture;
     const asOf = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
     let unavailable = false;
     const payload = { ok: true, generatedAt: new Date().toISOString(), asOf,
-      persistence: { writable: false, pendingWrites: 0, lastFailureCode: 'ENOSPC', lastFailureAt: new Date().toISOString() }, sidecars: {},
+      persistence: { writable: false, pendingWrites: 3, saving: true, queuedWrites: 2, backgroundTasks: 4, auxiliaryFiles: 1, dividendTasks: 0, lastSuccessAt: new Date().toISOString(), lastFailureCode: 'ENOSPC', lastFailureAt: new Date().toISOString() }, sidecars: {},
       scheduler: { enabled: false, running: false, failures: 1, failureDay: asOf }, input: { status: 'incomplete', attemptedAt: new Date().toISOString() },
       captures: { overnight: { today: { status: 'published', signalCount: 0 } }, swing: { today: { status: 'published', signalCount: 2 } } },
       history: { overnight: { total: 20, withoutFinal: 3 }, swing: { total: 100, pending: 4 }, benchmarks: { total: 10, pending: 1, unavailable: 1, complete: 8 } } };
@@ -20,6 +21,9 @@ test('保存、正式零訊號與補驗受阻保持分列，查詢與鍵盤收�
     assert.equal(await panel.evaluate(node => node.open), false);
     await summary.focus(); await page.keyboard.press('Enter');
     await panel.getByText('保存受阻', { exact: true }).waitFor();
+    assert.match(await panel.textContent(), /正在保存主檔・2 筆排隊中/);
+    assert.match(await panel.textContent(), /4 項執行中/);
+    assert.match(await panel.textContent(), /最近成功保存主檔/);
     assert.match(await panel.textContent(), /正式發布・0 筆訊號/);
     assert.match(await panel.textContent(), /排程已關閉/);
     assert.equal(await page.locator('.operational-reasons').evaluate(node => node.open), false);

@@ -9,6 +9,10 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
   let dbSavePendingCount = 0;
   let dbMutationQueue = Promise.resolve();
   let dbMutationPendingCount = 0;
+  let preparing = false;
+  let saving = false;
+  let nestedSave = false;
+  let lastSuccessAt = null;
   let dbMutationEpoch = 0;
   let lastDbBackupDay = "";
   const atomicWriteQueues = new Map();
@@ -67,6 +71,7 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
         if (!canWrite()) {
           throw persistenceFailure(Object.assign(new Error("DATA_DIR writer lease 已失效"), { code: "DATA_DIR_LEASE_LOST" }));
         }
+        preparing = true;
         const liveDb = await loadDb();
         const baselineText = JSON.stringify(liveDb);
         const draft = JSON.parse(baselineText);
@@ -84,7 +89,8 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
           throw persistenceFailure(Object.assign(new Error("DATA_DIR writer lease 已失效"), { code: "DATA_DIR_LEASE_LOST" }));
         }
         try {
-          await saveDb(draft);
+          preparing = false;
+          await enqueueSave(draft, true);
         } catch (error) {
           throw persistenceFailure(error);
         }
@@ -97,6 +103,7 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
     // 只回給本次 caller，不可污染下一筆 mutation 或讓正常 shutdown 誤判失敗。
     dbMutationQueue = operation.then(() => undefined, () => undefined);
     return operation.finally(() => {
+      preparing = false;
       dbMutationPendingCount = Math.max(0, dbMutationPendingCount - 1);
     });
   }
@@ -224,16 +231,26 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
     }
   }
 
-  async function saveDb(db) {
+  function saveDb(db) {
+    return enqueueSave(db, false);
+  }
+
+  async function enqueueSave(db, fromMutation) {
     // 同步 bump 讓還原點可偵測 await 期間的任何 DB 寫入嘗試；失敗也保守使舊預覽失效。
     dbMutationEpoch += 1;
-    await mkdir(dataDir, { recursive: true });
     const payload = `${JSON.stringify(db, null, 2)}\n`;
+    if (fromMutation) nestedSave = true;
     dbSavePendingCount += 1;
     const operation = dbSaveQueue
-      .then(() => backupDbDaily())
+      .then(async () => {
+        saving = true;
+        await mkdir(dataDir, { recursive: true });
+        await backupDbDaily();
+      })
       .then(() => writeFileAtomic(dbPath, payload));
     const tracked = operation.finally(() => {
+      if (fromMutation) nestedSave = false;
+      saving = false;
       dbSavePendingCount = Math.max(0, dbSavePendingCount - 1);
     });
     // 和 mutation queue 一樣，供後續排隊／shutdown 等待的 tail 必須永遠 fulfilled；
@@ -248,6 +265,7 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
       throw error;
     }
     // 寫成功＝磁碟又能寫了，把警示收掉（不需要重啟才恢復）。
+    lastSuccessAt = new Date().toISOString();
     clearPersistenceFailure();
   }
 
@@ -346,6 +364,15 @@ export function createPersistence({ dataDir, dbPath, dbBackupDir, createEmptyDb,
     resetDailyBackupThrottleForTest, getDbMutationEpochForTest,
     get epoch() { return dbMutationEpoch; },
     get lastFailure() { return lastPersistenceFailure; },
+    // 交易與主檔保存各自串行。交易呼叫 saveDb 時只算一次，原子寫入是同一次保存的子步驟。
+    get status() {
+      const pendingWrites = dbMutationPendingCount + dbSavePendingCount - Number(nestedSave);
+      return {
+        pendingWrites, preparing, saving, lastSuccessAt,
+        queuedWrites: pendingWrites - Number(preparing) - Number(saving),
+        auxiliaryFiles: atomicWriteQueues.size - Number(atomicWriteQueues.has(dbPath)),
+      };
+    },
     get pendingCount() { return dbSavePendingCount + dbMutationPendingCount + atomicWriteQueues.size; },
     pendingWrites() { return [dbMutationQueue, dbSaveQueue, ...atomicWriteQueues.values()]; },
   });

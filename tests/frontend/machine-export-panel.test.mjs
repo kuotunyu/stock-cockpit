@@ -1,5 +1,5 @@
 // 管理者整機匯出：帳號管理面板只對 admin 顯示按鈕；按下去打 /api/admin/machine-export、用 Blob 觸發下載、
-// toast 講清楚檔數／未落盤筆數／是否剝除券商憑證；非 admin 直接被擋在前端。
+// toast 講清楚檔數／主檔作業／是否剝除券商憑證；非 admin 直接被擋在前端。
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createAppWindow } from "../helpers/dom-harness.mjs";
@@ -10,7 +10,7 @@ after(() => apps.forEach((app) => app.cleanup()));
 
 const BUNDLE = {
   format: "stock1-machine-export", version: 1, createdAt: "2026-09-13T01:02:03.456Z", consistency: "live-committed",
-  pendingWrites: 2, brokerCredentialsStripped: true, files: [{ file: "stock1-db.json", format: "json", bytes: 2, sha256: "ab", content: {} }],
+  pendingWrites: 2, mainWriteOverlap: true, brokerCredentialsStripped: true, files: [{ file: "stock1-db.json", format: "json", bytes: 2, sha256: "ab", content: {} }],
 };
 
 async function adminApp() {
@@ -37,7 +37,7 @@ test("帳號管理面板：admin 看得到整機匯出按鈕與還原指引；�
   assert.doesNotMatch(user, /download-machine-export/);
 });
 
-test("按下按鈕：打 /api/admin/machine-export、Blob 下載、檔名帶匯出時間、toast 講檔數／未落盤／剝除", async () => {
+test("按下按鈕：打 /api/admin/machine-export、Blob 下載、檔名帶匯出時間、toast 講檔數／主檔作業／剝除", async () => {
   const { app, created } = await adminApp();
   app.fetchLog.length = 0;
   const result = await app.evalIn(`(async () => {
@@ -58,7 +58,11 @@ test("按下按鈕：打 /api/admin/machine-export、Blob 下載、檔名帶匯�
   assert.equal(result.busy, false);
   assert.equal(result.disabled, false);
   assert.match(result.toast, /整機匯出已下載（1 個檔，券商憑證已剝除）/);
-  assert.match(result.toast, /有 2 筆寫入還沒落盤/);
+  assert.match(result.toast, /匯出期間有主檔變更作業/);
+  assert.equal(app.evalIn("machineExportNotice({mainWriteOverlap:false,pendingWrites:0,backgroundTasks:3})"), "");
+  assert.match(app.evalIn("machineExportNotice({mainWriteOverlap:true,pendingWrites:0})"), /重新下載/);
+  assert.match(app.evalIn("machineExportNotice({pendingWrites:3})"), /無法區分/);
+  assert.match(app.evalIn("machineExportNotice({mainWriteOverlap:false,writable:false})"), /保存失敗/);
 });
 
 test("非 admin 呼叫：前端直接擋、不打 API", async () => {

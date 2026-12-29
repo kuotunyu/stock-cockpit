@@ -6,6 +6,8 @@ import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { createBackgroundTasks } from "../../background-tasks.mjs";
+import { createPersistence } from "../../persistence.mjs";
 import { bootServer } from "../helpers/test-server.mjs";
 import { unpackMachineExport, verifyMachineExportBundle } from "../../scripts/unpack-machine-export.mjs";
 
@@ -62,4 +64,92 @@ test("admin 匯出：三個來源檔（sidecar 缺就略過）、sha256 對得�
   tampered.files[0].content.stockNotes["2330"][0].text = "changed";
   assert.throws(() => verifyMachineExportBundle(tampered), /sha256/);
   assert.throws(() => verifyMachineExportBundle({ ...bundle, format: "other" }), /無法辨識/);
+});
+
+test("背景讀取不算保存，排空必須等衍生交易完成，主檔僅計一次", async () => {
+  const db = {};
+  const dataDir = await mkdtemp(join(srv.dataDir, "drain-"));
+  const dbPath = join(dataDir, "db.json");
+  const persistence = createPersistence({
+    dataDir, dbPath, dbBackupDir: join(dataDir, "backups"), loadDb: async () => db, canWrite: () => true,
+  });
+  const { persistenceStatus, trackBackgroundTask, flushPersistence } = createBackgroundTasks({
+    persistence, currentDbLoad: () => null, dividendWrites: () => Promise.resolve(), pendingDividendWrites: () => 0,
+  });
+  const read = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let change;
+  trackBackgroundTask(read.promise.then(() => {
+    change = persistence.commitDbMutation(async draft => {
+      entered.resolve();
+      await gate.promise;
+      draft.updated = true;
+    });
+  }), "private label");
+  assert.equal(persistenceStatus().backgroundTasks, 1);
+  assert.equal(persistenceStatus().pendingWrites, 0);
+  assert.equal(persistenceStatus().drainPending, true);
+  assert.doesNotMatch(JSON.stringify(persistenceStatus()), /private label/);
+  let done = false;
+  const drained = flushPersistence().then(() => { done = true; });
+  read.resolve();
+  await entered.promise;
+  assert.equal(persistenceStatus().preparing, true);
+  assert.equal(persistenceStatus().lastSuccessAt, null);
+  const skip = persistence.commitDbMutation(() => persistence.skipDbMutation());
+  assert.equal(persistenceStatus().queuedWrites, 1);
+  gate.resolve();
+  // 僅推進 promise，不讓檔案 I/O 完成。
+  for (let i = 0; i < 12 && !persistenceStatus().saving; i++) await Promise.resolve();
+  assert.equal(done, false);
+  assert.equal(persistenceStatus().saving, true);
+  assert.equal(persistenceStatus().pendingWrites, 2);
+  await drained;
+  assert.equal(db.updated, true);
+  assert.equal(persistenceStatus().drainPending, false);
+  assert.equal(persistenceStatus().pendingWrites, 0);
+  await Promise.all([change, skip]);
+  const saved = persistenceStatus().lastSuccessAt;
+  assert.ok(Date.parse(saved));
+  const side = persistence.writeFileAtomic(join(dataDir, "side.json"), "{}");
+  assert.equal(persistenceStatus().auxiliaryFiles, 1);
+  assert.equal(persistenceStatus().pendingWrites, 0);
+  await side;
+  await persistence.commitDbMutation(() => persistence.skipDbMutation());
+  assert.equal(persistenceStatus().lastSuccessAt, saved);
+
+  // 將一般檔案當目錄，讓直接保存（啟動遷移路徑）的 mkdir 必然失敗。
+  const broken = createPersistence({ dataDir: dbPath, dbPath: join(dbPath, "child.json") });
+  const attempt = broken.saveDb({});
+  assert.equal(broken.status.pendingWrites, 1);
+  await assert.rejects(attempt);
+  assert.ok(broken.lastFailure);
+  assert.equal(broken.status.lastSuccessAt, null);
+  assert.equal(broken.status.pendingWrites, 0);
+  assert.equal(broken.status.saving, false);
+});
+
+test("整機匯出與維護頁一致，尚在處理的交易不進入主檔備份", async () => {
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const change = srv.mod.commitDbMutation(async draft => {
+    draft.exportProbe = true;
+    entered.resolve();
+    await gate.promise;
+    delete draft.exportProbe;
+  });
+  await entered.promise;
+  try {
+    const { bundle } = (await call("/api/admin/machine-export", {}, srv.cookie)).body;
+    const { persistence } = (await call("/api/operational-status", {}, srv.cookie)).body;
+    assert.equal(bundle.mainWriteOverlap, true);
+    assert.equal(bundle.pendingWrites, 1);
+    assert.equal(bundle.pendingWrites, persistence.pendingWrites);
+    assert.equal(bundle.preparing, true);
+    assert.equal(bundle.files.find(item => item.file === "stock1-db.json").content.exportProbe, undefined);
+  } finally {
+    gate.resolve();
+    await change;
+  }
 });

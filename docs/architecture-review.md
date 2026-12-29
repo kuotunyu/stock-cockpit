@@ -46,11 +46,13 @@ sequenceDiagram
 
 ## 02　背景工作與保存狀態
 
-[背景工作管理](../background-tasks.mjs#L13-L17) 將持久化佇列、一般背景工作與股利寫入加總。[關機](../server.mjs#L6042-L6064) 需要等待這些工作，但備份與[維護 API](../server.mjs#L4866-L4879) 都沿用 `pendingWrites`。畫面會說有幾筆等待保存，備份還會提示稍後再下載。
+> 下文記錄第十五階段的問題。第十九階段已[分開顯示背景工作與主檔保存](operations.md#背景工作與主檔保存)。[排空與匯出測試](../tests/backend/api-admin-machine-export.test.mjs)涵蓋純查詢、關機時衍生寫入與未提交草稿，[故障測試](../tests/backend/operational-status.test.mjs)檢查修復前後的成功時間。
 
-離線對照中，持久化與股利佇列都為零，僅追蹤一個尚未結束、沒有寫入的 Promise，計數由 0 變 1，完成排空後回到 0。[收盤計時器](../close-scheduler.mjs) 也會在等待資料來源時追蹤整輪。這項觀察不表示已遺失資料。
+[背景工作管理](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/background-tasks.mjs#L13-L17) 將持久化佇列、一般背景工作與股利寫入加總。[關機](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/server.mjs#L6042-L6064) 需要等待這些工作，但備份與[維護 API](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/server.mjs#L4866-L4879) 都沿用 `pendingWrites`。畫面會說有幾筆等待保存，備份還會提示稍後再下載。
 
-**低成本修正**是先把提示改為「尚有背景工作」，再區分可能新增寫入的工作、實際寫入佇列與最後失敗。保留既有欄位相容性，禁止靠縮小關機等待集合來修正文案。驗收涵蓋純讀取、寫入中、排空期間新增寫入、真正寫入失敗，以及[備份輸出](../server.mjs#L803)與[維護頁](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/app.js#L6170)一致性。
+離線對照中，持久化與股利佇列都為零，僅追蹤一個尚未結束、沒有寫入的 Promise，計數由 0 變 1，完成排空後回到 0。[收盤計時器](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/close-scheduler.mjs) 也會在等待資料來源時追蹤整輪。這項觀察不表示已遺失資料。
+
+**低成本修正**是先把提示改為「尚有背景工作」，再區分可能新增寫入的工作、實際寫入佇列與最後失敗。保留既有欄位相容性，禁止靠縮小關機等待集合來修正文案。驗收涵蓋純讀取、寫入中、排空期間新增寫入、真正寫入失敗，以及[備份輸出](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/server.mjs#L803)與[維護頁](https://github.com/kuotunyu/stock-cockpit/blob/6e7fc2f/app.js#L6170)一致性。
 
 ## 03　模組化成果與成本
 
@@ -64,11 +66,11 @@ sequenceDiagram
 | 本地靜態匯入關係 | 10 | 217 |
 | 偵測到的循環／來源指紋漏列 | 0／0 | 0／0 |
 
-後端入口縮短約 62%，可達程式總量增長約 7.5%。目前沒有發現靜態循環，但入口仍直接組裝大多數模組。前端入口只縮短約 1.3%。應優先隔離會同時影響查價、畫面與提醒的狀態，保留已集中處理方法與權限的 [API 派發器](../server.mjs#L4849-L4863)。
+後端入口縮短約 62%，可達程式總量增長約 7.5%。目前沒有發現靜態循環，但入口仍直接組裝大多數模組。前端入口只縮短約 1.3%。應優先隔離會同時影響查價、畫面與提醒的狀態，保留已集中處理方法與權限的 [API 派發器](../server.mjs#L4853-L4867)。
 
 [統計程式](../scripts/architecture-snapshot.mjs) 讀取兩個 Git 版本，由 Node 解析相對路徑的靜態匯入，包含副作用匯入的共用風險模組。行數包含註解與內部空行，排除尾端空白。動態載入、函式注入、全域物件及前端 script 載入次序不在圖內。指紋檢查比對各版本 `sourceFiles` 的字串清單，無法驗證執行期注入的依賴。
 
-下次加模組時要同時維護[服務版本](../server.mjs#L1516)、[ESLint](../eslint.config.mjs)、[重啟判定測試](../tests/backend/runtime-version.test.mjs)與[Windows 啟動測試](../tests/backend/windows-launcher.test.mjs)。建議在 CI 另由入口推導檔案集合，刻意漏列一個間接匯入時必須失敗。測試若只照抄正式清單，兩邊可能一起漏掉同一檔。
+下次加模組時要同時維護[服務版本](../server.mjs#L1520)、[ESLint](../eslint.config.mjs)、[重啟判定測試](../tests/backend/runtime-version.test.mjs)與[Windows 啟動測試](../tests/backend/windows-launcher.test.mjs)。建議在 CI 另由入口推導檔案集合，刻意漏列一個間接匯入時必須失敗。測試若只照抄正式清單，兩邊可能一起漏掉同一檔。
 
 ## 04　其餘系統的決策
 

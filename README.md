@@ -274,7 +274,7 @@ npm run test:browser
 
 | 模組分類 | 主要 API 端點 | 功能說明 |
 |---|---|---|
-| **服務健康** | `GET /api/health`、`GET /api/app-version`、`GET /api/sources`、`GET /api/operational-status` | 啟動就緒／待寫入、版本比對、行情來源，以及只讀保存／正式採集／待補摘要 |
+| **服務健康** | `GET /api/health`、`GET /api/app-version`、`GET /api/sources`、`GET /api/operational-status` | 啟動就緒、[背景工作與主檔保存](docs/operations.md#背景工作與主檔保存)、版本比對、行情來源及正式採集與待補摘要 |
 | **身分驗證** | `/api/auth/*`、`/api/admin/users` | 管理者帳號登入、Session 管理與權限控制 |
 | **行情與大盤** | `/api/symbols`、`/api/quotes`、`/api/markets`、`/api/market-session`、`/api/market/breadth` | 搜尋、報價、市場時段、大盤位階、漲跌家數與事件；期指日盤顯示基差，夜盤另標與現貨收盤之差 |
 | **個股資料** | `/api/institutional`、`/api/margin`、`/api/company`、`/api/fundamentals`、`/api/technical-analysis` | 法人、融資融券、公司概況、基本面與 K 線分析 |

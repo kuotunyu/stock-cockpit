@@ -40,6 +40,7 @@ export async function unpackMachineExport(bundle, targetDir) {
   for (const item of files) await writeFile(join(dir, item.file), item.bytes, { flag: "wx" });
   const manifest = {
     format: FORMAT, version: 1, createdAt: bundle.createdAt, consistency: bundle.consistency || "live-committed",
+    mainWriteOverlap: bundle.mainWriteOverlap ?? null, writable: bundle.writable ?? null,
     pendingWrites: bundle.pendingWrites ?? null, brokerCredentialsStripped: Boolean(bundle.brokerCredentialsStripped),
     files: files.map((item) => ({ file: item.file, format: "json", bytes: item.bytes.length, sha256: item.sha256 })),
   };
@@ -62,7 +63,9 @@ if (isMainModule()) {
       const raw = JSON.parse(await readFile(resolve(source), "utf8"));
       const bundle = raw?.bundle && raw?.ok !== undefined ? raw.bundle : raw;
       const manifest = await unpackMachineExport(bundle, target);
-      console.log(`[Stock1] 已拆出 ${manifest.files.length} 個檔到 ${resolve(target)}（匯出時間 ${manifest.createdAt}，未落盤寫入 ${manifest.pendingWrites ?? "未知"} 筆${manifest.brokerCredentialsStripped ? "，券商憑證已剝除" : ""}）`);
+      const progress = manifest.mainWriteOverlap === null ? "舊版工作未分類" : `主檔待處理 ${manifest.pendingWrites ?? "未知"} 筆`;
+      const warning = manifest.writable === false ? "，主檔保存受阻" : manifest.mainWriteOverlap ? "，匯出期間有主檔作業" : "";
+      console.log(`[Stock1] 已拆出 ${manifest.files.length} 個檔到 ${resolve(target)}（匯出時間 ${manifest.createdAt}，${progress}${warning}${manifest.brokerCredentialsStripped ? "，券商憑證已剝除" : ""}）`);
       console.log("       接著照 README 第 4 節：停止服務 → 建全新 DATA_DIR → 複製檔案 → 測試埠驗證 → 再切正式。");
     } catch (error) {
       console.error(`[Stock1] 拆檔失敗：${error.message}`);

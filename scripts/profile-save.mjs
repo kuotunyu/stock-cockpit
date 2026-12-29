@@ -30,8 +30,8 @@ export function instrumentServer(source, layout) {
   after('const liveDb = await loadDb();', 'load');
   after('const baselineText = JSON.stringify(liveDb);', 'draftStringify');
   after('const draft = JSON.parse(baselineText);', 'draftParse');
-  replace('await saveDb(draft);', 'await saveDb(draft, span);');
-  replace('async function saveDb(db) {', 'async function saveDb(db, span) {');
+  replace('await enqueueSave(draft, true);', 'await enqueueSave(draft, true, span);');
+  replace('async function enqueueSave(db, fromMutation) {', 'async function enqueueSave(db, fromMutation, span) {');
   const payload = 'const payload = `${JSON.stringify(db, null, 2)}\\n`;';
   replace(payload, 'if (span) span.mutateAndPrepare = performance.now(); ' +
     (layout === 'compact' ? payload.replace(', null, 2', '') : payload) +

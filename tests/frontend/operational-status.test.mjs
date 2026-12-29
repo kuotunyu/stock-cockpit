@@ -17,7 +17,11 @@ test('預設收合，行情正常但不可寫另提示；pending與零訊號不�
   try {
     let panel = show(app); assert.equal(panel.open, false);
     assert.match(panel.textContent, /行情讀取[\s\S]*最近一次讀取成功/);
-    assert.match(panel.textContent, /尚無已知保存失敗/); assert.match(panel.textContent, /2 筆等待保存/);
+    assert.match(panel.textContent, /尚無已知保存失敗/); assert.doesNotMatch(panel.textContent, /2 筆等待保存/);
+    panel = show(app, { ...payload, persistence: { writable: true, pendingWrites: 0, queuedWrites: 0, backgroundTasks: 2, lastSuccessAt: null } });
+    assert.match(panel.textContent, /主檔目前無待處理變更/);
+    assert.match(panel.textContent, /2 項執行中/);
+    assert.match(panel.textContent, /本次啟動後尚無主檔保存紀錄/);
     assert.match(panel.textContent, /正式發布・0 筆訊號/);
     assert.match(panel.textContent, /全部已保存版本/); assert.match(panel.textContent, /未知/);
     panel = show(app, { ...payload, persistence: { writable: false, lastFailureCode: 'ENOSPC' } });

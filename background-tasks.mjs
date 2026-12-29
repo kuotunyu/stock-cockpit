@@ -10,6 +10,16 @@ export function createBackgroundTasks({ persistence, currentDbLoad, dividendWrit
     return task;
   }
 
+  function persistenceStatus() {
+    return {
+      ...persistence.status,
+      backgroundTasks: backgroundTasks.size,
+      dividendTasks: pendingDividendWrites(),
+      drainPending: Boolean(currentDbLoad()) || pendingPersistenceCount() > 0,
+    };
+  }
+
+  // 只用來判斷是否排空。不同層可指向同一項工作，不可拿來顯示筆數。
   function pendingPersistenceCount() {
     return persistence.pendingCount
       + backgroundTasks.size
@@ -44,5 +54,5 @@ export function createBackgroundTasks({ persistence, currentDbLoad, dividendWrit
     throw new AggregateError(failures, "持久化工作未能在安全關機前排空");
   }
 
-  return { trackBackgroundTask, pendingPersistenceCount, flushPersistence };
+  return { persistenceStatus, trackBackgroundTask, pendingPersistenceCount, flushPersistence };
 }

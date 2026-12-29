@@ -750,7 +750,7 @@ const {
   resetDailyBackupThrottleForTest, getDbMutationEpochForTest,
 } = persistence;
 
-const { trackBackgroundTask, pendingPersistenceCount, flushPersistence } = createBackgroundTasks({
+const { persistenceStatus, trackBackgroundTask, pendingPersistenceCount, flushPersistence } = createBackgroundTasks({
   persistence, currentDbLoad: () => dbLoadPromise,
   dividendWrites: () => dividendWrites(), pendingDividendWrites: () => pendingDividendWrites(),
 });
@@ -779,6 +779,8 @@ async function buildMachineExport() {
     { file: "surveillance-history.json", path: surveillanceHistoryPath, required: false },
   ];
   const files = [];
+  const startEpoch = persistence.epoch;
+  const initial = persistenceStatus();
   let brokerCredentialsStripped = false;
   for (const source of sources) {
     let bytes;
@@ -800,7 +802,9 @@ async function buildMachineExport() {
   }
   return {
     format: MACHINE_EXPORT_FORMAT, version: 1, createdAt: new Date().toISOString(),
-    consistency: "live-committed", pendingWrites: pendingPersistenceCount(),
+    consistency: "live-committed", ...persistenceStatus(),
+    mainWriteOverlap: initial.pendingWrites > 0 || startEpoch !== persistence.epoch,
+    writable: !persistence.lastFailure,
     brokerCredentialsStripped, instanceId, appVersion, files,
   };
 }
@@ -4871,7 +4875,7 @@ async function apiOperationalStatus({ request, requestUrl, response, auth }) {
     ok: true, generatedAt: now.toISOString(),
     persistence: {
       basis: 'known-failures-this-process', writable: !persistence.lastFailure,
-      pendingWrites: pendingPersistenceCount(),
+      ...persistenceStatus(),
       lastFailureAt: persistence.lastFailure?.at || null, lastFailureCode: persistence.lastFailure?.code || null,
     },
     sidecars: cloneJson(sidecarState),
@@ -4898,7 +4902,7 @@ async function apiHealth({ request, requestUrl, response, auth }) {
     uptimeSeconds: Number.isFinite(startedAtMs) ? Math.max(0, Math.floor((now - startedAtMs) / 1000)) : 0,
     generatedAt: new Date(now).toISOString(),
     persistence: {
-      pendingWrites: pendingPersistenceCount(),
+      ...persistenceStatus(),
       // 本程序沒有尚未恢復的已知失敗；這次 GET 不做磁碟寫入探測。
       // 刻意不改 status／HTTP 碼：磁碟滿了不是「服務沒起來」，讀行情仍然正常，
       // 而且重啟行程也修不好磁碟。這裡只如實報告，讓看的人自己判斷。

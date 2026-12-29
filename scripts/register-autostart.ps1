@@ -62,7 +62,7 @@ function Stop-Stock1Watchdogs {
 }
 
 # 停掉正在跑的盤勢雷達伺服器，讓新程式接手。回傳 "stopped"／"not-running"／"foreign"／"busy"。
-# 先等 /api/health 的 pendingWrites 歸零（最多 15 秒）才停：資料檔是原子寫入，停在兩次寫入之間不會壞檔也不會丟資料。
+# 先等背景與寫入佇列排空（最多 15 秒），這是停止前的快照，無法阻止後續新工作。
 # 以前的做法是「關掉視窗」，那對 node 等同直接終止，這裡至少多了一道「沒有寫到一半」的確認。
 function Stop-Stock1Server([int]$Port) {
   $conn = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -73,7 +73,11 @@ function Stop-Stock1Server([int]$Port) {
   for ($i = 0; $i -lt 15; $i++) {
     try {
       $health = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/health" -f $Port) -TimeoutSec 3
-      if ([int]$health.persistence.pendingWrites -eq 0) { $idle = $true; break }
+      $busy = $health.persistence.drainPending
+      if ($null -eq $busy -and $null -ne $health.persistence.pendingWrites) {
+        $busy = [int]$health.persistence.pendingWrites -gt 0 # 舊版合併計數
+      }
+      if ($busy -is [bool] -and -not $busy) { $idle = $true; break }
     } catch { }
     Start-Sleep -Seconds 1
   }
